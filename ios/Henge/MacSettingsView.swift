@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// One Mac: what it has, and what can be done with it.
@@ -10,6 +11,8 @@ struct MacSettingsView: View {
         case confirmExpandDisk
     }
 
+    private let apfsResizeCommand = "sudo diskutil apfs resizeContainer disk0s2 0"
+
     @ObservedObject private var machines = Machines.shared
     @Environment(\.dismiss) private var dismiss
     @State private var mac: VirtualMac
@@ -18,6 +21,7 @@ struct MacSettingsView: View {
     @State private var movingExport = false
     @State private var pickingReconnect = false
     @State private var removed = false
+    @State private var copiedResizeCommand = false
 
     init(mac: VirtualMac) {
         _mac = State(initialValue: mac)
@@ -58,9 +62,28 @@ struct MacSettingsView: View {
         ScrollView {
             VStack(spacing: 0) {
                 if let notice = machines.statusNotice {
-                    Button { machines.statusNotice = nil } label: {
-                        NoticeRow(symbol: "checkmark.circle.fill", text: notice, trailing: L10n.text("OK"), tint: Desk.good)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Button { machines.statusNotice = nil } label: {
+                            HStack(spacing: 11) {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Desk.good)
+                                Text(L10n.text(notice))
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(Desk.text)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 4)
+                                Text(L10n.text("OK"))
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(Desk.accentLight)
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        if notice.contains("diskutil apfs resizeContainer") {
+                            resizeCommandBox
+                        }
                     }
+                    .padding(14)
+                    .deskCard()
                     .padding(.top, 12)
                 }
 
@@ -385,9 +408,11 @@ struct MacSettingsView: View {
                             }
                             .disabled(hardwareLocked || safeTarget <= mac.diskGB)
 
-                            Text(L10n.text("Expands disk.img up to 512 GB while shut down. Afterward, boot macOS and run \"sudo diskutil apfs resizeContainer disk0s2 0\" in Terminal to claim the added space."))
+                            Text(L10n.text("Expands disk.img up to 512 GB while shut down. Afterward, boot macOS and run this command in Terminal to claim the added space:"))
                                 .font(.system(size: 13))
                                 .foregroundStyle(Desk.dim)
+
+                            resizeCommandBox
                         }
 
                         if let movingName = machines.moving {
@@ -511,6 +536,41 @@ struct MacSettingsView: View {
                 Text(L10n.format("Increases the virtual disk limit from %@ GB to %@ GB. Virtual disks cannot be shrunk later. After expanding, start macOS and run \"sudo diskutil apfs resizeContainer disk0s2 0\" in Terminal.", String(describing: mac.diskGB), String(describing: targetDiskGB)))
             }
         }
+    }
+
+    private var resizeCommandBox: some View {
+        HStack(spacing: 10) {
+            Text(apfsResizeCommand)
+                .font(.system(size: 13, design: .monospaced))
+                .foregroundStyle(Desk.text)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                UIPasteboard.general.string = apfsResizeCommand
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                copiedResizeCommand = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    copiedResizeCommand = false
+                }
+            } label: {
+                Label(
+                    copiedResizeCommand ? L10n.text("Copied") : L10n.text("Copy"),
+                    systemImage: copiedResizeCommand ? "checkmark" : "doc.on.doc"
+                )
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(copiedResizeCommand ? Desk.good : Desk.accentLight)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(Desk.card, in: Capsule())
+                .overlay(Capsule().stroke(Desk.hairline, lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Desk.raised.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Desk.hairline, lineWidth: 0.5))
     }
 
     private var manage: some View {

@@ -9,7 +9,7 @@ enum GuestMemory {
         let rawTarget = requestedRAMMB ?? mac.effectiveRAMMB
         guard GuestRAMBudget.isValidPortableRAMMB(rawTarget),
               let targetMB = UInt64(exactly: rawTarget) else {
-            lastFailure = "記憶體設定必須介於 1024 至 16384 MB，請調整設定後再開機。"
+            lastFailure = "Memory must be set between 1024 and 16384 MB. Adjust the setting before booting."
             HengeLog.log("session", "invalid guest RAM \(rawTarget) MB: not starting")
             return 0
         }
@@ -25,12 +25,12 @@ enum GuestMemory {
         let reach = henge_largest_mapping_mb()
         let headroom = reach > 512 ? reach - 512 : reach
         guard targetMB <= room else {
-            lastFailure = "本機剩餘空間不足以建立 \(targetMB) MB 的記憶體備援檔，請釋放空間或調整記憶體設定。"
+            lastFailure = "Not enough free internal storage to create a \(targetMB) MB memory backing file. Free up space or reduce the memory setting."
             HengeLog.log("session", "guest RAM \(targetMB) MB exceeds memory backing file room \(room) MB: not starting")
             return 0
         }
         guard targetMB <= headroom else {
-            lastFailure = "目前無法建立 \(targetMB) MB 的連續記憶體映射，請調整記憶體設定或重新啟動 App。"
+            lastFailure = "Could not allocate a \(targetMB) MB contiguous memory mapping right now. Adjust the memory setting or restart the app."
             HengeLog.log("session", "guest RAM \(targetMB) MB exceeds mapping room \(headroom) MB: not starting")
             return 0
         }

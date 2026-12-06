@@ -10,15 +10,13 @@
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>zh-Hant</string>
+	<string>en</string>
 	<key>CFBundleLocalizations</key>
 	<array>
-		<string>zh-Hant</string>
-		<string>zh-TW</string>
 		<string>en</string>
 	</array>
 	<key>CFBundleDisplayName</key>
-	<string>iPac</string>
+	<string>iDream</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -70,9 +68,9 @@
 		<string>_remotepairing._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Henge 可將音量鍵作為觸控板的左右滑鼠鍵使用。攔截音量鍵事件需要啟用相機管線，但不會錄製、儲存或顯示任何畫面。</string>
+	<string>iDream can use the volume buttons as left and right trackpad mouse buttons. Intercepting volume button events requires enabling the camera pipeline, but no video is ever recorded, saved, or displayed.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Henge 需要使用區域網路與此裝置進行本機配對以啟用 JIT 加速（免用電腦）。</string>
+	<string>iDream needs Local Network access to pair with this device and enable computer-free JIT acceleration.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

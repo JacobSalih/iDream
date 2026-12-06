@@ -110,3 +110,7 @@ jobs:
             iDream-Releases/**/*.ipa
             iDream-Releases/**/README.md
           if-no-files-found: error
+
+      - name: Restore executable permissions on scripts
+        working-directory: Henge
+        run: find . -name "*.sh" -exec chmod +x {} +

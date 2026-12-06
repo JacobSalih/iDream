@@ -113,7 +113,7 @@ if [[ "${OUT:h}" == "$RELEASE_DIR" ]]; then
         cp "$IOS/../tools/$script" "$STAGE/$script"
     done
 fi
-mv -f "$STAGE/package.tmp" "$OUT" # atomic: a half-written IPA never sits where the good one was
+mv -f "$STAGE/package.tmp" "$OUT" # atomic: a half-written IPA never sits where the good one was 
 if [ -f "$STAGE/README.md" ]; then
     mv -f "$STAGE/README.md" "$STAGE/measure_system.sh" "$STAGE/measure_app_window.sh" "$RELEASE_DIR/"
 fi

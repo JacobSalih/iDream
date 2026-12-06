@@ -33,11 +33,11 @@ struct InstallView: View {
     private var dialogTitle: String {
         switch activeDialog {
         case .deleteDownload:
-            return L10n.text("確定刪除這個安裝映像檔嗎？")
+            return L10n.text("Delete this installer image?")
         case .ejectSSD:
-            return L10n.text("確定要安全退出外接 SSD 嗎？")
+            return L10n.text("Safely eject external SSD?")
         case .clearSSD(let summary):
-            return L10n.format("確定清除「%@」上的 Henge 資料？", String(describing: summary.driveName))
+            return L10n.format("Erase Henge data on \"%@\"?", String(describing: summary.driveName))
         case .none:
             return ""
         }
@@ -51,7 +51,7 @@ struct InstallView: View {
                     switch installer.phase {
                     case .idle: chooser
                     case .checking:
-                        ProgressView(L10n.text("正在準備安裝 macOS…"))
+                        ProgressView(L10n.text("Preparing macOS installation…"))
                             .padding(20)
                     case .downloading, .preparing, .installing: progress
                     case .done(let text): finished(text)
@@ -63,7 +63,7 @@ struct InstallView: View {
                 .deskColumn()
             }
             .background(Desk.page)
-            .navigationTitle(installer.busy ? L10n.text("安裝中") : L10n.text("安裝 macOS"))
+            .navigationTitle(installer.busy ? L10n.text("Installing") : L10n.text("Install macOS"))
             .task {
                 while !Task.isCancelled { // the region may be claimed after a hand-off to StikDebug
                     jitReady = JITBootstrap.ready
@@ -89,20 +89,20 @@ struct InstallView: View {
             ) { dialog in
                 switch dialog {
                 case .deleteDownload(let r):
-                    Button(L10n.text("刪除下載檔"), role: .destructive) {
+                    Button(L10n.text("Delete Download"), role: .destructive) {
                         Installer.deleteImage(r)
                         refresh += 1
                     }
                 case .ejectSSD:
-                    Button(L10n.text("安全退出 SSD（保留資料）")) {
+                    Button(L10n.text("Safe Eject SSD (Preserve Data)")) {
                         _ = extStorage.safeEjectDrive()
                         refresh += 1
                     }
                 case .clearSSD(let summary):
                     Button(
                         summary.totalBytes > 0
-                            ? L10n.format("只清除 Henge 資料（釋放 %@）", String(describing: ByteText.string(UInt64(summary.totalBytes))))
-                            : L10n.text("確認清除 Henge 資料"),
+                            ? L10n.format("Erase Henge Data Only (Free %@)", String(describing: ByteText.string(UInt64(summary.totalBytes))))
+                            : L10n.text("Confirm Erase Henge Data"),
                         role: .destructive
                     ) {
                         extStorage.clearAllHengeDataOnDrive(confirmed: summary) { _ in
@@ -113,14 +113,14 @@ struct InstallView: View {
             } message: { dialog in
                 switch dialog {
                 case .deleteDownload:
-                    Text(L10n.text("將刪除已下載的 macOS 回復映像檔，之後可隨時重新下載。"))
+                    Text(L10n.text("Deletes the downloaded macOS recovery image. You can re-download it anytime."))
                 case .ejectSSD:
-                    Text(L10n.format("會確認目前無執行中的虛擬機或安裝作業，釋放 Henge 對「%@」的存取權限與紀錄，完整保留 SSD 內的系統與所有個人資料。", String(describing: extStorage.effectiveDriveName)))
+                    Text(L10n.format("Verifies no VMs or active installations are running, then releases access permissions and mount records for \"%@\". All macOS images and personal files on the SSD remain intact.", String(describing: extStorage.effectiveDriveName)))
                 case .clearSSD(let summary):
                     if summary.isEmpty {
-                        Text(L10n.format("目前在「%@」找不到 Henge 系統或安裝暫存檔；SSD 內您的其他個人檔案皆不受影響。", String(describing: summary.driveName)))
+                        Text(L10n.format("No Henge VMs or temporary install files found on \"%@\". Other personal files on your SSD are unaffected.", String(describing: summary.driveName)))
                     } else {
-                        Text(L10n.format("只會刪除「%@」上的 Henge 資料（共 %@ 台 Mac%@，約釋放 %@）。您的其他個人檔案皆會完整保留。此動作無法復原。", String(describing: summary.driveName), String(describing: summary.machineCount), String(describing: summary.hasInstallFiles ? L10n.text("、含安裝暫存檔 HengeInstall") : ""), String(describing: ByteText.string(UInt64(summary.totalBytes)))))
+                        Text(L10n.format("Deletes only Henge data on \"%@\" (%@ Mac(s)%@, freeing ~%@). All other personal files on your SSD remain intact. This action cannot be undone.", String(describing: summary.driveName), String(describing: summary.machineCount), String(describing: summary.hasInstallFiles ? L10n.text(", including HengeInstall temp files") : ""), String(describing: ByteText.string(UInt64(summary.totalBytes)))))
                     }
                 }
             }
@@ -134,7 +134,7 @@ struct InstallView: View {
     // MARK: Choosing
 
     @ViewBuilder private var chooser: some View {
-        DeskHeading(L10n.text("選擇版本"))
+        DeskHeading(L10n.text("Select Version"))
         VStack(spacing: 0) {
             ForEach(MacOSRelease.all) { r in
                 HStack(spacing: 0) {
@@ -149,13 +149,13 @@ struct InstallView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(L10n.format("刪除 %@ 安裝檔", String(describing: r.name)))
+                        .accessibilityLabel(L10n.format("Delete %@ installer", String(describing: r.name)))
                         .padding(.trailing, 6)
                     }
                 }
                     .contextMenu {
                         if (Installer.haveImage(r) && Installer.isManagedImage(Installer.imagePath(r))) || Installer.partSize(r) != nil {
-                            Button(L10n.text("刪除下載檔"), role: .destructive) { activeDialog = .deleteDownload(r) }
+                            Button(L10n.text("Delete Download"), role: .destructive) { activeDialog = .deleteDownload(r) }
                         }
                     }
                 if r.id != MacOSRelease.all.last?.id { Rectangle().fill(Desk.hairline).frame(height: 0.5) }
@@ -164,7 +164,7 @@ struct InstallView: View {
         .deskCard()
         .id(refresh)
 
-        DeskHeading(L10n.text("安裝儲存位置"))
+        DeskHeading(L10n.text("Install Storage Location"))
         VStack(spacing: 0) {
             ForEach(InstallStorageMode.allCases) { mode in
                 Button {
@@ -209,7 +209,7 @@ struct InstallView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
                         Label(
-                            extStorage.isConfigured ? (extStorage.configuredName ?? L10n.text("外接 SSD")) : L10n.text("尚未選擇外接硬碟資料夾"),
+                            extStorage.isConfigured ? (extStorage.configuredName ?? L10n.text("External SSD")) : L10n.text("No External Drive Selected"),
                             systemImage: "externaldrive.fill"
                         )
                         .font(.system(size: 15, weight: .semibold))
@@ -217,23 +217,23 @@ struct InstallView: View {
                         Spacer()
                         if extStorage.isConfigured {
                             if extStorage.isConnected {
-                                Text(L10n.format("已連接%@ • 剩餘 %@", String(describing: extStorage.filesystemType.map { "（\($0)）" } ?? ""), String(describing: ByteText.string(UInt64(max(extStorage.freeBytes, 0))))))
+                                Text(L10n.format("Connected%@ • %@ free", String(describing: extStorage.filesystemType.map { " (\($0))" } ?? ""), String(describing: ByteText.string(UInt64(max(extStorage.freeBytes, 0))))))
                                     .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(Desk.good)
                             } else {
-                                Text(L10n.text("未連接"))
+                                Text(L10n.text("Disconnected"))
                                     .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(Desk.bad)
                             }
                         } else {
-                            Text(L10n.text("必選"))
+                            Text(L10n.text("Required"))
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(Desk.bad)
                         }
                     }
 
                     if extStorage.mode == .externalFull && extStorage.isConnected && !extStorage.supportsSparseFiles {
-                        Text(L10n.format("提醒：此硬碟為 %@ 格式，不支援稀疏檔案（Sparse File）。完整外接模式下系統映像會直接佔滿 64 GB 且建立時需等待數分鐘；外接 SSD 建議優先格式化為 APFS。", String(describing: extStorage.filesystemType ?? "exFAT")))
+                        Text(L10n.format("Note: This drive is formatted as %@, which does not support sparse files. Full External mode will immediately allocate 64 GB and take several minutes to create; APFS is recommended for external SSDs.", String(describing: extStorage.filesystemType ?? "exFAT")))
                             .font(.system(size: 12))
                             .foregroundStyle(Desk.warn)
                     }
@@ -241,7 +241,7 @@ struct InstallView: View {
                     if extStorage.isClearing {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text(L10n.text("正在清除 SSD 上的 Henge 資料…"))
+                            Text(L10n.text("Erasing Henge data on SSD…"))
                                 .font(.system(size: 13))
                                 .foregroundStyle(Desk.dim)
                         }
@@ -258,7 +258,7 @@ struct InstallView: View {
                     }
 
                     HStack(spacing: 14) {
-                        Button(extStorage.isConfigured ? L10n.text("變更外接資料夾…") : L10n.text("選擇外接 SSD 資料夾…")) {
+                        Button(extStorage.isConfigured ? L10n.text("Change External Folder…") : L10n.text("Select External SSD Folder…")) {
                             pickingExternalFolder = true
                         }
                         .font(.system(size: 15, weight: .semibold))
@@ -266,7 +266,7 @@ struct InstallView: View {
                         .disabled(extStorage.isClearing || machines.isBusy || Machines.isVMRunning)
                         Spacer()
                         if extStorage.isConfigured && !extStorage.isConnected {
-                            Button(L10n.text("重新偵測")) {
+                            Button(L10n.text("Re-detect")) {
                                 extStorage.refreshConnection()
                                 refresh += 1
                             }
@@ -280,7 +280,7 @@ struct InstallView: View {
                             Button {
                                 activeDialog = .ejectSSD
                             } label: {
-                                Label(L10n.text("安全退出 SSD（保留資料）"), systemImage: "eject")
+                                Label(L10n.text("Safe Eject SSD (Preserve Data)"), systemImage: "eject")
                                     .font(.system(size: 14, weight: .medium))
                             }
                             .foregroundStyle(Desk.dim)
@@ -294,7 +294,7 @@ struct InstallView: View {
                                         activeDialog = .clearSSD(summary)
                                     }
                                 } label: {
-                                    Label(L10n.text("清除 SSD 資料…"), systemImage: "trash")
+                                    Label(L10n.text("Erase SSD Data…"), systemImage: "trash")
                                         .font(.system(size: 14, weight: .medium))
                                 }
                                 .foregroundStyle(Desk.bad)
@@ -310,16 +310,16 @@ struct InstallView: View {
         }
         .deskCard()
 
-        DeskHeading(L10n.text("新增 Mac"))
+        DeskHeading(L10n.text("New Mac"))
         VStack(spacing: 0) {
-            TextField(L10n.text("名稱"), text: $name)
+            TextField(L10n.text("Name"), text: $name)
                 .font(.system(size: 16))
                 .padding(.horizontal, 17)
                 .padding(.vertical, 14)
             Rectangle().fill(Desk.hairline).frame(height: 0.5)
             Stepper(value: $ramMB, in: Device.memoryChoicesMB, step: GuestRAMBudget.stepMB) {
                 HStack {
-                    Text(L10n.text("記憶體")).font(.system(size: 16))
+                    Text(L10n.text("Memory")).font(.system(size: 16))
                     Spacer()
                     Text(GuestRAMBudget.text(ramMB)).font(.system(size: 16, weight: .semibold))
                 }
@@ -330,7 +330,7 @@ struct InstallView: View {
                 ramMB = Device.adaptiveGuestRAMMB
             } label: {
                 Label(
-                    Device.memoryBudget.physicalRAMMB > Device.memoryChoicesMB.upperBound ? L10n.text("配置設定上限（16 GB）") : L10n.text("配置全部實體 RAM"),
+                    Device.memoryBudget.physicalRAMMB > Device.memoryChoicesMB.upperBound ? L10n.text("Allocate Max Limit (16 GB)") : L10n.text("Allocate All Physical RAM"),
                     systemImage: "memorychip.fill"
                 )
                 .font(.system(size: 14, weight: .semibold))
@@ -343,7 +343,7 @@ struct InstallView: View {
                 .padding(.horizontal, 17)
                 .padding(.bottom, 12)
             if ramMB < 2048 {
-                Text(L10n.text("macOS 回復安裝環境至少使用 2 GB；安裝完成後依所選的記憶體配置啟動。"))
+                Text(L10n.text("macOS Recovery requires at least 2 GB during installation; your chosen RAM allocation applies once installed."))
                     .font(.system(size: 13))
                     .foregroundStyle(Desk.warn)
                     .padding(.horizontal, 17)
@@ -358,22 +358,22 @@ struct InstallView: View {
                 in: 1...Device.maxCPUCount
             ) {
                 HStack {
-                    Text(L10n.text("CPU 核心數")).font(.system(size: 16))
+                    Text(L10n.text("CPU Cores")).font(.system(size: 16))
                     Spacer()
-                    Text(L10n.format("%@ 核心", String(describing: clampedCPUs))).font(.system(size: 16, weight: .semibold))
+                    Text(L10n.format("%@ Cores", String(describing: clampedCPUs))).font(.system(size: 16, weight: .semibold))
                 }
             }
             .padding(.horizontal, 17)
             .padding(.vertical, 10)
             Rectangle().fill(Desk.hairline).frame(height: 0.5)
-            Toggle(extStorage.mode.needsExternalDrive ? L10n.text("安裝後自動清除安裝暫存檔") : L10n.text("安裝後刪除下載映像檔"), isOn: $deleteAfter)
+            Toggle(extStorage.mode.needsExternalDrive ? L10n.text("Clean up temp installer files after install") : L10n.text("Delete downloaded image after install"), isOn: $deleteAfter)
                 .font(.system(size: 16))
                 .padding(.horizontal, 17)
                 .padding(.vertical, 10)
         }
         .deskCard()
 
-        Button(Installer.haveImage(release) ? L10n.text("立即安裝") : L10n.text("下載並安裝")) {
+        Button(Installer.haveImage(release) ? L10n.text("Install Now") : L10n.text("Download & Install")) {
             installer.start(release, name: name.isEmpty ? "Mac" : name, ramMB: ramMB, cpus: clampedCPUs, keepImage: !deleteAfter)
         }
         .buttonStyle(DeskButtonStyle(enabled: canInstall))
@@ -386,7 +386,7 @@ struct InstallView: View {
             .padding(.top, 10)
         if !jitReady && !Device.chipTooOld {
             // Before any Mac exists, this is the only place to ask for JIT (#23).
-            Button(L10n.text("開啟 JIT")) { jit.enable() }
+            Button(L10n.text("Enable JIT")) { jit.enable() }
                 .buttonStyle(DeskButtonStyle())
                 .padding(.top, 12)
         }
@@ -402,25 +402,25 @@ struct InstallView: View {
 
     private var spaceCaption: String {
         if Device.chipTooOld { return Device.chipTooOldText }
-        if !jitReady { return JITBootstrap.lastFailure ?? L10n.format("請先開啟 JIT。%@", String(describing: jit.automaticDescription)) }
+        if !jitReady { return JITBootstrap.lastFailure ?? L10n.format("Enable JIT first. %@", String(describing: jit.automaticDescription)) }
         if extStorage.mode.needsExternalDrive {
             if !extStorage.isConfigured {
-                return L10n.text("請先選擇外接 USB-C SSD 資料夾，或將安裝位置切回「本機儲存（原始模式）」。")
+                return L10n.text("Select an external USB-C SSD folder first, or switch back to \"Internal Storage\".")
             }
             if !extStorage.isConnected {
-                return L10n.format("請先插上「%@」，或切回「本機儲存」。", String(describing: extStorage.configuredName ?? L10n.text("外接硬碟")))
+                return L10n.format("Connect \"%@\" first, or switch back to \"Internal Storage\".", String(describing: extStorage.configuredName ?? L10n.text("External Drive")))
             }
         }
         let internalNeed = ByteText.string(UInt64(Installer.internalSpaceNeeded(release)))
         let extNeed = ByteText.string(UInt64(Installer.externalSpaceNeeded(release)))
-        let drive = extStorage.configuredName ?? L10n.text("外接 SSD")
+        let drive = extStorage.configuredName ?? L10n.text("External SSD")
         switch extStorage.mode {
         case .internalOnly:
-            return L10n.format("安裝期間請保持 Henge 開啟。需要這台 %@ 至少 %@ 本機可用空間。", String(describing: Device.name), String(describing: internalNeed))
+            return L10n.format("Keep iDream open during installation. This %@ requires at least %@ of free local space.", String(describing: Device.name), String(describing: internalNeed))
         case .externalStaging:
-            return L10n.format("安裝期間請保持連線。這台 %@ 需要約 %@（存放完成後的系統），「%@」需約 %@（安裝完自動清除）。", String(describing: Device.name), String(describing: internalNeed), String(describing: drive), String(describing: extNeed))
+            return L10n.format("Keep drive connected during installation. This %@ needs ~%@ (for the installed system), and \"%@\" needs ~%@ (auto-cleaned after install).", String(describing: Device.name), String(describing: internalNeed), String(describing: drive), String(describing: extNeed))
         case .externalFull:
-            return L10n.format("安裝期間請保持 Henge 開啟並維持「%@」連線。外接碟需約 %@，這台 %@ 只需約 %@ 緩衝空間；完成後可帶到別台 iPad 隨插即用。", String(describing: drive), String(describing: extNeed), String(describing: Device.name), String(describing: internalNeed))
+            return L10n.format("Keep iDream open and \"%@\" connected during installation. The external drive needs ~%@, while this %@ only needs ~%@ of buffer space; portable across iPads once finished.", String(describing: drive), String(describing: extNeed), String(describing: Device.name), String(describing: internalNeed))
         }
     }
 
@@ -429,12 +429,12 @@ struct InstallView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(r.name).font(.system(size: 16, weight: .medium)).foregroundStyle(Desk.text)
                 if let size = Installer.imageSize(r) {
-                    Text(L10n.format("已下載完成，%@", String(describing: ByteText.string(UInt64(size))))).font(.system(size: 13)).foregroundStyle(Desk.good)
+                    Text(L10n.format("Downloaded, %@", String(describing: ByteText.string(UInt64(size))))).font(.system(size: 13)).foregroundStyle(Desk.good)
                 } else if let part = Installer.partSize(r) {
-                    Text(L10n.format("已下載 %@／共 %@（支援續傳）", String(describing: ByteText.string(UInt64(part))), String(describing: ByteText.string(UInt64(r.bytes)))))
+                    Text(L10n.format("Downloaded %@ of %@ (resumable)", String(describing: ByteText.string(UInt64(part))), String(describing: ByteText.string(UInt64(r.bytes)))))
                         .font(.system(size: 13)).foregroundStyle(Desk.dim)
                 } else {
-                    Text(L10n.format("需下載 %@", String(describing: ByteText.string(UInt64(r.bytes))))).font(.system(size: 13)).foregroundStyle(Desk.dim)
+                    Text(L10n.format("Download size: %@", String(describing: ByteText.string(UInt64(r.bytes))))).font(.system(size: 13)).foregroundStyle(Desk.dim)
                 }
                 Text(L10n.text(r.note)).font(.system(size: 13)).foregroundStyle(Desk.dim)
             }
@@ -448,7 +448,7 @@ struct InstallView: View {
 
     // MARK: Going
 
-    private static let stages = [L10n.text("下載系統"), L10n.text("啟動安裝程式"), L10n.text("寫入 macOS"), L10n.text("驗證系統"), L10n.text("完成收尾")]
+    private static let stages = [L10n.text("Download"), L10n.text("Boot Installer"), L10n.text("Install macOS"), L10n.text("Verify"), L10n.text("Finish")]
 
     private var stage: Int {
         switch installer.phase {
@@ -476,13 +476,13 @@ struct InstallView: View {
         let elapsed = Date().timeIntervalSince(stageStarted)
         guard stageSeen == stage, fraction > 0.03, fraction < 1, elapsed > 10 else { return nil }
         let minutes = Int((elapsed / fraction * (1 - fraction) / 60).rounded(.up))
-        return minutes <= 1 ? L10n.text("此步驟預估還需約 1 分鐘") : L10n.format("此步驟預估還需約 %@ 分鐘", String(describing: minutes))
+        return minutes <= 1 ? L10n.text("About 1 min remaining for this step") : L10n.format("About %@ min remaining for this step", String(describing: minutes))
     }
 
     @ViewBuilder private var progress: some View {
         let activeRelease = installer.installingReleaseName.isEmpty ? release.name : installer.installingReleaseName
-        let activeTarget = installer.installingTargetLabel.isEmpty ? L10n.format("這台 %@", String(describing: Device.name)) : installer.installingTargetLabel
-        Text(L10n.format("正在安裝 %@ 至%@，請保持 Henge 開啟於前景。", String(describing: activeRelease), String(describing: activeTarget)))
+        let activeTarget = installer.installingTargetLabel.isEmpty ? L10n.format("this %@", String(describing: Device.name)) : installer.installingTargetLabel
+        Text(L10n.format("Installing %@ to %@. Please keep iDream open in the foreground.", String(describing: activeRelease), String(describing: activeTarget)))
             .font(.system(size: 16))
             .foregroundStyle(Desk.dim)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -494,7 +494,7 @@ struct InstallView: View {
                 Text("\(Int(fraction * 100))%")
                     .font(.system(size: 66, weight: .bold))
                     .monospacedDigit()
-                Text(timeLeft ?? L10n.format("步驟 %@／%@", String(describing: stage + 1), String(describing: Self.stages.count)))
+                Text(timeLeft ?? L10n.format("Step %@ of %@", String(describing: stage + 1), String(describing: Self.stages.count)))
                     .font(.system(size: 15))
                     .foregroundStyle(Desk.dim)
                     .padding(.top, 2)
@@ -515,7 +515,7 @@ struct InstallView: View {
             stageStarted = Date()
         }
 
-        DeskHeading(L10n.text("安裝進度"))
+        DeskHeading(L10n.text("Installation Progress"))
         VStack(spacing: 0) {
             ForEach(Array(Self.stages.enumerated()), id: \.offset) { i, title in
                 HStack {
@@ -536,7 +536,7 @@ struct InstallView: View {
         }
         .deskCard()
 
-        Button(details ? L10n.text("隱藏詳細資訊") : L10n.text("顯示詳細資訊")) { withAnimation { details.toggle() } }
+        Button(details ? L10n.text("Hide Details") : L10n.text("Show Details")) { withAnimation { details.toggle() } }
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(Desk.accentLight)
             .padding(.top, 14)
@@ -558,7 +558,7 @@ struct InstallView: View {
     private func finished(_ text: String) -> some View {
         VStack(spacing: 14) {
             Image(systemName: "checkmark.circle.fill").font(.system(size: 54)).foregroundStyle(Desk.good).padding(.top, 8)
-            Text(L10n.text("安裝完成")).font(.system(size: 24, weight: .bold))
+            Text(L10n.text("Installation Complete")).font(.system(size: 24, weight: .bold))
             Text(L10n.text(text)).font(.system(size: 15)).foregroundStyle(Desk.dim).multilineTextAlignment(.center)
         }
         .padding(20)
@@ -569,16 +569,16 @@ struct InstallView: View {
 
     @ViewBuilder private func failed(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(L10n.text("安裝未完成")).font(.system(size: 22, weight: .bold))
+            Text(L10n.text("Installation Incomplete")).font(.system(size: 22, weight: .bold))
             Text(L10n.text(text)).font(.system(size: 15))
-            Text(L10n.text("請從多工上滑完全關閉 Henge 再重開後重試（每次開啟僅能初始化一次安裝）。"))
+            Text(L10n.text("Force quit iDream from the App Switcher and reopen to retry (only one installation can be initialized per launch)."))
                 .font(.system(size: 13)).foregroundStyle(Desk.dim)
-            Button(L10n.text("返回")) { installer.reset() }.buttonStyle(DeskButtonStyle()).padding(.top, 6)
+            Button(L10n.text("Back")) { installer.reset() }.buttonStyle(DeskButtonStyle()).padding(.top, 6)
         }
         .padding(18)
         .deskCard(radius: 30)
         .padding(.top, 8)
-        DeskHeading(L10n.text("日誌"))
+        DeskHeading(L10n.text("Logs"))
         LogTail().padding(14).frame(maxWidth: .infinity, alignment: .leading).deskCard()
     }
 }

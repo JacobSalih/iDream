@@ -68,15 +68,15 @@ enum JITNetworkAdvice {
         guard let problem = JITConnectionProblem(helperMessage: helperMessage) else { return nil }
         if problem == .pairing {
             return JITAdvice(
-                message: "裝置端關閉了連線，通常是已不接受這份配對檔案。請重新配對，並確認已開啟 LocalDevVPN。",
+                message: "The device closed the connection, usually because it no longer accepts this pairing file. Pair again and make sure LocalDevVPN is enabled.",
                 actions: [.pairAgain, .connectLocalDevVPN])
         }
         guard situation == .cellularOnly else {
-            return JITAdvice(message: "Henge 無法連線到此裝置。請先開啟 LocalDevVPN 後再試一次。",
+            return JITAdvice(message: "iDream could not connect to this device. Turn on LocalDevVPN first and try again.",
                              actions: [.connectLocalDevVPN])
         }
         return JITAdvice(
-            message: "僅使用行動網路時，即使 LocalDevVPN 顯示已連線，iOS 仍可能誤將流量送到行動網路。請在控制中心關閉「行動數據」2 秒後重開，或暫時連上任一 Wi-Fi（熱點亦可）。保持 LocalDevVPN 連線並關閉 Tailscale 等其他 VPN 後重試。",
+            message: "On cellular data only, iOS may still route traffic over the mobile network even when LocalDevVPN shows connected. Toggle Cellular Data off for 2 seconds and back on in Control Center, or connect temporarily to any Wi-Fi network (a hotspot works too). Keep LocalDevVPN connected and disconnect other VPNs such as Tailscale before retrying.",
             actions: [.connectLocalDevVPN])
     }
 }
@@ -96,7 +96,7 @@ enum JITRetryPolicy {
 
     /// Shown while waiting to try attempt `nextAttempt` (the first retry is attempt 2).
     static func statusText(nextAttempt: Int) -> String {
-        "正透過 LocalDevVPN 重新嘗試（第 \(nextAttempt)/\(maxAttempts) 次）…"
+        "Retrying via LocalDevVPN (attempt \(nextAttempt) of \(maxAttempts))…"
     }
 
     static func decision(situation: NetworkSituation, problem: JITConnectionProblem, attempt: Int) -> JITRetryDecision {

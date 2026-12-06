@@ -9,10 +9,10 @@ final class GuestMemoryMonitor: ObservableObject {
 
         var text: String {
             switch self {
-            case .unknown: return L10n.text("尚未回報")
-            case .normal: return L10n.text("正常")
-            case .warning: return L10n.text("偏高")
-            case .critical: return L10n.text("嚴重")
+            case .unknown: return L10n.text("Not Reported")
+            case .normal: return L10n.text("Normal")
+            case .warning: return L10n.text("Elevated")
+            case .critical: return L10n.text("Critical")
             }
         }
     }
@@ -47,17 +47,17 @@ struct MemoryStatusView: View {
     var body: some View {
         let _ = interfaceLocale
         VStack(alignment: .leading, spacing: 8) {
-            LabeledContent(L10n.text("偵測到的實體 RAM"), value: "\(GuestRAMBudget.text(Device.memoryBudget.physicalRAMMB))（\(Device.memoryBudget.physicalRAMMB) MB）")
-            LabeledContent(L10n.text("本次 JIT 快取"), value: GuestRAMBudget.text(Device.memoryBudget.jitCacheMB))
-            LabeledContent(L10n.text("目前 App 配額餘量"), value: GuestRAMBudget.text(monitor.availableAppRAMMB))
-            LabeledContent(L10n.text("系統記憶體壓力"), value: monitor.pressure.text)
+            LabeledContent(L10n.text("Detected Physical RAM"), value: "\(GuestRAMBudget.text(Device.memoryBudget.physicalRAMMB)) (\(Device.memoryBudget.physicalRAMMB) MB)")
+            LabeledContent(L10n.text("Session JIT Cache"), value: GuestRAMBudget.text(Device.memoryBudget.jitCacheMB))
+            LabeledContent(L10n.text("Available App Memory Quota"), value: GuestRAMBudget.text(monitor.availableAppRAMMB))
+            LabeledContent(L10n.text("System Memory Pressure"), value: monitor.pressure.text)
                 .foregroundStyle(monitor.pressure == .warning || monitor.pressure == .critical ? Desk.bad : Desk.dim)
             if let notice = Device.memoryBudget.notice(for: ramMB) {
                 Label(L10n.text(notice.text), systemImage: notice.isHighRisk ? "exclamationmark.triangle.fill" : "info.circle")
                     .foregroundStyle(notice.isHighRisk ? Desk.bad : Desk.warn)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(L10n.text("App 配額餘量不是全機空閒 RAM。大記憶體權限與 No Footprint 不會增加實體記憶體；配置只警示，不強制預留。"))
+            Text(L10n.text("Available app quota is not total free device RAM. Increased memory entitlements and No Footprint do not add physical RAM; allocations show warnings only and are not strictly reserved."))
                 .foregroundStyle(Desk.dim)
                 .fixedSize(horizontal: false, vertical: true)
         }

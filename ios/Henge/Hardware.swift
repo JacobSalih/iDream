@@ -89,7 +89,7 @@ enum Device {
 
     /// Compatibility for whole-GB controls. Advice never changes the configured RAM.
     static func memoryNote(_ gb: Int) -> String? {
-        guard memoryChoices.contains(gb) else { return "記憶體設定無效；目前可設定 1–16 GB。" }
+        guard memoryChoices.contains(gb) else { return "Invalid memory setting; currently 1–16 GB is supported." }
         return memoryBudget.notice(for: gb * 1024)?.text
     }
 
@@ -103,7 +103,7 @@ enum Device {
     }()
 
     static var chipTooOldText: String {
-        L10n.format("這台 %@ 無法執行 macOS。Henge 需要 A14、M1 或更新的晶片。", name)
+        L10n.format("This %@ cannot run macOS. iDream requires an A14, M1, or newer chip.", name)
     }
 
     /// What this device is called and the chip it has, for a Mac that reports its host

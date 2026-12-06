@@ -29,39 +29,31 @@ struct SettingsView: View {
     @AppStorage(EngineTuning.compactJitMetadataKey) private var compactJitMetadata = (ProcessInfo.processInfo.physicalMemory < (10_000 << 20))
     @AppStorage(JITBootstrap.codeCacheKey) private var codeCacheMB = JITBootstrap.defaultCodeCacheMB
     @AppStorage(DeskAppearance.key) private var appearance = DeskAppearance.system
-    @AppStorage(AppLanguage.storageKey) private var interfaceLanguage = AppLanguage.current.rawValue
     @AppStorage(InstantResume.key) private var instantResume = false
     @AppStorage(MacAppsFeature.key) private var macApps = false
     @State private var pickingExternalFolder = false
     @State private var ssdDialog: SSDDialog?
 
-    private var languageSelection: Binding<String> {
-        Binding(
-            get: { (AppLanguage(rawValue: interfaceLanguage) ?? .zhHant).rawValue },
-            set: { interfaceLanguage = $0 }
-        )
-    }
-
     private var inputDescription: String {
         if inputMode == .touchscreen {
-            return L10n.text("單指輕點為左鍵點擊；輕點後按住即可開始拖曳；兩指快速輕點為右鍵點擊。")
+            return L10n.text("Single-finger tap to left-click; tap and hold to drag; quick two-finger tap to right-click.")
         }
         switch volumeMode {
         case .delayHold:
-            return L10n.text("「延遲長按」會偵測您是短按或長按音量鍵，所有點擊約為 0.5 秒。")
+            return L10n.text("\"Delay Hold\" detects short vs. long volume presses; clicks register in ~0.5s.")
         case .tapThenDrag:
-            return L10n.text("「先點後拖」可縮短一般點擊反應時間，但開始按住拖曳前會先送出一次單擊。")
+            return L10n.text("\"Tap Then Drag\" speeds up regular clicks, but sends an initial click before dragging.")
         case .intercept:
-            return L10n.text("透過啟用相機管線完整攔截音量鍵事件，行為最接近真實滑鼠按鍵，但機身溫度會略為上升。")
+            return L10n.text("Uses the camera pipeline to intercept hardware volume events like real mouse buttons (slightly increases device warmth).")
         }
     }
 
     private var ssdDialogTitle: String {
         switch ssdDialog {
         case .confirmEject:
-            return L10n.text("確定要安全退出外接 SSD 嗎？")
+            return L10n.text("Safely eject external SSD?")
         case .confirmClear(let summary):
-            return L10n.format("確定清除「%@」上的 Henge 資料？", String(describing: summary.driveName))
+            return L10n.format("Erase Henge data on \"%@\"?", String(describing: summary.driveName))
         case .none:
             return ""
         }
@@ -71,163 +63,152 @@ struct SettingsView: View {
         let _ = interfaceLocale
         NavigationStack {
             Form {
-                Section(L10n.text("介面語言")) {
-                    Picker(L10n.text("語言"), selection: languageSelection) {
-                        Text(verbatim: "繁體中文").tag(AppLanguage.zhHant.rawValue)
-                        Text(verbatim: "English").tag(AppLanguage.en.rawValue)
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("interface-language-picker")
-                }
-                .listRowBackground(Desk.card)
-                Section(L10n.text("JIT 加速引擎")) {
-                    LabeledContent(L10n.text("狀態"), value: JITBootstrap.ready ? L10n.text("已開啟") : L10n.text("未開啟"))
-                    Picker(L10n.text("啟用方式"), selection: $jit.method) {
+                Section(L10n.text("JIT Acceleration Engine")) {
+                    LabeledContent(L10n.text("Status"), value: JITBootstrap.ready ? L10n.text("Enabled") : L10n.text("Disabled"))
+                    Picker(L10n.text("Method"), selection: $jit.method) {
                         ForEach(JITMethod.allCases) { Text(L10n.text($0.title)).tag($0) }
                     }
-                    // Refresh the cached selection label without replacing settings or VM state.
-                    .id(interfaceLanguage)
-                    Text(jit.method == .automatic ? L10n.text(jit.automaticDescription) : L10n.format("iPac 將使用「%@」。", L10n.text(jit.method.title)))
+                    Text(jit.method == .automatic ? L10n.text(jit.automaticDescription) : L10n.format("iDream will use \"%@\".", L10n.text(jit.method.title)))
                         .font(.footnote).foregroundStyle(.secondary)
-                    Button(L10n.text("設定 JIT")) { jit.showSetup = true }
-                    Toggle(L10n.text("開啟 iPac 時自動啟用 JIT"), isOn: $jitAtLaunch)
+                    Button(L10n.text("Configure JIT")) { jit.showSetup = true }
+                    Toggle(L10n.text("Auto-enable JIT on launch"), isOn: $jitAtLaunch)
                     if jitAtLaunch {
-                        Text(L10n.text("若 LocalDevVPN 尚未連線，iPac 會自動開啟 VPN 連線後返回。"))
+                        Text(L10n.text("If LocalDevVPN is disconnected, iDream will open it to connect and return automatically."))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    LabeledContent(L10n.text("程式碼快取保留區"), value: L10n.format("%@ MB（每次啟動配給）", String(describing: JITBootstrap.jitBytes >> 20)))
+                    LabeledContent(L10n.text("Code Cache Reservation"), value: L10n.format("%@ MB (allocated per launch)", String(describing: JITBootstrap.jitBytes >> 20)))
                 }
                 .listRowBackground(Desk.card)
-                Section(L10n.text("記憶體配額")) {
-                    LabeledContent(L10n.text("裝置實體記憶體"), value: "\(Device.physicalMemoryGB) GB")
-                    LabeledContent(L10n.text("大記憶體 Entitlement"), value: Entitlements.increasedMemory ? L10n.text("已自動啟用") : L10n.text("尚未啟用"))
-                    LabeledContent(L10n.text("App 上限（啟動時）"), value: ByteText.string(UInt64(Entitlements.memoryLimitAtLaunch)))
-                    LabeledContent(L10n.text("可用記憶體空間"), value: ByteText.string(UInt64(henge_available_memory())))
-                    LabeledContent(L10n.text("核心 No Footprint 狀態"), value: henge_vm_can_no_footprint() != 0 ? L10n.text("可使用") : L10n.text("待機（附加 JIT 後自動啟用）"))
-                    Toggle(L10n.text("開啟 iPac 時自動檢查並啟用大記憶體"), isOn: $moreRam.autoEnableOnLaunch)
+                Section(L10n.text("Memory Quota")) {
+                    LabeledContent(L10n.text("Device Physical RAM"), value: "\(Device.physicalMemoryGB) GB")
+                    LabeledContent(L10n.text("Increased Memory Entitlement"), value: Entitlements.increasedMemory ? L10n.text("Active") : L10n.text("Not Enabled"))
+                    LabeledContent(L10n.text("App Limit (at Launch)"), value: ByteText.string(UInt64(Entitlements.memoryLimitAtLaunch)))
+                    LabeledContent(L10n.text("Available Memory"), value: ByteText.string(UInt64(henge_available_memory())))
+                    LabeledContent(L10n.text("Kernel No-Footprint Status"), value: henge_vm_can_no_footprint() != 0 ? L10n.text("Available") : L10n.text("Standby (active once JIT attaches)"))
+                    Toggle(L10n.text("Auto-unlock max memory on launch"), isOn: $moreRam.autoEnableOnLaunch)
                     Button {
                         moreRam.showSheet = true
                     } label: {
                         Label(
-                            Entitlements.increasedMemory ? L10n.text("管理大記憶體權限與 GetMoreRam／iRAM+…") : L10n.text("一鍵自動解鎖最大記憶體…"),
+                            Entitlements.increasedMemory ? L10n.text("Manage Memory Entitlement & GetMoreRam / iRAM+…") : L10n.text("Unlock Max Memory…"),
                             systemImage: "memorychip"
                         )
                     }
                     Text(Entitlements.increasedMemory
-                         ? L10n.text("已自動具備大記憶體權限。開機並掛載 JIT 後，虛擬 Mac 記憶體由核心以 LEDGER_NO_FOOTPRINT 免計入 App 上限。")
-                         : L10n.text("點上方登入一次 Apple ID 或匯入 SideStore 帳號 JSON，iPac 會自動在背景為目前 App ID 開通大記憶體；再於簽名工具點一次 Refresh 即生效。"))
+                         ? L10n.text("Increased memory entitlement is active. Once JIT attaches on boot, guest RAM bypasses the app quota via kernel LEDGER_NO_FOOTPRINT.")
+                         : L10n.text("Sign in with your Apple ID or import a SideStore account JSON above, and iDream will enable max memory for the current App ID in the background; then tap Refresh once in your signer."))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Desk.card)
                 if Device.isPad {
-                    Section(L10n.text("滑鼠與觸控板")) {
-                        Picker(L10n.text("觸控手勢模式 (Sill)"), selection: $sillTouchMode) {
-                            Text(L10n.text("Sill 多指觸控板")).tag(TrackpadTouchMode.trackpad.rawValue)
-                            Text(L10n.text("直接觸控指標")).tag(TrackpadTouchMode.directPointer.rawValue)
+                    Section(L10n.text("Mouse & Trackpad")) {
+                        Picker(L10n.text("Touch Gesture Mode (Sill)"), selection: $sillTouchMode) {
+                            Text(L10n.text("Sill Multi-Touch Trackpad")).tag(TrackpadTouchMode.trackpad.rawValue)
+                            Text(L10n.text("Direct Touch Pointer")).tag(TrackpadTouchMode.directPointer.rawValue)
                         }
                         .pickerStyle(.segmented)
-                        Text(L10n.text("支援四指輕點顯示／隱藏控制列。Sill 多指觸控板可直接用兩指捲動／縮放與三指切換桌面；直接觸控指標則以單指拖曳移動游標、兩指捲動。"))
+                        Text(L10n.text("Four-finger tap shows/hides the toolbar. Sill Trackpad supports two-finger scroll/zoom and three-finger drag; Direct Pointer moves the cursor with one finger and scrolls with two."))
                             .font(.footnote).foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(L10n.text("游標移動速度"))
+                            Text(L10n.text("Cursor Speed"))
                             Slider(value: $mouseSpeed, in: 0.5...3)
                         }
-                        Toggle(L10n.text("自然捲動方向（反轉捲動）"), isOn: $reverseScrolling)
+                        Toggle(L10n.text("Natural Scrolling"), isOn: $reverseScrolling)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(L10n.text("滾輪捲動速度"))
+                            Text(L10n.text("Scroll Speed"))
                             Slider(value: $scrollSpeed, in: 0.1...1.5)
                         }
-                        Toggle(L10n.text("對調實體滑鼠右鍵與中鍵"), isOn: $swapMouseButtons)
-                        Text(L10n.text("僅在部分第三方滑鼠右鍵與中鍵功能相反時開啟（觸控螢幕手勢不受影響）。需重新啟動 Mac 生效。"))
+                        Toggle(L10n.text("Swap Physical Right & Middle Mouse Buttons"), isOn: $swapMouseButtons)
+                        Text(L10n.text("Enable only if a third-party mouse swaps right and middle clicks (does not affect touchscreen gestures). Requires Mac restart."))
                             .font(.footnote).foregroundStyle(.secondary)
-                        Text(L10n.text("外接巧控鍵盤或藍牙滑鼠可直接移動 Mac 游標。游標速度於下次啟動生效，捲動速度立即生效。"))
+                        Text(L10n.text("External Magic Keyboard or Bluetooth mice control the cursor directly. Cursor speed applies on next boot; scroll speed applies immediately."))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     .listRowBackground(Desk.card)
                 }
                 if !Device.isPad {
-                    Section(L10n.text("觸控板操作")) {
-                        Picker(L10n.text("點擊方式"), selection: $inputMode) {
-                            Text(L10n.text("觸控螢幕")).tag(VolumeClicks.InputMode.touchscreen)
-                            Text(L10n.text("音量鍵控制")).tag(VolumeClicks.InputMode.volumeButtons)
+                    Section(L10n.text("Trackpad Input")) {
+                        Picker(L10n.text("Click Method"), selection: $inputMode) {
+                            Text(L10n.text("Touchscreen")).tag(VolumeClicks.InputMode.touchscreen)
+                            Text(L10n.text("Volume Buttons")).tag(VolumeClicks.InputMode.volumeButtons)
                         }
                         .pickerStyle(.menu)
                         if inputMode == .volumeButtons {
-                            Picker(L10n.text("按鍵模式"), selection: $volumeMode) {
-                                Text(L10n.text("延遲長按")).tag(VolumeClicks.Mode.delayHold)
-                                Text(L10n.text("先點後拖")).tag(VolumeClicks.Mode.tapThenDrag)
-                                Text(L10n.text("相機攔截模式")).tag(VolumeClicks.Mode.intercept)
+                            Picker(L10n.text("Button Mode"), selection: $volumeMode) {
+                                Text(L10n.text("Delay Hold")).tag(VolumeClicks.Mode.delayHold)
+                                Text(L10n.text("Tap Then Drag")).tag(VolumeClicks.Mode.tapThenDrag)
+                                Text(L10n.text("Camera Intercept")).tag(VolumeClicks.Mode.intercept)
                             }
                             .pickerStyle(.menu)
-                            Toggle(L10n.text("對調音量鍵左右功能"), isOn: $swapButtons)
+                            Toggle(L10n.text("Swap Left/Right Volume Buttons"), isOn: $swapButtons)
                         }
-                        Text(L10n.format("iPac 可將螢幕模擬為 Magic Trackpad 支援原生 macOS 多指手勢。\n\n%@", String(describing: inputDescription)))
+                        Text(L10n.format("iDream simulates a Magic Trackpad on screen with native macOS multi-touch gestures.\n\n%@", String(describing: inputDescription)))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     .listRowBackground(Desk.card)
                 }
-                Section(L10n.text("效能與引擎調整")) {
-                    Picker(L10n.text("Mac 更新率"), selection: $refreshRate) {
+                Section(L10n.text("Performance & Engine Tuning")) {
+                    Picker(L10n.text("Display Refresh Rate"), selection: $refreshRate) {
                         Text("30 Hz").tag(30)
                         Text("60 Hz").tag(60)
                         Text("120 Hz").tag(120)
                     }
                     .pickerStyle(.segmented)
-                    Toggle(L10n.text("提高虛擬 CPU 排程優先級"), isOn: $pCoreQos)
-                    Toggle(L10n.text("加快虛擬磁碟寫入速度"), isOn: $fastFlush)
-                    Toggle(L10n.text("更快從閒置狀態喚醒（微幅增加耗電）"), isOn: $wfiSpin)
-                    Toggle(L10n.text("Superblocks 轉譯最佳化（實驗性）"), isOn: $superblocks)
-                    Picker(L10n.text("JIT 指令快取大小"), selection: $codeCacheMB) {
+                    Toggle(L10n.text("Boost Virtual CPU Scheduling Priority"), isOn: $pCoreQos)
+                    Toggle(L10n.text("Faster Virtual Disk Writes"), isOn: $fastFlush)
+                    Toggle(L10n.text("Faster Idle Wakeup (Slightly Higher Power Use)"), isOn: $wfiSpin)
+                    Toggle(L10n.text("Superblocks Translation Optimization (Experimental)"), isOn: $superblocks)
+                    Picker(L10n.text("JIT Code Cache Size"), selection: $codeCacheMB) {
                         Text("512 MB").tag(512)
                         Text("1 GB").tag(1024)
                         Text("1.5 GB").tag(1536)
                     }
-                    Text(L10n.text("較大的指令快取可減少重譯次數並提升流暢度，需重開 iPac 生效；若較小記憶體機型無法啟用 JIT 請調低此值。"))
+                    Text(L10n.text("A larger code cache reduces recompilation and improves smoothness (requires restarting iDream); lower this if JIT fails to enable on lower-memory devices."))
                         .font(.footnote).foregroundStyle(.secondary)
                     Toggle(isOn: $compactJitMetadata) {
-                        Label(L10n.text("JIT 中繼資料緊湊儲存（實驗性）"), systemImage: "memorychip")
+                        Label(L10n.text("Compact JIT Metadata (Experimental)"), systemImage: "memorychip")
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .help(L10n.text("保留指令快取容量與有效程式碼；下次啟動 Mac 時套用。"))
+                    .help(L10n.text("Preserves code cache capacity and active blocks; applies on next Mac boot."))
                     .accessibilityIdentifier("jit-compact-metadata-toggle")
-                    Text(L10n.text("30 Hz 最省效能、60 Hz 最流暢（非 120 Hz 機型會自動限制於 60 Hz）。以上設定將於下次啟動 Mac 時套用。"))
+                    Text(L10n.text("30 Hz saves power, 60 Hz is smoothest (non-120 Hz devices cap at 60 Hz). Changes apply on next Mac boot."))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Desk.card)
-                Section(L10n.text("即時續玩（背景凍結儲存）")) {
-                    Toggle(L10n.text("離開時自動保存執行狀態"), isOn: $instantResume)
-                    Text(L10n.text("切換至背景時會自動把目前 Mac 狀態壓縮寫入儲存空間，即使 iOS 回收 iPac 也可於幾秒內接續剛剛的畫面（實驗性）。"))
+                Section(L10n.text("Instant Resume (Background State Freeze)")) {
+                    Toggle(L10n.text("Auto-Save State on Background"), isOn: $instantResume)
+                    Text(L10n.text("Compresses and saves the running Mac state when backgrounded so you can resume in seconds even if iOS terminates iDream (experimental)."))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Desk.card)
-                Section(L10n.text("Mac App 獨立執行（實驗性）")) {
-                    Toggle(L10n.text("啟用免開 macOS 直接執行功能"), isOn: $macApps)
-                    Text(L10n.text("開啟後可在首頁右上角「＋」直接匯入 .dmg 或 .app，目前支援命令列工具（視窗軟體仍在開發中）。"))
+                Section(L10n.text("Standalone Mac Apps (Experimental)")) {
+                    Toggle(L10n.text("Run Mac Apps Without Booting macOS"), isOn: $macApps)
+                    Text(L10n.text("Import .dmg or .app bundles directly from the \"+\" menu on Home. Currently supports CLI tools (windowed GUI apps in development)."))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Desk.card)
-                Section(L10n.text("外觀")) {
-                    Picker(L10n.text("主題外觀"), selection: $appearance) {
+                Section(L10n.text("Appearance")) {
+                    Picker(L10n.text("Theme"), selection: $appearance) {
                         ForEach(DeskAppearance.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    Text(L10n.format("「跟隨系統」會隨 %@ 的淺色／深色設定切換；執行 Mac 畫面期間固定為深色。", String(describing: Device.name)))
+                    Text(L10n.format("\"System\" follows %@'s light/dark setting; active Mac sessions always use dark mode.", String(describing: Device.name)))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Desk.card)
-                Section(L10n.text("外接 SSD 管理與硬體設定")) {
-                    LabeledContent(L10n.text("安裝儲存模式"), value: extStorage.mode.shortTitle)
+                Section(L10n.text("External SSD & Hardware")) {
+                    LabeledContent(L10n.text("Install Storage Mode"), value: extStorage.mode.shortTitle)
                     if extStorage.isConfigured {
-                        LabeledContent(L10n.text("已綁定外接資料夾"), value: extStorage.configuredName ?? L10n.text("外接 SSD"))
-                        LabeledContent(L10n.text("連線狀態"), value: extStorage.isConnected ? L10n.format("已連接%@", String(describing: extStorage.filesystemType.map { "（\($0)）" } ?? "")) : L10n.text("未連接"))
+                        LabeledContent(L10n.text("Linked External Folder"), value: extStorage.configuredName ?? L10n.text("External SSD"))
+                        LabeledContent(L10n.text("Connection Status"), value: extStorage.isConnected ? L10n.format("Connected%@", String(describing: extStorage.filesystemType.map { " (\($0))" } ?? "")) : L10n.text("Disconnected"))
                         if extStorage.isConnected {
-                            LabeledContent(L10n.text("SSD 可用空間"), value: ByteText.string(UInt64(max(extStorage.freeBytes, 0))))
+                            LabeledContent(L10n.text("SSD Free Space"), value: ByteText.string(UInt64(max(extStorage.freeBytes, 0))))
                         }
                     } else if let mountedExt = machines.all.first(where: \.isExternal) {
-                        LabeledContent(L10n.text("已掛載隨身硬碟"), value: mountedExt.externalDriveName ?? L10n.text("外接 SSD"))
-                        LabeledContent(L10n.text("連線狀態"), value: mountedExt.isAvailable ? L10n.text("已連接") : L10n.text("未連接"))
+                        LabeledContent(L10n.text("Mounted Portable Drive"), value: mountedExt.externalDriveName ?? L10n.text("External SSD"))
+                        LabeledContent(L10n.text("Connection Status"), value: mountedExt.isAvailable ? L10n.text("Connected") : L10n.text("Disconnected"))
                     }
-                    Button(L10n.text("選擇／變更外接 SSD 資料夾…")) {
+                    Button(L10n.text("Select / Change External SSD Folder…")) {
                         pickingExternalFolder = true
                     }
                     .disabled(extStorage.isClearing || machines.isBusy || Machines.isVMRunning)
@@ -236,7 +217,7 @@ struct SettingsView: View {
                         Button {
                             ssdDialog = .confirmEject
                         } label: {
-                            Label(L10n.text("安全退出 SSD（保留所有資料）"), systemImage: "eject")
+                            Label(L10n.text("Safe Eject SSD (Preserve All Data)"), systemImage: "eject")
                         }
                         .disabled(extStorage.isClearing || machines.isBusy || Machines.isVMRunning)
                     }
@@ -247,7 +228,7 @@ struct SettingsView: View {
                                 ssdDialog = .confirmClear(summary)
                             }
                         } label: {
-                            Label(L10n.text("清除 SSD 上的 iPac／Henge 資料…"), systemImage: "trash")
+                            Label(L10n.text("Erase iDream / Henge Data on SSD…"), systemImage: "trash")
                         }
                         .disabled(extStorage.isClearing || machines.isBusy || Machines.isVMRunning)
                     }
@@ -255,7 +236,7 @@ struct SettingsView: View {
                     if extStorage.isClearing {
                         HStack(spacing: 10) {
                             ProgressView().controlSize(.small)
-                            Text(L10n.text("正在清除 SSD 上的 iPac／Henge 資料…")).font(.footnote).foregroundStyle(.secondary)
+                            Text(L10n.text("Erasing iDream / Henge data on SSD…")).font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                     if let msg = extStorage.statusMessage {
@@ -264,9 +245,9 @@ struct SettingsView: View {
                     if let err = extStorage.lastError {
                         Text(L10n.text(err)).font(.footnote).foregroundStyle(Desk.bad)
                     }
-                    LabeledContent(L10n.text("硬體識別規格"), value: "\(Device.marketingName) (\(Device.chipName ?? "arm64"))")
+                    LabeledContent(L10n.text("Hardware Identifier"), value: "\(Device.marketingName) (\(Device.chipName ?? "arm64"))")
                     LabeledContent(
-                        L10n.text("版本"),
+                        L10n.text("Version"),
                         value: L10n.format(
                             "%@ (Build %@)",
                             Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?",
@@ -275,14 +256,14 @@ struct SettingsView: View {
                     )
                 }
                 .listRowBackground(Desk.card)
-                Section(L10n.text("診斷日誌")) {
-                    ShareLink(item: HengeLog.logFileURL) { Label(L10n.text("分享 henge.log 紀錄檔"), systemImage: "square.and.arrow.up") }
+                Section(L10n.text("Diagnostic Logs")) {
+                    ShareLink(item: HengeLog.logFileURL) { Label(L10n.text("Share henge.log"), systemImage: "square.and.arrow.up") }
                 }
                 .listRowBackground(Desk.card)
             }
             .scrollContentBackground(.hidden)
             .background(Desk.page)
-            .navigationTitle(L10n.text("設定"))
+            .navigationTitle(L10n.text("Settings"))
             .fileImporter(isPresented: $pickingExternalFolder, allowedContentTypes: [.folder]) { result in
                 if case let .success(url) = result {
                     _ = extStorage.selectFolder(url)
@@ -296,14 +277,14 @@ struct SettingsView: View {
             ) { dialog in
                 switch dialog {
                 case .confirmEject:
-                    Button(L10n.text("安全退出 SSD（保留所有資料）")) {
+                    Button(L10n.text("Safe Eject SSD (Preserve All Data)")) {
                         _ = extStorage.safeEjectDrive()
                     }
                 case .confirmClear(let summary):
                     Button(
                         summary.totalBytes > 0
-                            ? L10n.format("只清除 Henge 資料（釋放 %@）", String(describing: ByteText.string(UInt64(summary.totalBytes))))
-                            : L10n.text("確認清除 Henge 資料"),
+                            ? L10n.format("Erase Henge Data Only (Free %@)", String(describing: ByteText.string(UInt64(summary.totalBytes))))
+                            : L10n.text("Confirm Erase Henge Data"),
                         role: .destructive
                     ) {
                         extStorage.clearAllHengeDataOnDrive(confirmed: summary)
@@ -312,12 +293,12 @@ struct SettingsView: View {
             } message: { dialog in
                 switch dialog {
                 case .confirmEject:
-                    Text(L10n.format("會確認目前無執行中的虛擬機或檔案傳輸，釋放 Henge 對「%@」的存取權限與掛載紀錄。外接 SSD 內的系統與所有個人資料都會完整保留，之後插到這台或別台 iPad 皆可隨時重新開啟。", String(describing: extStorage.effectiveDriveName)))
+                    Text(L10n.format("Verifies no VMs or file transfers are active, then releases Henge access permissions and mount records for \"%@\". All macOS images and personal files on the SSD remain intact for future use on this or any other iPad.", String(describing: extStorage.effectiveDriveName)))
                 case .confirmClear(let summary):
                     if summary.isEmpty {
-                        Text(L10n.format("目前在「%@」找不到 Henge 虛擬機或暫存安裝檔；您 SSD 內的其他個人檔案皆不受影響。", String(describing: summary.driveName)))
+                        Text(L10n.format("No Henge VMs or temporary install files found on \"%@\". Other personal files on your SSD are unaffected.", String(describing: summary.driveName)))
                     } else {
-                        Text(L10n.format("只會刪除「%@」上的 Henge 資料（共 %@ 台 Mac%@，約釋放 %@）。您 SSD 內的其他個人檔案皆會完整保留。此動作無法復原。", String(describing: summary.driveName), String(describing: summary.machineCount), String(describing: summary.hasInstallFiles ? L10n.text("、含安裝暫存檔 HengeInstall") : ""), String(describing: ByteText.string(UInt64(summary.totalBytes)))))
+                        Text(L10n.format("Deletes only Henge data on \"%@\" (%@ Mac(s)%@, freeing ~%@). All other personal files on your SSD remain intact. This action cannot be undone.", String(describing: summary.driveName), String(describing: summary.machineCount), String(describing: summary.hasInstallFiles ? L10n.text(", including HengeInstall temp files") : ""), String(describing: ByteText.string(UInt64(summary.totalBytes)))))
                     }
                 }
             }

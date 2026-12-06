@@ -424,9 +424,9 @@ struct MacSettingsView: View {
             if let folder = machines.lastExport {
                 divider
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(L10n.format("Saved to \"Files › On My iPad/iPhone › Henge › Exports › %@\". Deleting the app removes this folder, so move it elsewhere first.", String(describing: folder.lastPathComponent)))
+                    Text(L10n.format("Saved to \"Files › On My iPad/iPhone › iDream › Exports › %@\". Deleting the app removes this folder, so move it elsewhere first.", String(describing: folder.lastPathComponent)))
                         .font(.system(size: 13)).foregroundStyle(Desk.dim)
-                    Button(L10n.text("Move Out of Henge Folder…")) { movingExport = true }
+                    Button(L10n.text("Move Out of iDream Folder…")) { movingExport = true }
                         .font(.system(size: 15, weight: .semibold)).foregroundStyle(Desk.accentLight)
                 }
                 .padding(17)

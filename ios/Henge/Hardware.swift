@@ -320,8 +320,8 @@ final class HardwareMouse {
     }
 
     /// `GCMouseInput.scroll` reports `(dpad, xValue, yValue)` where `xValue` is horizontal and
-    /// `yValue` is vertical. `henge_vm_mouse_scroll(dx, dy)` routes `dy` to vertical wheel and
-    /// `dx` to horizontal two-finger pan on the emulated USB Magic Trackpad 2.
+    /// `yValue` is vertical. `henge_vm_mouse_scroll(dx, dy)` routes `dy` to standard USB HID
+    /// vertical `Wheel` and `dx` to standard USB HID horizontal `AC Pan`.
     private func scrolled(_ xValue: Float, _ yValue: Float) {
         guard xValue.isFinite, yValue.isFinite else { return }
 
@@ -337,8 +337,8 @@ final class HardwareMouse {
         }
         lastScrollTime = now
 
-        let mostlyVertical = abs(yValue) > 2.5 * abs(xValue)
-        let mostlyHorizontal = abs(xValue) > 2.5 * abs(yValue)
+        let mostlyVertical = abs(yValue) > 2.0 * abs(xValue)
+        let mostlyHorizontal = abs(xValue) > 2.0 * abs(yValue)
 
         let rawX = xChanged && !mostlyVertical ? -xValue : 0
         let rawY = yChanged && !mostlyHorizontal ? -yValue : 0

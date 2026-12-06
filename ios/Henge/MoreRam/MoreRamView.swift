@@ -182,13 +182,42 @@ struct MoreRamView: View {
             .disabled(coordinator.isAuthenticating)
 
         DisclosureGroup(L10n.text("Advanced Anisette v3 Settings"), isExpanded: $showAnisetteEditor) {
-            TextField(L10n.text("Anisette Server URL"), text: $coordinator.anisetteServerURL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-                .disabled(coordinator.isAuthenticating)
-            Button(L10n.text("Reset Anisette Cache & Restore Default URL")) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.text("Anisette Server URL"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField(L10n.text("Anisette Server URL"), text: $coordinator.anisetteServerURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .disabled(coordinator.isAuthenticating)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.text("Client Info (X-Mme-Client-Info)"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField(L10n.text("Client Info"), text: $coordinator.anisetteClientInfo, axis: .vertical)
+                    .lineLimit(1...3)
+                    .font(.caption.monospaced())
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .disabled(coordinator.isAuthenticating)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.text("User Agent"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField(L10n.text("User Agent"), text: $coordinator.anisetteUserAgent, axis: .vertical)
+                    .lineLimit(1...3)
+                    .font(.caption.monospaced())
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .disabled(coordinator.isAuthenticating)
+            }
+            Button(L10n.text("Reset Anisette Cache & Restore Defaults")) {
                 coordinator.anisetteServerURL = MoreRamAnisette.defaultServerURL
+                coordinator.anisetteClientInfo = MoreRamAnisette.defaultClientInfo
+                coordinator.anisetteUserAgent = MoreRamAnisette.defaultUserAgent
                 coordinator.resetAnisetteCache()
             }
             .foregroundStyle(.secondary)

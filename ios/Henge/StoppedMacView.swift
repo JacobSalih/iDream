@@ -10,22 +10,22 @@ struct StoppedMacView: View {
 
     private var title: String {
         switch outcome {
-        case Int32(HENGE_VM_OUTCOME_SHUTDOWN.rawValue): return L10n.text("Mac 已關機")
-        case Int32(HENGE_VM_OUTCOME_RESTART.rawValue): return L10n.text("Mac 要求重新開機")
-        case Int32(HENGE_VM_OUTCOME_HOST_STOP.rawValue): return L10n.text("Mac 已停止")
-        case Int32(HENGE_VM_OUTCOME_STORAGE_ERROR.rawValue): return L10n.text("磁碟同步失敗")
-        default: return L10n.text("Mac 意外停止")
+        case Int32(HENGE_VM_OUTCOME_SHUTDOWN.rawValue): return L10n.text("Mac Shut Down")
+        case Int32(HENGE_VM_OUTCOME_RESTART.rawValue): return L10n.text("Mac Requested Restart")
+        case Int32(HENGE_VM_OUTCOME_HOST_STOP.rawValue): return L10n.text("Mac Stopped")
+        case Int32(HENGE_VM_OUTCOME_STORAGE_ERROR.rawValue): return L10n.text("Disk Sync Failed")
+        default: return L10n.text("Mac Stopped Unexpectedly")
         }
     }
 
     private var detail: String {
-        let next = L10n.text("您可以重新啟動這台 Mac 或返回首頁。")
+        let next = L10n.text("You can restart this Mac or return to the home screen.")
         switch outcome {
         case Int32(HENGE_VM_OUTCOME_SHUTDOWN.rawValue), Int32(HENGE_VM_OUTCOME_HOST_STOP.rawValue): return next
-        case Int32(HENGE_VM_OUTCOME_RESTART.rawValue): return L10n.text("這台 Mac 已準備好重新開機。")
+        case Int32(HENGE_VM_OUTCOME_RESTART.rawValue): return L10n.text("This Mac is ready to restart.")
         case Int32(HENGE_VM_OUTCOME_STORAGE_ERROR.rawValue):
-            return L10n.text("最近的更改可能尚未寫入磁碟。重新啟動前，請確認儲存裝置已連線且可以寫入。")
-        default: return L10n.format("Mac 已停止：%@。", String(describing: reason)) + next
+            return L10n.text("Recent changes may not have been written to disk. Before restarting, make sure your storage device is connected and writable.")
+        default: return L10n.format("Mac stopped: %@. ", String(describing: reason)) + next
         }
     }
 
@@ -36,8 +36,8 @@ struct StoppedMacView: View {
             Text(L10n.text(title)).font(.headline)
             Text(L10n.text(detail)).font(.subheadline).foregroundStyle(.white.opacity(0.7))
                 .multilineTextAlignment(.center)
-            if let start { Button(L10n.text("啟動 Mac"), action: start).buttonStyle(.borderedProminent) }
-            Button(L10n.text("關閉"), action: close).buttonStyle(.bordered)
+            if let start { Button(L10n.text("Start Mac"), action: start).buttonStyle(.borderedProminent) }
+            Button(L10n.text("Close"), action: close).buttonStyle(.bordered)
         }
         .foregroundStyle(.white)
         .padding(24)

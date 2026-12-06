@@ -55,7 +55,7 @@ struct VirtualMac: Identifiable, Codable, Hashable {
         autoAdaptToHost = false
     }
     var isAvailable: Bool { Machines.isAvailable(self) }
-    var locationLabel: String { isExternal ? (externalDriveName ?? "外接硬碟") : "此 \(Device.name)" }
+    var locationLabel: String { isExternal ? (externalDriveName ?? "External Drive") : "This \(Device.name)" }
     var isRetina: Bool { Device.isPad && (retina ?? false) }
     var screen: (width: Int, height: Int) {
         if isRetina { return Device.retinaScreen }

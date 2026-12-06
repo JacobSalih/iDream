@@ -38,9 +38,13 @@ struct Trackpad: UIViewRepresentable {
     }
 
     final class Surface: UIView, UIPointerInteractionDelegate {
+        private static let clickPulseDuration: TimeInterval = 0.020
+
         private let engine = SillTouchEngine(mode: .trackpad)
         private var holdTimer: Timer?
         private var fourFingerHoldTimer: Timer?
+        private var pendingClickReleaseTimer: Timer?
+        private var pendingClickReleaseAction: (() -> Void)?
         private let lightBuzz = UIImpactFeedbackGenerator(style: .light)
         private let mediumBuzz = UIImpactFeedbackGenerator(style: .medium)
         private var touchesLogged = 0
@@ -87,6 +91,8 @@ struct Trackpad: UIViewRepresentable {
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
             let samples = makeSamples(touches)
             guard !samples.isEmpty else { return }
+            // Ensure any previous synthetic click pulse finishes before the next tap starts.
+            flushPendingClickRelease()
             if engine.activeFingerCount == 0 {
                 lightBuzz.prepare()
                 mediumBuzz.prepare()
@@ -151,7 +157,38 @@ struct Trackpad: UIViewRepresentable {
         }
 
         private func execute(_ actions: [SillTouchAction]) {
-            for action in actions {
+            var idx = 0
+            while idx < actions.count {
+                let action = actions[idx]
+
+                // Separate zero-duration synthetic click pulses by ~20ms so USB HID polling never drops them.
+                if case let .mouseButton(button, true) = action,
+                   idx + 1 < actions.count,
+                   case let .mouseButton(nextButton, false) = actions[idx + 1],
+                   button == nextButton {
+                    flushPendingClickRelease()
+                    henge_vm_mouse_button(button, 1)
+                    scheduleClickRelease {
+                        henge_vm_mouse_button(button, 0)
+                    }
+                    idx += 2
+                    continue
+                }
+
+                if case let .absolutePointer(x, y, buttons) = action,
+                   buttons != 0,
+                   idx + 1 < actions.count,
+                   case let .absolutePointer(nx, ny, nextButtons) = actions[idx + 1],
+                   nextButtons == 0 {
+                    flushPendingClickRelease()
+                    henge_vm_absolute_pointer(x, y, buttons)
+                    scheduleClickRelease {
+                        henge_vm_absolute_pointer(nx, ny, 0)
+                    }
+                    idx += 2
+                    continue
+                }
+
                 switch action {
                 case let .hidTouch(id, phase, x, y, tsMs):
                     henge_vm_touch(id, phase, x, y, tsMs)
@@ -164,12 +201,15 @@ struct Trackpad: UIViewRepresentable {
                 case let .mouseMove(dx, dy):
                     henge_vm_mouse_move(dx, dy)
                 case let .mouseButton(button, down):
+                    if !down { flushPendingClickRelease() }
                     henge_vm_mouse_button(button, down ? 1 : 0)
                 case let .mouseScroll(dx, dy):
                     henge_vm_mouse_scroll(dx, dy)
                 case let .absolutePointer(x, y, buttons):
+                    if buttons == 0 { flushPendingClickRelease() }
                     henge_vm_absolute_pointer(x, y, buttons)
                 case .absoluteCancel:
+                    flushPendingClickRelease()
                     henge_vm_absolute_cancel()
                 case .hapticLight:
                     lightBuzz.impactOccurred()
@@ -184,6 +224,26 @@ struct Trackpad: UIViewRepresentable {
                 case .releaseStickyKeys:
                     StickyKeys.shared.releaseAll()
                 }
+                idx += 1
+            }
+        }
+
+        private func scheduleClickRelease(_ release: @escaping () -> Void) {
+            pendingClickReleaseTimer?.invalidate()
+            pendingClickReleaseAction = release
+            let timer = Timer(timeInterval: Self.clickPulseDuration, repeats: false) { [weak self] _ in
+                self?.flushPendingClickRelease()
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            pendingClickReleaseTimer = timer
+        }
+
+        private func flushPendingClickRelease() {
+            pendingClickReleaseTimer?.invalidate()
+            pendingClickReleaseTimer = nil
+            if let release = pendingClickReleaseAction {
+                pendingClickReleaseAction = nil
+                release()
             }
         }
 

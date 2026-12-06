@@ -27,8 +27,10 @@ struct InstallView: View {
     @State private var activeDialog: InstallDialog?
     @State private var pickingExternalFolder = false
     @AppStorage("henge.cpus") private var cpus = 4
+    @AppStorage("henge.diskGB") private var diskGB = 64
 
     private var clampedCPUs: Int { min(max(1, cpus), Device.maxCPUCount) }
+    private var clampedDiskGB: Int { min(max(64, diskGB), 512) }
 
     private var dialogTitle: String {
         switch activeDialog {
@@ -366,6 +368,23 @@ struct InstallView: View {
             .padding(.horizontal, 17)
             .padding(.vertical, 10)
             Rectangle().fill(Desk.hairline).frame(height: 0.5)
+            Stepper(
+                value: Binding(
+                    get: { clampedDiskGB },
+                    set: { diskGB = $0 }
+                ),
+                in: 64...512,
+                step: 64
+            ) {
+                HStack {
+                    Text(L10n.text("Disk Size")).font(.system(size: 16))
+                    Spacer()
+                    Text("\(clampedDiskGB) GB").font(.system(size: 16, weight: .semibold))
+                }
+            }
+            .padding(.horizontal, 17)
+            .padding(.vertical, 10)
+            Rectangle().fill(Desk.hairline).frame(height: 0.5)
             Toggle(extStorage.mode.needsExternalDrive ? L10n.text("Clean up temp installer files after install") : L10n.text("Delete downloaded image after install"), isOn: $deleteAfter)
                 .font(.system(size: 16))
                 .padding(.horizontal, 17)
@@ -374,7 +393,7 @@ struct InstallView: View {
         .deskCard()
 
         Button(Installer.haveImage(release) ? L10n.text("Install Now") : L10n.text("Download & Install")) {
-            installer.start(release, name: name.isEmpty ? "Mac" : name, ramMB: ramMB, cpus: clampedCPUs, keepImage: !deleteAfter)
+            installer.start(release, name: name.isEmpty ? "Mac" : name, ramMB: ramMB, cpus: clampedCPUs, diskGB: clampedDiskGB, keepImage: !deleteAfter)
         }
         .buttonStyle(DeskButtonStyle(enabled: canInstall))
         .disabled(!canInstall)
@@ -412,7 +431,7 @@ struct InstallView: View {
             }
         }
         let internalNeed = ByteText.string(UInt64(Installer.internalSpaceNeeded(release)))
-        let extNeed = ByteText.string(UInt64(Installer.externalSpaceNeeded(release)))
+        let extNeed = ByteText.string(UInt64(Installer.externalSpaceNeeded(release, diskGB: clampedDiskGB)))
         let drive = extStorage.configuredName ?? L10n.text("External SSD")
         switch extStorage.mode {
         case .internalOnly:

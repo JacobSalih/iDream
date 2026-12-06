@@ -38,7 +38,7 @@ struct MoreRamView: View {
                 }
 
                 if Entitlements.increasedMemory && !coordinator.isSignedIn {
-                    DisclosureGroup(L10n.text("進階：重新登入或手動管理 Apple App ID"), isExpanded: $showAdvancedSignIn) {
+                    DisclosureGroup(L10n.text("Advanced: Re-authenticate or Manage App IDs"), isExpanded: $showAdvancedSignIn) {
                         signInControls
                     }
                 } else if !coordinator.isSignedIn {
@@ -51,15 +51,15 @@ struct MoreRamView: View {
                     logSection
                 }
             }
-            .navigationTitle(L10n.text("大記憶體與 GetMoreRam"))
+            .navigationTitle(L10n.text("Max Memory & GetMoreRam"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L10n.text("關閉")) { dismiss() }
+                    Button(L10n.text("Close")) { dismiss() }
                 }
                 if coordinator.isSignedIn {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(L10n.text("登出")) {
+                        Button(L10n.text("Sign Out")) {
                             coordinator.signOut(clearSavedCredentials: false)
                         }
                     }
@@ -76,14 +76,14 @@ struct MoreRamView: View {
                     coordinator.errorMessage = error.localizedDescription
                 }
             }
-            .alert(L10n.text("輸入 Apple 雙重認證碼"), isPresented: $coordinator.needsTwoFactor) {
-                TextField(L10n.text("6 位數驗證碼"), text: $coordinator.twoFactorCode)
+            .alert(L10n.text("Enter Apple 2FA Code"), isPresented: $coordinator.needsTwoFactor) {
+                TextField(L10n.text("6-Digit Code"), text: $coordinator.twoFactorCode)
                     .keyboardType(.numberPad)
-                Button(L10n.text("送出")) { coordinator.submitTwoFactorCode() }
+                Button(L10n.text("Submit")) { coordinator.submitTwoFactorCode() }
                     .disabled(coordinator.twoFactorCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button(L10n.text("取消"), role: .cancel) { coordinator.cancelTwoFactor() }
+                Button(L10n.text("Cancel"), role: .cancel) { coordinator.cancelTwoFactor() }
             } message: {
-                Text(L10n.text("請輸入 Apple 傳送到您受信任裝置的 6 位數驗證碼。"))
+                Text(L10n.text("Enter the 6-digit verification code sent to your trusted Apple devices."))
             }
             .onChange(of: coordinator.needsTwoFactor) {
                 coordinator.handleTwoFactorDismissedIfNeeded()
@@ -98,47 +98,47 @@ struct MoreRamView: View {
 
     private var statusSection: some View {
         Section {
-            LabeledContent(L10n.text("大記憶體 Entitlement")) {
-                Text(Entitlements.increasedMemory ? L10n.text("已自動啟用") : L10n.text("尚未啟用"))
+            LabeledContent(L10n.text("Increased Memory Entitlement")) {
+                Text(Entitlements.increasedMemory ? L10n.text("Active") : L10n.text("Not Enabled"))
                     .foregroundStyle(Entitlements.increasedMemory ? .green : .orange)
                     .fontWeight(.semibold)
             }
-            LabeledContent(L10n.text("裝置實體記憶體"), value: "\(Device.physicalMemoryGB) GB")
-            LabeledContent(L10n.text("啟動時系統配額上限"), value: "\(Entitlements.memoryLimitAtLaunch >> 20) MB")
-            LabeledContent(L10n.text("JIT 免計入上限（No Footprint）")) {
-                Text(canNoFootprint ? L10n.text("支援並可使用") : L10n.text("待機（開機附加 JIT 後自動啟用）"))
+            LabeledContent(L10n.text("Device Physical RAM"), value: "\(Device.physicalMemoryGB) GB")
+            LabeledContent(L10n.text("Launch System Quota"), value: "\(Entitlements.memoryLimitAtLaunch >> 20) MB")
+            LabeledContent(L10n.text("JIT No-Footprint Bypass")) {
+                Text(canNoFootprint ? L10n.text("Supported & Available") : L10n.text("Standby (active once JIT attaches)"))
                     .foregroundStyle(canNoFootprint ? .green : .secondary)
             }
         } header: {
-            Text(L10n.text("目前 iPac 記憶體解鎖狀態"))
+            Text(L10n.text("iDream Memory Unlock Status"))
         } footer: {
             if Entitlements.increasedMemory {
-                Text(L10n.text("這份 iPac 已具備 Apple 大記憶體權限，完全不需任何額外設定。開機並掛載 JIT 後，虛擬機記憶體將以 No Footprint 直接配置至最大可用空間。"))
+                Text(L10n.text("This build of iDream already has Apple's increased memory entitlement—no extra setup needed. Once JIT attaches on boot, guest RAM allocates up to maximum available memory via No Footprint."))
             } else {
-                Text(L10n.text("只需在下方登入一次 Apple ID（或匯入 SideStore 帳號 JSON），iPac 就會自動找到目前 Bundle ID 並開啟 Apple 大記憶體權限，之後每次開啟 App 也會自動背景檢查。"))
+                Text(L10n.text("Sign in with your Apple ID below (or import a SideStore account JSON), and iDream will automatically locate your Bundle ID and enable Apple's max memory entitlement, re-checking in the background on future launches."))
             }
         }
     }
 
     private var autoBehaviorSection: some View {
         Section {
-            Toggle(L10n.text("開啟 iPac 時自動檢查並啟用大記憶體"), isOn: $coordinator.autoEnableOnLaunch)
+            Toggle(L10n.text("Auto-check & unlock max memory on launch"), isOn: $coordinator.autoEnableOnLaunch)
             if !Entitlements.increasedMemory && coordinator.dismissedHomePromptBuild != coordinator.currentBuildTag {
-                Button(L10n.text("暫時隱藏首頁大記憶體提醒")) {
+                Button(L10n.text("Dismiss Home Screen Reminder")) {
                     coordinator.dismissHomePromptForThisBuild()
                     dismiss()
                 }
                 .foregroundStyle(.secondary)
             }
         } footer: {
-            Text(L10n.text("若已啟用大記憶體權限則直接略過連線；若使用免費簽名重新安裝且尚未刷新權限，會自動於背景代為向 Apple 申請。"))
+            Text(L10n.text("Skips network checks if max memory is already active; if reinstalled with a free certificate without refreshed entitlements, requests them from Apple automatically in the background."))
         }
     }
 
     private func pendingRefreshSection(bundleID: String) -> some View {
-        Section(L10n.text("最後一步：重整簽名即可生效")) {
+        Section(L10n.text("Final Step: Refresh Signature to Apply")) {
             Label {
-                Text(L10n.format("已自動在 Apple 帳號端為 %@ 開啟 `INCREASED_MEMORY_LIMIT` 權限。", String(describing: bundleID)))
+                Text(L10n.format("Enabled `INCREASED_MEMORY_LIMIT` on your Apple account for %@.", String(describing: bundleID)))
                     .font(.subheadline)
             } icon: {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
@@ -147,13 +147,13 @@ struct MoreRamView: View {
                 Button {
                     openURL(signer.url)
                 } label: {
-                    Label(L10n.format("立即打開 %@ 重新簽名（Refresh）", String(describing: signer.name)), systemImage: "arrow.up.forward.app.fill")
+                    Label(L10n.format("Open %@ to Refresh Signature", String(describing: signer.name)), systemImage: "arrow.up.forward.app.fill")
                         .fontWeight(.semibold)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
             }
-            Text(L10n.text("因為 Apple 將權限寫入描述檔（Provisioning Profile），回到您的簽名工具對 iPac 點一次「Refresh / 重新簽名」後重開 App，上方狀態就會顯示「已自動啟用」。"))
+            Text(L10n.text("Because Apple embeds entitlements in the provisioning profile, open your signing app, tap Refresh on iDream once, and relaunch. The status above will then show Active."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -163,31 +163,31 @@ struct MoreRamView: View {
         Section {
             signInControls
         } header: {
-            Text(L10n.text("一鍵自動啟用（登入一次即可）"))
+            Text(L10n.text("One-Tap Auto-Unlock (Sign In Once)"))
         } footer: {
-            Text(L10n.text("登入成功後系統會自動搜尋並為目前 iPac 開啟大記憶體，無須手動挑選清單。帳號密碼僅儲存於本機 Keychain。"))
+            Text(L10n.text("After signing in, iDream automatically finds and unlocks max memory for its App ID without manual selection. Credentials are stored locally in Keychain only."))
         }
     }
 
     @ViewBuilder
     private var signInControls: some View {
-        TextField(L10n.text("Apple ID 電子郵件"), text: $coordinator.appleID)
+        TextField(L10n.text("Apple ID Email"), text: $coordinator.appleID)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .keyboardType(.emailAddress)
             .disabled(coordinator.isAuthenticating)
-        SecureField(L10n.text("Apple ID 密碼"), text: $coordinator.password)
+        SecureField(L10n.text("Apple ID Password"), text: $coordinator.password)
             .disabled(coordinator.isAuthenticating)
-        Toggle(L10n.text("在裝置 Keychain 記住帳號（供開機自動啟用）"), isOn: $coordinator.rememberCredentials)
+        Toggle(L10n.text("Remember in Keychain (for auto-unlock on launch)"), isOn: $coordinator.rememberCredentials)
             .disabled(coordinator.isAuthenticating)
 
-        DisclosureGroup(L10n.text("進階 Anisette v3 設定"), isExpanded: $showAnisetteEditor) {
-            TextField(L10n.text("Anisette 伺服器網址"), text: $coordinator.anisetteServerURL)
+        DisclosureGroup(L10n.text("Advanced Anisette v3 Settings"), isExpanded: $showAnisetteEditor) {
+            TextField(L10n.text("Anisette Server URL"), text: $coordinator.anisetteServerURL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
                 .disabled(coordinator.isAuthenticating)
-            Button(L10n.text("重設 Anisette 快取與恢復預設網址")) {
+            Button(L10n.text("Reset Anisette Cache & Restore Default URL")) {
                 coordinator.anisetteServerURL = MoreRamAnisette.defaultServerURL
                 coordinator.resetAnisetteCache()
             }
@@ -208,7 +208,7 @@ struct MoreRamView: View {
                 if coordinator.isAuthenticating {
                     ProgressView().padding(.trailing, 4)
                 }
-                Text(coordinator.isAuthenticating ? L10n.text("自動登入與開通中…") : L10n.text("一鍵登入並自動啟用最大記憶體"))
+                Text(coordinator.isAuthenticating ? L10n.text("Signing in & unlocking…") : L10n.text("Sign In & Unlock Max Memory"))
                     .fontWeight(.semibold)
             }
             .frame(maxWidth: .infinity)
@@ -219,12 +219,12 @@ struct MoreRamView: View {
         Button {
             showJSONImporter = true
         } label: {
-            Label(L10n.text("匯入 SideStore 帳號 JSON 一鍵啟用"), systemImage: "doc.badge.plus")
+            Label(L10n.text("Import SideStore Account JSON"), systemImage: "doc.badge.plus")
         }
         .disabled(coordinator.isAuthenticating)
 
         if coordinator.hasStoredCredentials || coordinator.hasStoredAnisette {
-            Button(L10n.text("清除已儲存的帳密與 Anisette"), role: .destructive) {
+            Button(L10n.text("Clear Saved Credentials & Anisette"), role: .destructive) {
                 coordinator.signOut(clearSavedCredentials: true)
                 coordinator.resetAnisetteCache()
             }
@@ -235,7 +235,7 @@ struct MoreRamView: View {
     private var teamAndAppIDsSection: some View {
         Section {
             if coordinator.teams.count > 1 {
-                Picker(L10n.text("開發者團隊"), selection: $coordinator.selectedTeamID) {
+                Picker(L10n.text("Developer Team"), selection: $coordinator.selectedTeamID) {
                     ForEach(coordinator.teams, id: \.identifier) { team in
                         Text("\(team.name) (\(team.identifier))").tag(team.identifier)
                     }
@@ -245,16 +245,16 @@ struct MoreRamView: View {
                     Task { await coordinator.loadAppIDs() }
                 }
             } else if let team = coordinator.selectedTeam {
-                LabeledContent(L10n.text("開發者團隊"), value: "\(team.name) (\(team.identifier))")
+                LabeledContent(L10n.text("Developer Team"), value: "\(team.name) (\(team.identifier))")
             }
 
-            DisclosureGroup(L10n.format("進階：手動管理全部 App ID（%@）", String(describing: coordinator.appIDs.count)), isExpanded: $showManualAppIDs) {
-                Toggle(L10n.text("同時請求 Extended Virtual Addressing（僅限付費帳號）"), isOn: $coordinator.includeExtendedVirtualAddressing)
+            DisclosureGroup(L10n.format("Advanced: Manage All App IDs (%@)", String(describing: coordinator.appIDs.count)), isExpanded: $showManualAppIDs) {
+                Toggle(L10n.text("Also request Extended Virtual Addressing (paid accounts only)"), isOn: $coordinator.includeExtendedVirtualAddressing)
                     .disabled(coordinator.isAuthenticating || coordinator.updatingAppID != nil)
                 Button {
                     Task { await coordinator.loadAppIDs() }
                 } label: {
-                    Label(L10n.text("重新整理清單"), systemImage: "arrow.clockwise")
+                    Label(L10n.text("Refresh List"), systemImage: "arrow.clockwise")
                 }
                 .disabled(coordinator.isLoadingAppIDs || coordinator.isAuthenticating || coordinator.updatingAppID != nil)
 
@@ -265,7 +265,7 @@ struct MoreRamView: View {
                 if coordinator.isLoadingAppIDs && coordinator.appIDs.isEmpty {
                     HStack {
                         ProgressView().padding(.trailing, 6)
-                        Text(L10n.text("載入中…")).foregroundStyle(.secondary)
+                        Text(L10n.text("Loading…")).foregroundStyle(.secondary)
                     }
                 } else {
                     ForEach(coordinator.appIDs) { item in
@@ -275,7 +275,7 @@ struct MoreRamView: View {
                                 HStack(spacing: 6) {
                                     Text(item.name).font(.headline)
                                     if item.isCurrentApp {
-                                        Text(L10n.text("目前 App"))
+                                        Text(L10n.text("Current App"))
                                             .font(.caption2.weight(.semibold))
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
@@ -288,7 +288,7 @@ struct MoreRamView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Label(
-                                    enabled ? L10n.text("大記憶體：已啟用") : L10n.text("大記憶體：未啟用"),
+                                    enabled ? L10n.text("Max Memory: Enabled") : L10n.text("Max Memory: Not Enabled"),
                                     systemImage: enabled ? "checkmark.circle.fill" : "exclamationmark.circle"
                                 )
                                 .font(.caption2)
@@ -298,7 +298,7 @@ struct MoreRamView: View {
                             if coordinator.updatingAppID == item.id {
                                 ProgressView()
                             } else {
-                                Button(enabled ? L10n.text("重新套用") : L10n.text("啟用大記憶體")) {
+                                Button(enabled ? L10n.text("Re-apply") : L10n.text("Enable")) {
                                     Task { await coordinator.enableIncreasedMemory(for: item) }
                                 }
                                 .buttonStyle(.borderedProminent)
@@ -314,7 +314,7 @@ struct MoreRamView: View {
     }
 
     private var logSection: some View {
-        Section(L10n.text("執行紀錄")) {
+        Section(L10n.text("Activity Log")) {
             ForEach(Array(coordinator.statusLogs.enumerated()), id: \.offset) { _, line in
                 Text(line)
                     .font(.caption.monospaced())

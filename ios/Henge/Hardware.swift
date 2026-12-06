@@ -220,7 +220,7 @@ final class HardwareMouse {
     private var speed: Float = 1
     private var scrollsLogged = 0 // the first few, to see what a device's raw values look like
     private var lastScrollX: Float = 0, lastScrollY: Float = 0
-    private var scrollRestX: Float = 0, scrollRestY: Float = 0
+    private var scrollRestY: Float = 0
     private var lastScrollTime: CFTimeInterval = 0
 
     func start(scrollSpeed: Double) {
@@ -234,7 +234,6 @@ final class HardwareMouse {
         HengeLog.log("input", "physical mouse: swap right/middle \(swapButtons ? "on" : "off")")
         lastScrollX = 0
         lastScrollY = 0
-        scrollRestX = 0
         scrollRestY = 0
         lastScrollTime = 0
         GCMouse.mice().forEach(attach)
@@ -274,7 +273,6 @@ final class HardwareMouse {
 
     func updateScrollSpeed(_ value: Double) {
         session.updateScrollSpeed(value)
-        scrollRestX = 0
         scrollRestY = 0
     }
 
@@ -297,6 +295,9 @@ final class HardwareMouse {
 
     /// GameController's Y runs upward. What doesn't make a whole step yet waits for the next move.
     private func moved(_ dx: Float, _ dy: Float) {
+        if CACurrentMediaTime() - lastScrollTime < 0.08 && hypot(dx, dy) < 1.5 {
+            return
+        }
         restX += dx * speed
         restY -= dy * speed
         let x = restX.rounded(), y = restY.rounded()
@@ -316,47 +317,38 @@ final class HardwareMouse {
         if !pressed { StickyKeys.shared.releaseAll() }
     }
 
-    /// `GCMouseInput.scroll` is a `GCControllerDirectionPad` whose callback arguments are
-    /// `(dpad, xValue, yValue)` — `xValue` is horizontal and `yValue` is vertical.
-    /// Accumulate linearly scaled deltas so high-rate Magic Keyboard trackpad events respond
-    /// smoothly to the user's scroll speed slider without sideways drift or runaway speed.
+    /// `GCMouseInput.scroll` reports `(dpad, xValue, yValue)` where `yValue` is vertical finger
+    /// movement and `xValue` is horizontal. `henge_vm_mouse_scroll(vertical, horizontal)` expects
+    /// vertical wheel ticks as its first argument; keeping the second argument at 0 prevents the
+    /// engine's horizontal HID path from drifting the pointer diagonally.
     private func scrolled(_ xValue: Float, _ yValue: Float) {
         guard xValue.isFinite, yValue.isFinite else { return }
 
-        // GameController reports both axis states when either one changes. On a
-        // Magic Keyboard it calls us twice per movement, with one stale axis in
-        // each call; only consume the axis that actually updated.
-        let xChanged = xValue != lastScrollX
         let yChanged = yValue != lastScrollY
         lastScrollX = xValue
         lastScrollY = yValue
 
         let now = CACurrentMediaTime()
         if now - lastScrollTime > 0.15 {
-            scrollRestX = 0
             scrollRestY = 0
         }
         lastScrollTime = now
 
-        let mostlyVertical = abs(yValue) > 2.5 * abs(xValue)
         let mostlyHorizontal = abs(xValue) > 2.5 * abs(yValue)
-
-        let rawX = xChanged && !mostlyVertical ? -xValue : 0
         let rawY = yChanged && !mostlyHorizontal ? -yValue : 0
 
         let natural = UserDefaults.standard.bool(forKey: Self.reverseKey)
         let way: Float = natural ? -1 : 1
         let gain = 1.2 * session.scrollScale
 
-        let horizontal = accumulateWheel(raw: rawX * way * gain, remainder: &scrollRestX)
         let vertical = accumulateWheel(raw: rawY * way * gain, remainder: &scrollRestY)
 
         if Self.traceInput && scrollsLogged < 24 {
             scrollsLogged += 1
-            HengeLog.log("input", "scroll raw: x=\(xValue), y=\(yValue); units: \(horizontal), \(vertical)")
+            HengeLog.log("input", "scroll raw: x=\(xValue), y=\(yValue); vertical: \(vertical)")
         }
-        if horizontal != 0 || vertical != 0 {
-            henge_vm_mouse_scroll(horizontal, vertical)
+        if vertical != 0 {
+            henge_vm_mouse_scroll(vertical, 0)
         }
     }
 
@@ -369,7 +361,6 @@ final class HardwareMouse {
         let whole = remainder.rounded(.towardZero)
         guard whole != 0 else { return 0 }
         remainder -= whole
-        let clamped = max(-8, min(8, Int32(whole)))
-        return clamped
+        return max(-8, min(8, Int32(whole)))
     }
 }

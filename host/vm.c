@@ -672,9 +672,6 @@ void hv_vm_stop(void) {
 static os_unfair_lock rctrl_lock = OS_UNFAIR_LOCK_INIT;
 static int rctrl_user, rctrl_click;
 static int left_user, left_click, left_sent; /* only the pointer queue touches these */
-static int tp_scroll_active;                 /* virtual 2-finger horizontal pan on Magic Trackpad 2 */
-static int tp_scroll_x;
-static uint64_t tp_scroll_gen;
 
 static dispatch_queue_t pointer_queue(void) {
     static dispatch_queue_t q;
@@ -683,22 +680,11 @@ static dispatch_queue_t pointer_queue(void) {
     return q;
 }
 
-static void tp_scroll_end(void) {
-    if (!tp_scroll_active) return;
-    tp_scroll_active = 0;
-    if (board.usb) {
-        hv_xhci_touch(board.usb, 14, 2, tp_scroll_x - 300, 2600, 0);
-        hv_xhci_touch(board.usb, 15, 2, tp_scroll_x + 300, 2600, 0);
-    }
-}
-
 static void stop_pointer(void) {
     atomic_store(&input_stopping, 1);
     /* The bridge excludes new input. Finish a click already in progress and
        discard queued input before releasing the keyboard and mouse. */
     dispatch_sync(pointer_queue(), ^{
-        tp_scroll_gen++;
-        tp_scroll_end();
         left_user = left_click = left_sent = 0;
         os_unfair_lock_lock(&rctrl_lock);
         rctrl_user = rctrl_click = 0;
@@ -725,8 +711,6 @@ void hv_vm_key_hid(uint8_t usage, int down) {
 
 static void move_now(void *ctx) {
     if (atomic_load(&input_stopping)) return;
-    tp_scroll_gen++;
-    tp_scroll_end();
     int64_t packed = (int64_t)(intptr_t)ctx;
     int32_t dx = (int32_t)(packed >> 32), dy = (int32_t)packed;
     HvInputEvent axes[2];
@@ -776,66 +760,14 @@ void hv_vm_mouse_button(int button, int down) {
     dispatch_async_f(pointer_queue(), (void *)(intptr_t)(button << 1 | !!down), button_now);
 }
 
-/* macOS's AppleVirtIOInput maps REL_HWHEEL (6) to vertical scrolling and misinterprets
-   REL_WHEEL (8) as diagonal pointer motion, so vertical wheel events go through REL_HWHEEL. */
-static void wheel_vertical(int amount) {
-    while (amount) {
-        int piece = amount > 100 ? 100 : amount < -100 ? -100 : amount;
-        hv_virtio_input_report(board.mouse, &(HvInputEvent){HV_EV_REL, HV_REL_HWHEEL, piece}, 1);
-        amount -= piece;
-    }
-}
-
-/* AppleVirtIOInput exposes only one wheel axis, so horizontal scroll is synthesized as a
-   two-finger horizontal pan on the emulated USB Magic Trackpad 2 (devices/xhci.c). */
-static void tp_scroll_horiz(int dx) {
-    if (!dx || !board.usb) return;
-    if (!tp_scroll_active) {
-        tp_scroll_x = HV_TP_SENSOR_X / 2;
-        tp_scroll_active = 1;
-        hv_xhci_touch(board.usb, 14, 0, tp_scroll_x - 300, 2600, 0);
-        hv_xhci_touch(board.usb, 15, 0, tp_scroll_x + 300, 2600, 0);
-    }
-    int delta = dx * 24;
-    int next = tp_scroll_x - delta;
-    if (next < 1200 || next > HV_TP_SENSOR_X - 1200) {
-        hv_xhci_touch(board.usb, 14, 2, tp_scroll_x - 300, 2600, 0);
-        hv_xhci_touch(board.usb, 15, 2, tp_scroll_x + 300, 2600, 0);
-        tp_scroll_x = HV_TP_SENSOR_X / 2;
-        hv_xhci_touch(board.usb, 14, 0, tp_scroll_x - 300, 2600, 0);
-        hv_xhci_touch(board.usb, 15, 0, tp_scroll_x + 300, 2600, 0);
-        next = tp_scroll_x - delta;
-    }
-    if (next < 600) next = 600;
-    if (next > HV_TP_SENSOR_X - 600) next = HV_TP_SENSOR_X - 600;
-    tp_scroll_x = next;
-    hv_xhci_touch(board.usb, 14, 1, tp_scroll_x - 300, 2600, 0);
-    hv_xhci_touch(board.usb, 15, 1, tp_scroll_x + 300, 2600, 0);
-    hv_xhci_touch_frame(board.usb, 0);
-
-    uint64_t gen = ++tp_scroll_gen;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_MSEC), pointer_queue(), ^{
-        if (!atomic_load(&input_stopping) && tp_scroll_gen == gen) {
-            tp_scroll_end();
-        }
-    });
-}
-
-static void scroll_now(void *ctx) {
-    if (atomic_load(&input_stopping)) return;
-    int64_t packed = (int64_t)(intptr_t)ctx;
-    int32_t dx = (int32_t)(packed >> 32), dy = (int32_t)packed;
-    if (dy) wheel_vertical(dy);
-    if (dx) tp_scroll_horiz(dx);
-}
+void hv_xhci_scroll(HvXhci *x, int dx, int dy);
 
 void hv_vm_mouse_wheel(int dy) { hv_vm_mouse_scroll(0, dy); }
 void hv_vm_mouse_hwheel(int dx) { hv_vm_mouse_scroll(dx, 0); }
 
 void hv_vm_mouse_scroll(int dx, int dy) {
-    if (!dx && !dy) return;
-    int64_t packed = (int64_t)((uint64_t)(uint32_t)dx << 32 | (uint32_t)dy);
-    dispatch_async_f(pointer_queue(), (void *)(intptr_t)packed, scroll_now);
+    if (atomic_load(&input_stopping) || (!dx && !dy)) return;
+    hv_xhci_scroll(board.usb, dx, dy);
 }
 
 void hv_vm_set_cursor_style(int scale, int sharp) {

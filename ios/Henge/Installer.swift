@@ -149,21 +149,21 @@ final class Installer: NSObject, ObservableObject {
         haveImage(r) ? 0 : max(r.bytes - (partSize(r) ?? 0), 0)
     }
 
-    static func vmDiskSpaceNeeded(_ r: MacOSRelease) -> Int64 {
+    static func vmDiskSpaceNeeded(_ r: MacOSRelease, diskGB: Int = 64) -> Int64 {
         if activeMode == .externalFull && ExternalInstallStorage.shared.isConnected && !ExternalInstallStorage.shared.supportsSparseFiles {
-            return 64 << 30
+            return Int64(max(64, diskGB)) << 30
         }
         return r.macBytes
     }
 
-    static func externalSpaceNeeded(_ r: MacOSRelease) -> Int64 {
+    static func externalSpaceNeeded(_ r: MacOSRelease, diskGB: Int = 64) -> Int64 {
         switch activeMode {
         case .internalOnly:
             return 0
         case .externalStaging:
             return downloadSpaceNeeded(r) + (1 << 30)
         case .externalFull:
-            return downloadSpaceNeeded(r) + vmDiskSpaceNeeded(r) + (1 << 30)
+            return downloadSpaceNeeded(r) + vmDiskSpaceNeeded(r, diskGB: diskGB) + (1 << 30)
         }
     }
 
@@ -197,8 +197,9 @@ final class Installer: NSObject, ObservableObject {
         }
     }
 
-    func start(_ release: MacOSRelease, name: String, ramMB: Int, cpus: Int, keepImage: Bool) {
+    func start(_ release: MacOSRelease, name: String, ramMB: Int, cpus: Int, diskGB: Int = 64, keepImage: Bool) {
         guard !busy else { return }
+        let safeDiskGB = min(max(64, diskGB), 512)
         phase = .checking
         machineName = name
         installingReleaseName = release.name
@@ -225,7 +226,7 @@ final class Installer: NSObject, ObservableObject {
                 }
             }
             do {
-                try checkSpace(release)
+                try checkSpace(release, diskGB: safeDiskGB)
                 mode = Self.activeMode
                 usedExternalFiles = Self.usingExternalInstallFiles
                 vmOnExternal = Self.installingVMOnExternal
@@ -241,7 +242,7 @@ final class Installer: NSObject, ObservableObject {
                 HengeLog.log("install", "boot ROM ready (mode=\(mode.rawValue))")
                 let ipsw = try await download(release, directory: imageDirectory, validating: installDriveTarget)
                 phase = .preparing
-                var mac = try await prepare(name: name, ramMB: ramMB, cpus: cpus, rom: rom, onExternal: vmOnExternal)
+                var mac = try await prepare(name: name, ramMB: ramMB, cpus: cpus, diskGB: safeDiskGB, rom: rom, onExternal: vmOnExternal)
                 mac.osName = release.name
                 made = mac
                 machineDriveTarget = mac.isExternal ? ExternalDriveRegistry.shared.driveTarget(for: mac.id) : nil
@@ -297,7 +298,7 @@ final class Installer: NSObject, ObservableObject {
         }
     }
 
-    private func checkSpace(_ r: MacOSRelease) throws {
+    private func checkSpace(_ r: MacOSRelease, diskGB: Int = 64) throws {
         ExternalInstallStorage.shared.refreshConnection()
         if Self.activeMode.needsExternalDrive {
             guard ExternalInstallStorage.shared.isConfigured else {
@@ -315,7 +316,7 @@ final class Installer: NSObject, ObservableObject {
         }
         if Self.activeMode.needsExternalDrive {
             let extFree = ExternalInstallStorage.shared.freeBytes
-            let extNeeded = Self.externalSpaceNeeded(r)
+            let extNeeded = Self.externalSpaceNeeded(r, diskGB: diskGB)
             if extFree > 0 && extFree < extNeeded {
                 let drive = ExternalInstallStorage.shared.configuredName ?? "External SSD"
                 throw message("\"\(drive)\" needs about \(ByteText.string(UInt64(extNeeded))) of free space (only \(ByteText.string(UInt64(extFree))) available).")
@@ -390,15 +391,17 @@ final class Installer: NSObject, ObservableObject {
 
     // MARK: The new machine
 
-    private func prepare(name: String, ramMB: Int, cpus: Int, rom: URL, onExternal: Bool) async throws -> VirtualMac {
+    private func prepare(name: String, ramMB: Int, cpus: Int, diskGB: Int = 64, rom: URL, onExternal: Bool) async throws -> VirtualMac {
         // A new machine identity, as VZMacMachineIdentifier makes one: a random ECID.
         let ecid = UInt64.random(in: 1 << 40 ..< 1 << 62)
+        let safeDiskGB = min(max(64, diskGB), 512)
+        let diskBytes = Int64(safeDiskGB) << 30
         var mac = VirtualMac(
             name: name,
             ecid: ecid,
             seed: 0,
             ramMB: ramMB,
-            diskBytes: 64 << 30,
+            diskBytes: diskBytes,
             reportHostIdentity: true,
             autoAdaptToHost: false,
             cpuCount: cpus
@@ -453,12 +456,12 @@ final class Installer: NSObject, ObservableObject {
             }
             let h = try FileHandle(forWritingTo: diskDest)
             defer { try? h.close() }
-            try h.truncate(atOffset: UInt64(64) << 30)
+            try h.truncate(atOffset: UInt64(diskBytes))
         }.value
         guard henge_make_aux(auxDest.path) == 0 else { throw message("Could not create auxiliary storage file auxiliary.bin.") }
         Machines.writePortableManifest(for: mac, in: dir)
-        mac.diskBytes = 64 << 30
-        HengeLog.log("install", "new machine \(name): ECID \(ecid), 64 GB disk (\(onExternal ? "external" : "internal"))")
+        mac.diskBytes = diskBytes
+        HengeLog.log("install", "new machine \(name): ECID \(ecid), \(safeDiskGB) GB disk (\(onExternal ? "external" : "internal"))")
         prepared = true
         return mac
     }

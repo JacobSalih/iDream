@@ -52,13 +52,13 @@ struct RootView: View {
         ZStack {
             TabView(selection: $tab) {
                 HomeView(running: $running, tab: $tab)
-                    .tabItem { Label(L10n.text("我的 Mac"), systemImage: "macwindow") }
+                    .tabItem { Label(L10n.text("My Macs"), systemImage: "macwindow") }
                     .tag(Tab.macs)
                 InstallView()
-                    .tabItem { Label(L10n.text("安裝"), systemImage: "arrow.down.circle") }
+                    .tabItem { Label(L10n.text("Install"), systemImage: "arrow.down.circle") }
                     .tag(Tab.install)
                 SettingsView()
-                    .tabItem { Label(L10n.text("設定"), systemImage: "gearshape") }
+                    .tabItem { Label(L10n.text("Settings"), systemImage: "gearshape") }
                     .tag(Tab.settings)
             }
             .tint(Desk.accentLight)

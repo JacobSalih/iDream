@@ -249,7 +249,7 @@ final class Machines: ObservableObject {
         do {
             let approvedSource = move ? Self.inbox : folder
             guard MachineStorageSafety.isSafeDirectory(folder, within: approvedSource) else {
-                throw message("資料夾包含不安全的符號連結，無法匯入。")
+                throw message("Folder contains an unsafe symbolic link and cannot be imported.")
             }
             let missing = Self.required.filter {
                 !MachineStorageSafety.isRegularFile(folder.appendingPathComponent($0), within: approvedSource)
@@ -259,11 +259,11 @@ final class Machines: ObservableObject {
             let hasRawDisk = MachineStorageSafety.isRegularFile(rawDisk, within: approvedSource)
             let hasPackedDisk = MachineStorageSafety.isRegularFile(packedDisk, within: approvedSource)
             guard missing.isEmpty, hasRawDisk || hasPackedDisk else {
-                throw message("資料夾缺少必要的一般檔案：\((missing + ((hasRawDisk || hasPackedDisk) ? [] : ["disk.img"])).joined(separator: ", "))。")
+                throw message("Folder is missing required regular files: \((missing + ((hasRawDisk || hasPackedDisk) ? [] : ["disk.img"])).joined(separator: ", ")).")
             }
             let data = try Data(contentsOf: folder.appendingPathComponent("machine.json"))
             let info = try JSONDecoder().decode(MachineFile.self, from: data)
-            guard info.hasValidRAM else { throw message("machine.json 的記憶體設定無效，必須介於 1024 至 16384 MB。") }
+            guard info.hasValidRAM else { throw message("Invalid RAM configuration in machine.json; must be between 1024 and 16384 MB.") }
             var mac = VirtualMac(name: info.name ?? folder.lastPathComponent, ecid: info.ecid, seed: info.seed ?? 0,
                                  ramMB: info.ramMB ?? 2048, diskBytes: 0, cpuCount: info.cpuCount)
             importing = mac.name
@@ -290,7 +290,7 @@ final class Machines: ObservableObject {
                         Task { @MainActor in Machines.shared.unpacked = fraction }
                     }, nil) == 0
                 }.value
-                guard ok else { throw message("無法解開壓縮磁碟映像（可能是剩餘空間不足）。") }
+                guard ok else { throw message("Could not unpack compressed disk image (possibly insufficient free space).") }
             }
             _ = try? MachineStorageSafety.removeRegularFile(dest.appendingPathComponent(Self.installingMarker), approvedRoot: Self.root)
             Self.writePortableManifest(for: mac, in: dest)
@@ -341,13 +341,13 @@ final class Machines: ObservableObject {
 
     private func writeExport(_ mac: VirtualMac) async throws -> URL {
         if mac.isExternal && !ensureExternalAccess(for: mac) {
-            throw message("請先連接「\(mac.externalDriveName ?? "外接硬碟")」，再匯出「\(mac.name)」。")
+            throw message("Connect \"\(mac.externalDriveName ?? "External Drive")\" before exporting \"\(mac.name)\".")
         }
         let fm = FileManager.default
         let exports = Self.inbox.appendingPathComponent("Exports", isDirectory: true)
         try fm.createDirectory(at: exports, withIntermediateDirectories: true)
         guard MachineStorageSafety.isSafeDirectory(exports, within: Self.inbox) else {
-            throw message("匯出資料夾包含不安全的符號連結，未執行匯出。")
+            throw message("Export folder contains an unsafe symbolic link; export aborted.")
         }
         let safeName = MachineStorageSafety.exportFolderName(mac.name, fallbackID: mac.id)
         let final = exports.appendingPathComponent(safeName, isDirectory: true)
@@ -358,14 +358,14 @@ final class Machines: ObservableObject {
                 final, within: Self.inbox, matchingECID: mac.ecid
             ),
                   MachineStorageSafety.containsOnlyMachineEntries(final, within: Self.inbox) else {
-                throw message("匯出目的資料夾含有未知檔案，未覆寫或刪除既有資料。")
+                throw message("Export destination folder contains unknown files; existing data was not overwritten or deleted.")
             }
         }
         let used = Int(mac.bytesUsed)
         let free = ExternalInstallStorage.volumeFreeBytes(at: Self.inbox)
         let needed = Int64(used) + (256 << 20)
         if free > 0 && free < needed {
-            throw message("匯出「\(mac.name)」需要約 \(ByteText.string(UInt64(needed))) 可用空間，這台\(Device.name)目前剩餘 \(ByteText.string(UInt64(free)))。刪除已下載的 macOS 安裝檔可釋放約 16 GB。")
+            throw message("Exporting \"\(mac.name)\" requires about \(ByteText.string(UInt64(needed))) of free space, but this \(Device.name) currently has \(ByteText.string(UInt64(free))) available. Deleting downloaded macOS restore images can free about 16 GB.")
         }
         try fm.createDirectory(at: partial, withIntermediateDirectories: true)
         var packed = false
@@ -386,7 +386,7 @@ final class Machines: ObservableObject {
                     Task { @MainActor in Machines.shared.exported = fraction }
                 }, nil) == 0
             }.value
-            guard ok else { throw message("磁碟無法寫入（可能是剩餘空間不足）。") }
+            guard ok else { throw message("Could not write disk image (possibly insufficient free space).") }
             packed = true
             _ = try MachineStorageSafety.removeRegularFile(partial.appendingPathComponent(Self.installingMarker), approvedRoot: Self.inbox)
             Self.writePortableManifest(for: mac, in: partial)
@@ -433,7 +433,7 @@ final class Machines: ObservableObject {
     @discardableResult
     func ejectExternalMac(_ id: UUID, markAsExplicitlyEjected: Bool = true) -> Bool {
         guard !Self.isVMRunning && !isBusy else {
-            lastError = "請先將執行中的 macOS 關機並等待目前作業完成，再執行安全退出。"
+            lastError = "Shut down the running macOS and wait for current operations to finish before safely ejecting."
             return false
         }
         guard let mac = all.first(where: { $0.id == id }), mac.isExternal else {
@@ -460,7 +460,7 @@ final class Machines: ObservableObject {
                 ejected.insert(id)
                 explicitlyEjectedIDs = ejected
             }
-            statusNotice = "已從此\(Device.name)卸載「\(mac.name)」（SSD 資料已完整保留）。因同顆硬碟仍有其他掛載中的 Mac，拔除 USB-C 硬碟前請至「設定」執行「安全退出 SSD」。"
+            statusNotice = "Unmounted \"\(mac.name)\" from this \(Device.name) (SSD data remains intact). Because other Macs on the same drive are still mounted, go to Settings → Safely Eject SSD before unplugging the USB-C drive."
         } else {
             ExternalDriveRegistry.shared.unregister(
                 id: id,
@@ -478,7 +478,7 @@ final class Machines: ObservableObject {
             } else {
                 clearEjectedFlag(for: id)
             }
-            statusNotice = "已安全退出「\(mac.name)」，外接 SSD 內的系統與資料皆已完整保留，現在可安心拔除硬碟。"
+            statusNotice = "Safely ejected \"\(mac.name)\". All system and user data on the external SSD remains intact; you can now safely unplug the drive."
         }
         save()
         lastError = nil
@@ -522,7 +522,7 @@ final class Machines: ObservableObject {
 
     func deleteMacAsync(_ id: UUID, deleteExternalFiles: Bool, onComplete: @escaping (Bool) -> Void = { _ in }) {
         guard !Self.isVMRunning && !isBusy else {
-            lastError = "請先將執行中的 macOS 關機並等待目前作業完成，再執行刪除作業。"
+            lastError = "Shut down the running macOS and wait for current operations to finish before deleting."
             onComplete(false)
             return
         }
@@ -559,14 +559,14 @@ final class Machines: ObservableObject {
                     deleteError = error
                 }
             } else {
-                deleteError = NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "外接 SSD 無法存取，未刪除系統或移除清單項目。"])
+                deleteError = NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "External SSD is inaccessible; virtual Mac files were not deleted and the entry was kept."])
             }
             let finalFreed = freedBytes
             let finalError = deleteError
             await MainActor.run {
                 self.deleting = nil
                 if let finalError {
-                    self.lastError = "刪除「\(mac.name)」失敗：\(finalError.localizedDescription)"
+                    self.lastError = "Failed to delete \"\(mac.name)\": \(finalError.localizedDescription)"
                     HengeLog.log("machines", "delete of \(mac.name) failed: \(finalError.localizedDescription)")
                     onComplete(false)
                     return
@@ -582,9 +582,9 @@ final class Machines: ObservableObject {
                 self.all.removeAll { $0.id == id }
                 self.save()
                 if isExternal {
-                    self.statusNotice = "已從外接 SSD 永久刪除「\(mac.name)」（釋放 \(ByteText.string(UInt64(max(finalFreed, 0))))），SSD 內其他個人檔案已保留。"
+                    self.statusNotice = "Permanently deleted \"\(mac.name)\" from the external SSD (freed \(ByteText.string(UInt64(max(finalFreed, 0))))); other personal files on the SSD were preserved."
                 } else {
-                    self.statusNotice = "已刪除「\(mac.name)」，釋放 \(ByteText.string(UInt64(max(finalFreed, 0))))。"
+                    self.statusNotice = "Deleted \"\(mac.name)\", freeing \(ByteText.string(UInt64(max(finalFreed, 0))))."
                 }
                 HengeLog.log("machines", "deleted Mac \(mac.name) (external=\(isExternal), freed=\(finalFreed))")
                 onComplete(true)
@@ -651,7 +651,7 @@ final class Machines: ObservableObject {
         }
         guard let matchedDir = candidateDir else {
             ExternalDriveRegistry.shared.releaseScopeIfUnused(for: pickedURL, keepURL: ExternalInstallStorage.shared.folderURL)
-            lastError = "在該資料夾中找不到「\(mac.name)」的磁碟檔案（disk.img）。"
+            lastError = "Could not find disk image (disk.img) for \"\(mac.name)\" in that folder."
             return false
         }
         guard MachineStorageSafety.isSafeDirectory(matchedDir, within: pickedURL),
@@ -660,7 +660,7 @@ final class Machines: ObservableObject {
               let manifest = try? JSONDecoder().decode(MachineFile.self, from: manifestData),
               manifest.hasValidRAM, manifest.ecid == mac.ecid else {
             ExternalDriveRegistry.shared.releaseScopeIfUnused(for: pickedURL, keepURL: ExternalInstallStorage.shared.folderURL)
-            lastError = "該資料夾不是「\(mac.name)」的完整系統，或記憶體設定無效，未重新掛載。"
+            lastError = "That folder is not a complete installation of \"\(mac.name)\" or has an invalid RAM configuration; not reattached."
             return false
         }
         // Keep the security-scoped bookmark on pickedURL: iPadOS never grants sandbox scope to ancestors of pickedURL.
@@ -737,35 +737,35 @@ final class Machines: ObservableObject {
                   ExternalInstallStorage.shared.isConnected,
                   let extFolder = ExternalInstallStorage.shared.folderURL,
                   let bookmark = ExternalInstallStorage.shared.bookmarkData else {
-                throw message("請先到「安裝」或「設定」連接並選擇外接 SSD 資料夾。")
+                throw message("Connect and select an external SSD folder in Install or Settings first.")
             }
-            let driveName = ExternalInstallStorage.shared.configuredName ?? "外接 SSD"
+            let driveName = ExternalInstallStorage.shared.configuredName ?? "External SSD"
             let needed = ExternalInstallStorage.shared.supportsSparseFiles ? (mac.bytesUsed + (512 << 20)) : (mac.diskBytes + (512 << 20))
             let free = ExternalInstallStorage.shared.freeBytes
             if free > 0 && free < needed {
-                throw message("將「\(mac.name)」搬移至「\(driveName)」需要約 \(ByteText.string(UInt64(needed))) 可用空間，目前僅剩 \(ByteText.string(UInt64(free)))。")
+                throw message("Moving \"\(mac.name)\" to \"\(driveName)\" requires about \(ByteText.string(UInt64(needed))) of free space, but only \(ByteText.string(UInt64(free))) is available.")
             }
             let sourceDir = Self.directory(for: mac.id)
             guard let target = ExternalInstallStorage.shared.currentDriveTarget(),
                   MachineStorageSafety.isOwnedMachineDirectory(sourceDir, within: Self.root, matchingECID: mac.ecid),
                   let machinesRoot = ExternalInstallStorage.shared.externalMachinesRoot else {
-                throw message("無法確認來源系統或外接 SSD 的存取範圍，未搬移資料。")
+                throw message("Could not verify access scope for the source virtual Mac or external SSD; data was not moved.")
             }
             let targetDir = machinesRoot.appendingPathComponent(mac.id.uuidString, isDirectory: true)
             try fm.createDirectory(at: machinesRoot, withIntermediateDirectories: true)
             guard MachineStorageSafety.isSafeDirectory(machinesRoot, within: extFolder) else {
-                throw message("目的資料夾包含不安全的符號連結，未搬移資料。")
+                throw message("Destination folder contains an unsafe symbolic link; data was not moved.")
             }
             if fm.fileExists(atPath: targetDir.path) {
                 guard MachineStorageSafety.isOwnedMachineDirectory(targetDir, within: extFolder, matchingECID: mac.ecid),
                       MachineStorageSafety.containsOnlyMachineEntries(targetDir, within: extFolder) else {
-                    throw message("目的資料夾含有未知檔案或其他系統，未覆寫或刪除既有資料。")
+                    throw message("Destination folder contains unknown files or another virtual Mac; existing data was not overwritten or deleted.")
                 }
             }
             let partialDir = targetDir.deletingLastPathComponent().appendingPathComponent(mac.id.uuidString + ".moving", isDirectory: true)
             if fm.fileExists(atPath: partialDir.path) {
                 guard MachineStorageSafety.containsOnlyMachineEntries(partialDir, within: extFolder) else {
-                    throw message("暫存搬移資料夾含有未知檔案，未刪除既有資料。")
+                    throw message("Temporary move folder contains unknown files; existing data was not deleted.")
                 }
                 _ = try Self.safelyDeleteMachineFiles(in: partialDir, allowRemovingDirectory: true, approvedRoot: extFolder, validating: target)
             }
@@ -784,7 +784,7 @@ final class Machines: ObservableObject {
                 }
                 if fm.fileExists(atPath: targetDir.path) {
                     guard MachineStorageSafety.containsOnlyMachineEntries(targetDir, within: extFolder) else {
-                        throw message("目的資料夾出現未知檔案，已停止搬移並保留資料。")
+                        throw message("Unknown files appeared in the destination folder; move stopped and data was preserved.")
                     }
                     _ = try Self.safelyDeleteMachineFiles(in: targetDir, allowRemovingDirectory: true, approvedRoot: extFolder, validating: target)
                 }
@@ -807,34 +807,34 @@ final class Machines: ObservableObject {
             if fm.fileExists(atPath: targetDir.appendingPathComponent("disk.img").path) {
                 _ = try? Self.safelyDeleteMachineFiles(in: sourceDir, allowRemovingDirectory: true, approvedRoot: Self.root)
             }
-            statusNotice = "已將「\(mac.name)」搬移至外接 SSD「\(driveName)」。"
+            statusNotice = "Moved \"\(mac.name)\" to external SSD \"\(driveName)\"."
             HengeLog.log("machines", "moved \(mac.name) to external drive \(driveName)")
             return updated
         } else {
             guard ensureExternalAccess(for: mac) else {
-                throw message("請先連接「\(mac.externalDriveName ?? "外接 SSD")」。")
+                throw message("Connect \"\(mac.externalDriveName ?? "External SSD")\" first.")
             }
             let needed = mac.bytesUsed + (1 << 30)
             let free = ExternalInstallStorage.volumeFreeBytes(at: Self.root)
             if free > 0 && free < needed {
-                throw message("將「\(mac.name)」搬回此\(Device.name)需要約 \(ByteText.string(UInt64(needed))) 可用空間，目前僅剩 \(ByteText.string(UInt64(free)))。")
+                throw message("Moving \"\(mac.name)\" back to this \(Device.name) requires about \(ByteText.string(UInt64(needed))) of free space, but only \(ByteText.string(UInt64(free))) is available.")
             }
             let sourceDir = mac.directory
             guard let sourceRoot = ExternalDriveRegistry.shared.rootFolder(for: mac.id),
                   let sourceAccess = ExternalDriveRegistry.shared.driveTarget(for: mac.id) else {
-                throw message("外接 SSD 已中斷連線，未搬移資料。")
+                throw message("External SSD disconnected; data was not moved.")
             }
             let targetDir = Self.directory(for: mac.id)
             if fm.fileExists(atPath: targetDir.path) {
                 guard MachineStorageSafety.isOwnedMachineDirectory(targetDir, within: Self.root, matchingECID: mac.ecid),
                       MachineStorageSafety.containsOnlyMachineEntries(targetDir, within: Self.root) else {
-                    throw message("本機目的資料夾含有未知檔案或其他系統，未覆寫既有資料。")
+                    throw message("Local destination folder contains unknown files or another virtual Mac; existing data was not overwritten.")
                 }
             }
             let partialDir = Self.root.appendingPathComponent(mac.id.uuidString + ".moving", isDirectory: true)
             if fm.fileExists(atPath: partialDir.path) {
                 guard MachineStorageSafety.containsOnlyMachineEntries(partialDir, within: Self.root) else {
-                    throw message("本機暫存資料夾含有未知檔案，未刪除既有資料。")
+                    throw message("Local temporary move folder contains unknown files; existing data was not deleted.")
                 }
                 _ = try Self.safelyDeleteMachineFiles(in: partialDir, allowRemovingDirectory: true, approvedRoot: Self.root)
             }
@@ -854,7 +854,7 @@ final class Machines: ObservableObject {
                 }
                 if fm.fileExists(atPath: targetDir.path) {
                     guard MachineStorageSafety.containsOnlyMachineEntries(targetDir, within: Self.root) else {
-                        throw message("本機目的資料夾出現未知檔案，已停止搬移並保留資料。")
+                        throw message("Unknown files appeared in the local destination folder; move stopped and data was preserved.")
                     }
                     _ = try Self.safelyDeleteMachineFiles(in: targetDir, allowRemovingDirectory: true, approvedRoot: Self.root)
                 }
@@ -885,7 +885,7 @@ final class Machines: ObservableObject {
                 releaseEvenIfMounted: true,
                 keepURL: ExternalInstallStorage.shared.folderURL
             )
-            statusNotice = "已將「\(mac.name)」搬回此\(Device.name)本機空間。"
+            statusNotice = "Moved \"\(mac.name)\" back to internal storage on this \(Device.name)."
             HengeLog.log("machines", "moved \(mac.name) to internal storage on this \(Device.name)")
             return updated
         }
@@ -924,7 +924,7 @@ final class Machines: ObservableObject {
             defer { close(inFD) }
             var st = stat()
             guard fstat(inFD, &st) == 0, st.st_size > 0 else {
-                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "無法讀取磁碟大小。"])
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not read disk size."])
             }
             let total = st.st_size
             let outFD = try MachineStorageSafety.openRegularFile(
@@ -933,7 +933,7 @@ final class Machines: ObservableObject {
             )
             defer { close(outFD) }
             guard ftruncate(outFD, total) == 0 else {
-                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "剩餘空間不足，無法配置 disk.img。"])
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Insufficient free space to allocate disk.img."])
             }
             let chunkSize = 4 << 20
             let buf = UnsafeMutableRawPointer.allocate(byteCount: chunkSize, alignment: 16384)
@@ -945,7 +945,7 @@ final class Machines: ObservableObject {
                 let r = pread(inFD, buf, toRead, offset)
                 if r < 0 && errno == EINTR { continue }
                 guard r > 0 else {
-                    throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "搬移時讀取磁碟失敗。"])
+                    throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to read disk during move."])
                 }
                 var allZero = false
                 if sparseTarget && r % 8 == 0 {
@@ -962,7 +962,7 @@ final class Machines: ObservableObject {
                         let w = pwrite(outFD, buf.advanced(by: written), r - written, offset + off_t(written))
                         if w < 0 && errno == EINTR { continue }
                         guard w > 0 else {
-                            throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "寫入磁碟失敗（請確認剩餘空間是否足夠）。"])
+                            throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to write disk (verify that sufficient free space is available)."])
                         }
                         written += w
                     }
@@ -1075,7 +1075,7 @@ final class Machines: ObservableObject {
             try? fm.removeItem(at: probe)
         } catch {
             ExternalDriveRegistry.shared.releaseScopeIfUnused(for: pickedURL, keepURL: ExternalInstallStorage.shared.folderURL)
-            lastError = "這個外接硬碟無法寫入（例如唯讀 NTFS 格式）。請格式化為 APFS 或 exFAT 後再使用。"
+            lastError = "This external drive is not writable (for example, read-only NTFS). Format it as APFS or exFAT before use."
             HengeLog.log("machines", "external drive not writable (\(pickedURL.path)): \(error.localizedDescription)")
             return 0
         }
@@ -1102,13 +1102,13 @@ final class Machines: ObservableObject {
 
         guard !candidates.isEmpty else {
             ExternalDriveRegistry.shared.releaseScopeIfUnused(for: pickedURL, keepURL: ExternalInstallStorage.shared.folderURL)
-            lastError = "在該資料夾找不到可攜式 Mac。請選擇外接 SSD 根目錄、HengeMachines 資料夾，或內含 disk.img、auxiliary.bin、AVPBooter.vmapple2.bin 與 machine.json 的 Mac 資料夾。"
+            lastError = "No portable Mac found in that folder. Select the external SSD root, the HengeMachines folder, or a Mac folder containing disk.img, auxiliary.bin, AVPBooter.vmapple2.bin, and machine.json."
             return 0
         }
 
         guard let bookmark = try? pickedURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) else {
             ExternalDriveRegistry.shared.releaseScopeIfUnused(for: pickedURL, keepURL: ExternalInstallStorage.shared.folderURL)
-            lastError = "無法儲存此外接硬碟資料夾的存取權限。"
+            lastError = "Could not save access permissions for this external drive folder."
             return 0
         }
         let driveName = ExternalInstallStorage.volumeName(at: pickedURL)
@@ -1127,11 +1127,11 @@ final class Machines: ObservableObject {
         }
         guard attachedCount > 0 else {
             ExternalDriveRegistry.shared.releaseScopeIfUnused(for: pickedURL, keepURL: ExternalInstallStorage.shared.folderURL)
-            lastError = "找到 Mac 檔案但無法讀取 machine.json。"
+            lastError = "Found Mac files, but could not read machine.json."
             return 0
         }
         lastError = nil
-        statusNotice = "已從「\(driveName)」掛載 \(attachedCount) 台隨身 Mac（資料保留在外接 SSD，不佔用本機空間）。"
+        statusNotice = "Attached \(attachedCount) portable Mac(s) from \"\(driveName)\" (data stays on the external SSD without using internal storage)."
         save()
         objectWillChange.send()
         HengeLog.log("machines", "attached \(attachedCount) portable Mac(s) from \(driveName)")
@@ -1169,7 +1169,7 @@ final class Machines: ObservableObject {
             if clearEjectedOnConfiguredDrive {
                 clearAllEjectedFlags()
             }
-            let driveName = ExternalInstallStorage.shared.configuredName ?? "外接硬碟"
+            let driveName = ExternalInstallStorage.shared.configuredName ?? "External Drive"
             let fm = FileManager.default
             let items = (try? fm.contentsOfDirectory(at: extRoot, includingPropertiesForKeys: nil)) ?? []
             for item in items {

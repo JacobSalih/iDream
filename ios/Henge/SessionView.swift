@@ -722,7 +722,7 @@ struct SessionView: View {
                         }
                     }
                     Text(helperRunning
-                         ? L10n.text("Place files in \"Files › Henge › Shared\" to access them in your Mac home directory's \"Henge\" folder. Plain text copied on Mac syncs automatically; tap the Paste button on the toolbar to send iPad clipboard text to Mac.")
+                         ? L10n.text("Place files in \"Files › iDream › Shared\" to access them in your Mac home directory's \"iDream\" folder. Plain text copied on Mac syncs automatically; tap the Paste button on the toolbar to send iPad clipboard text to Mac.")
                          : L10n.text("One-time setup per Mac: open Terminal inside macOS, tap the button above, and press Return (allow Local Network permission if prompted; ensure Mac keyboard input is set to English)."))
                         .font(.footnote).foregroundStyle(.secondary)
                 }

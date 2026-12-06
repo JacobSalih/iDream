@@ -45,9 +45,9 @@ struct HomeView: View {
                             jitNote: jitReady ? nil : (JITBootstrap.lastFailure ?? jit.automaticDescription)
                         )
                         HStack(spacing: 10) {
-                            FactTile(title: L10n.text("磁碟用量"), value: mac.isAvailable ? ByteText.string(UInt64(max(mac.bytesUsed, 0))) : L10n.text("未連接"))
-                            FactTile(title: L10n.text("儲存位置"), value: mac.isExternal ? (mac.externalDriveName ?? L10n.text("外接硬碟")) : L10n.format("此 %@", String(describing: Device.name)))
-                            FactTile(title: L10n.text("上次使用"), value: mac.lastUsedText)
+                            FactTile(title: L10n.text("Disk Usage"), value: mac.isAvailable ? ByteText.string(UInt64(max(mac.bytesUsed, 0))) : L10n.text("Not Connected"))
+                            FactTile(title: L10n.text("Location"), value: mac.isExternal ? (mac.externalDriveName ?? L10n.text("External Drive")) : L10n.format("This %@", String(describing: Device.name)))
+                            FactTile(title: L10n.text("Last Used"), value: mac.lastUsedText)
                         }
                         others(besides: mac)
                     } else {
@@ -59,19 +59,19 @@ struct HomeView: View {
                 .deskColumn()
             }
             .background(Desk.page)
-            .navigationTitle("iPac")
+            .navigationTitle("iDream")
             .navigationDestination(for: VirtualMac.self) { MacSettingsView(mac: $0) }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button(L10n.text("安裝 macOS…")) { tab = .install }
-                        Button(L10n.text("從外接硬碟開啟隨身 Mac…")) { folderPicker = .attachExternal }
-                        Button(L10n.text("從電腦匯入 Mac（複製到本機）…")) { folderPicker = .importCopy }
-                        if macApps { Button(L10n.text("Mac App（實驗性）…")) { showMacApps = true } }
+                        Button(L10n.text("Install macOS…")) { tab = .install }
+                        Button(L10n.text("Open Portable Mac from External Drive…")) { folderPicker = .attachExternal }
+                        Button(L10n.text("Import Mac from Computer (Copy Locally)…")) { folderPicker = .importCopy }
+                        if macApps { Button(L10n.text("Mac Apps (Experimental)…")) { showMacApps = true } }
                     } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel(L10n.text("新增或開啟 Mac"))
+                    .accessibilityLabel(L10n.text("Add or Open Mac"))
                 }
             }
             .fileImporter(
@@ -124,7 +124,7 @@ struct HomeView: View {
         if moreRam.shouldShowHomeNotice {
             switch moreRam.autoState {
             case .checking:
-                NoticeRow(symbol: "memorychip", text: L10n.text("正在自動啟用 iPac 最大記憶體權限…"), tint: Desk.accentLight)
+                NoticeRow(symbol: "memorychip", text: L10n.text("Automatically enabling iDream max memory entitlement…"), tint: Desk.accentLight)
             case .unlockedPendingRefresh:
                 Button {
                     if let signer = moreRam.installedSignerApp {
@@ -135,22 +135,22 @@ struct HomeView: View {
                 } label: {
                     NoticeRow(
                         symbol: "checkmark.seal.fill",
-                        text: L10n.text("已自動向 Apple 開通大記憶體，點此打開簽名工具 Refresh 生效"),
-                        trailing: moreRam.installedSignerApp.map { L10n.format("開啟 %@", String(describing: $0.name)) } ?? L10n.text("查看"),
+                        text: L10n.text("Max memory unlocked with Apple — tap to open signer and Refresh"),
+                        trailing: moreRam.installedSignerApp.map { L10n.format("Open %@", String(describing: $0.name)) } ?? L10n.text("View"),
                         tint: Desk.good
                     )
                 }
             case .needsTwoFactor:
                 Button { moreRam.showSheet = true } label: {
-                    NoticeRow(symbol: "lock.shield", text: L10n.text("自動啟用大記憶體需要 Apple 雙重驗證"), trailing: L10n.text("輸入驗證碼"), tint: Desk.warn)
+                    NoticeRow(symbol: "lock.shield", text: L10n.text("Two-factor authentication required to unlock max memory"), trailing: L10n.text("Enter Code"), tint: Desk.warn)
                 }
             case .needsSetup:
                 Button { moreRam.showSheet = true } label: {
-                    NoticeRow(symbol: "memorychip", text: L10n.text("此簽名尚未包含 Apple 大記憶體權限"), trailing: L10n.text("一鍵啟用"), tint: Desk.accentLight)
+                    NoticeRow(symbol: "memorychip", text: L10n.text("Current signature lacks Apple max memory entitlement"), trailing: L10n.text("Enable"), tint: Desk.accentLight)
                 }
             case .failed:
                 Button { moreRam.showSheet = true } label: {
-                    NoticeRow(symbol: "exclamationmark.triangle.fill", text: L10n.text("自動啟用大記憶體未完成，點此重試"), trailing: L10n.text("開啟"), tint: Desk.warn)
+                    NoticeRow(symbol: "exclamationmark.triangle.fill", text: L10n.text("Max memory unlock incomplete — tap to retry"), trailing: L10n.text("Open"), tint: Desk.warn)
                 }
             case .idle, .alreadyActive:
                 EmptyView()
@@ -158,28 +158,28 @@ struct HomeView: View {
         }
         if installer.busy {
             Button { tab = .install } label: {
-                NoticeRow(symbol: "arrow.down.circle.fill", text: L10n.format("正在安裝「%@」…", String(describing: installer.machineName)), trailing: L10n.text("查看進度"))
+                NoticeRow(symbol: "arrow.down.circle.fill", text: L10n.format("Installing \"%@\"…", String(describing: installer.machineName)), trailing: L10n.text("View Progress"))
             }
         }
         if let name = machines.importing {
             NoticeRow(symbol: "square.and.arrow.down.fill",
-                      text: machines.unpacked > 0 ? L10n.format("正在解包「%@」磁碟… %.0f%%", name, machines.unpacked * 100) : L10n.format("正在匯入「%@」…", String(describing: name)))
+                      text: machines.unpacked > 0 ? L10n.format("Unpacking \"%@\" disk… %.0f%%", name, machines.unpacked * 100) : L10n.format("Importing \"%@\"…", String(describing: name)))
         }
         if let name = machines.moving {
             NoticeRow(symbol: "externaldrive.fill",
-                      text: L10n.format("正在搬移「%@」… %.0f%%", name, machines.moved * 100))
+                      text: L10n.format("Moving \"%@\"… %.0f%%", name, machines.moved * 100))
         }
         if let name = machines.deleting {
-            NoticeRow(symbol: "trash.fill", text: L10n.format("正在安全清除「%@」…", String(describing: name)), tint: Desk.warn)
+            NoticeRow(symbol: "trash.fill", text: L10n.format("Safely erasing \"%@\"…", String(describing: name)), tint: Desk.warn)
         }
         if let notice = machines.statusNotice {
             Button { machines.statusNotice = nil } label: {
-                NoticeRow(symbol: "checkmark.circle.fill", text: notice, trailing: L10n.text("知道了"), tint: Desk.good)
+                NoticeRow(symbol: "checkmark.circle.fill", text: notice, trailing: L10n.text("OK"), tint: Desk.good)
             }
         }
         if let error = machines.lastError {
             Button { machines.lastError = nil } label: {
-                NoticeRow(symbol: "exclamationmark.triangle.fill", text: error, trailing: L10n.text("關閉"), tint: Desk.bad)
+                NoticeRow(symbol: "exclamationmark.triangle.fill", text: error, trailing: L10n.text("Dismiss"), tint: Desk.bad)
             }
         }
     }
@@ -192,13 +192,13 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 190)
                 .background(Desk.raised.opacity(0.5), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            Text(L10n.text("尚未有虛擬 Mac")).font(.system(size: 24, weight: .bold))
-            Text(L10n.format("可直接在此 %@（或外接 USB-C SSD）安裝 macOS，或是掛載別台外接 SSD 裡的隨身系統。", String(describing: Device.name)))
+            Text(L10n.text("No Virtual Macs Yet")).font(.system(size: 24, weight: .bold))
+            Text(L10n.format("Install macOS directly on this %@ (or an external USB-C SSD), or mount a portable system from another external SSD.", String(describing: Device.name)))
                 .font(.system(size: 15)).foregroundStyle(Desk.dim).multilineTextAlignment(.center)
-            Button(L10n.text("安裝 macOS")) { tab = .install }.buttonStyle(DeskButtonStyle())
-            Button(L10n.text("從外接硬碟開啟隨身 Mac")) { folderPicker = .attachExternal }
+            Button(L10n.text("Install macOS")) { tab = .install }.buttonStyle(DeskButtonStyle())
+            Button(L10n.text("Open Portable Mac from External Drive")) { folderPicker = .attachExternal }
                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(Desk.accentLight)
-            Button(L10n.text("從電腦匯入 Mac（複製到本機）")) { folderPicker = .importCopy }
+            Button(L10n.text("Import Mac from Computer (Copy Locally)")) { folderPicker = .importCopy }
                 .font(.system(size: 14, weight: .medium)).foregroundStyle(Desk.dim)
         }
         .padding(14)
@@ -208,14 +208,14 @@ struct HomeView: View {
     @ViewBuilder private func others(besides shown: VirtualMac) -> some View {
         let rest = machines.all.filter { $0.id != shown.id }
         if !rest.isEmpty {
-            DeskHeading(L10n.text("其他 Mac"))
+            DeskHeading(L10n.text("Other Macs"))
             VStack(spacing: 0) {
                 ForEach(rest) { other in
                     Button { chosen = other.id } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(other.name).font(.system(size: 16, weight: .medium)).foregroundStyle(Desk.text)
-                                Text(L10n.format("%@ · %@ 核心", String(describing: other.summary), String(describing: other.effectiveCPUs)))
+                                Text(L10n.format("%@ · %@ Cores", String(describing: other.summary), String(describing: other.effectiveCPUs)))
                                     .font(.system(size: 13))
                                     .foregroundStyle(other.isExternal && !other.isAvailable ? Desk.bad : Desk.dim)
                             }
@@ -248,18 +248,18 @@ extension VirtualMac {
     }
 
     var lastUsedText: String {
-        guard let lastUsed else { return L10n.text("從未使用") }
-        if Calendar.current.isDateInToday(lastUsed) { return L10n.text("今天") }
-        if Calendar.current.isDateInYesterday(lastUsed) { return L10n.text("昨天") }
+        guard let lastUsed else { return L10n.text("Never") }
+        if Calendar.current.isDateInToday(lastUsed) { return L10n.text("Today") }
+        if Calendar.current.isDateInYesterday(lastUsed) { return L10n.text("Yesterday") }
         return lastUsed.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.current.locale))
     }
 
     var summary: String {
         var parts: [String] = []
         if let osName { parts.append(osName) }
-        parts.append(adaptsToHost ? L10n.format("自動 %@", String(describing: GuestRAMBudget.text(effectiveRAMMB))) : GuestRAMBudget.text(ramMB))
+        parts.append(adaptsToHost ? L10n.format("Auto %@", String(describing: GuestRAMBudget.text(effectiveRAMMB))) : GuestRAMBudget.text(ramMB))
         if isExternal {
-            parts.append(isAvailable ? L10n.format("外接（%@）", String(describing: externalDriveName ?? L10n.text("硬碟"))) : L10n.text("硬碟未連接"))
+            parts.append(isAvailable ? L10n.format("External (%@)", String(describing: externalDriveName ?? L10n.text("Drive"))) : L10n.text("Drive Disconnected"))
         }
         return parts.joined(separator: " · ")
     }
@@ -285,14 +285,14 @@ private struct MacHero: View {
                         Text(mac.name).font(.system(size: 24, weight: .bold)).foregroundStyle(Desk.text).lineLimit(1)
                         Spacer()
                         if mac.isExternal {
-                            Text(mac.isAvailable ? L10n.text("外接 SSD") : L10n.text("未連接"))
+                            Text(mac.isAvailable ? L10n.text("External SSD") : L10n.text("Not Connected"))
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(mac.isAvailable ? Desk.accentLight : Desk.bad)
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 5)
                                 .background((mac.isAvailable ? Desk.accentLight : Desk.bad).opacity(0.13), in: Capsule())
                         }
-                        Text(jitReady ? L10n.text("JIT 已開啟") : L10n.text("JIT 未開啟"))
+                        Text(jitReady ? L10n.text("JIT Ready") : L10n.text("JIT Off"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(jitReady ? Desk.good : Desk.warn)
                             .padding(.horizontal, 11)
@@ -302,7 +302,7 @@ private struct MacHero: View {
                     }
                     .padding(.top, 15)
                     .padding(.horizontal, 5)
-                    Text(L10n.format("%@ · %@ 核心", String(describing: mac.summary), String(describing: mac.effectiveCPUs)))
+                    Text(L10n.format("%@ · %@ Cores", String(describing: mac.summary), String(describing: mac.effectiveCPUs)))
                         .font(.system(size: 15))
                         .foregroundStyle(mac.isExternal && !mac.isAvailable ? Desk.bad : Desk.dim)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -313,14 +313,14 @@ private struct MacHero: View {
             .buttonStyle(.plain)
             if jitReady {
                 if mac.isExternal && !mac.isAvailable {
-                    Text(L10n.format("請插上「%@」以啟動這台 Mac，或點選上方資訊欄重新連接資料夾。", String(describing: mac.externalDriveName ?? L10n.text("外接硬碟"))))
+                    Text(L10n.format("Connect \"%@\" to start this Mac, or tap the banner above to reconnect the folder.", String(describing: mac.externalDriveName ?? L10n.text("External Drive"))))
                         .font(.system(size: 13))
                         .foregroundStyle(Desk.bad)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 5)
                         .padding(.top, 10)
                     Button(action: refreshDrive) {
-                        Label(L10n.format("重新偵測「%@」", String(describing: mac.externalDriveName ?? L10n.text("外接硬碟"))), systemImage: "externaldrive.badge.exclamationmark")
+                        Label(L10n.format("Re-detect \"%@\"", String(describing: mac.externalDriveName ?? L10n.text("External Drive"))), systemImage: "externaldrive.badge.exclamationmark")
                     }
                     .buttonStyle(DeskButtonStyle(enabled: false))
                     .padding(.top, 12)
@@ -336,9 +336,9 @@ private struct MacHero: View {
                     }
                     Button(action: start) {
                         if InstantResume.enabled && InstantResume.hasSave(for: mac) {
-                            Label(L10n.text("繼續執行"), systemImage: "play.fill")
+                            Label(L10n.text("Resume"), systemImage: "play.fill")
                         } else {
-                            Label(L10n.text("啟動"), systemImage: "play.fill")
+                            Label(L10n.text("Start"), systemImage: "play.fill")
                         }
                     }
                     .buttonStyle(DeskButtonStyle())
@@ -351,7 +351,7 @@ private struct MacHero: View {
                         .padding(.horizontal, 5)
                         .padding(.top, 10)
                 }
-                Button(L10n.text("開啟 JIT"), action: turnOnJIT)
+                Button(L10n.text("Enable JIT"), action: turnOnJIT)
                     .buttonStyle(DeskButtonStyle())
                     .padding(.top, 15)
             }

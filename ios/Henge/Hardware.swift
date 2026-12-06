@@ -222,7 +222,8 @@ final class HardwareMouse {
     private var lastScrollX: Float = 0, lastScrollY: Float = 0
     private var scrollRestX: Float = 0, scrollRestY: Float = 0
     private var lastScrollTime: CFTimeInterval = 0
-    private var lastClickTime: CFTimeInterval = 0
+    private var lastButtonDownTime: CFTimeInterval = 0
+    private var pendingReleaseTimers: [Int32: Timer] = [:]
 
     func start(scrollSpeed: Double) {
         guard session.start(scrollSpeed: scrollSpeed) else { return }
@@ -238,7 +239,7 @@ final class HardwareMouse {
         scrollRestX = 0
         scrollRestY = 0
         lastScrollTime = 0
-        lastClickTime = 0
+        lastButtonDownTime = 0
         GCMouse.mice().forEach(attach)
         observers.append(NotificationCenter.default.addObserver(forName: .GCMouseDidConnect, object: nil, queue: .main) { [weak self] note in
             if let mouse = note.object as? GCMouse { self?.attach(mouse) }
@@ -281,6 +282,8 @@ final class HardwareMouse {
     }
 
     func releaseButtons() {
+        for timer in pendingReleaseTimers.values { timer.invalidate() }
+        pendingReleaseTimers.removeAll()
         for button in buttons.releaseAll() { henge_vm_mouse_button(button, 0) }
     }
 
@@ -300,10 +303,11 @@ final class HardwareMouse {
     /// GameController's Y runs upward. What doesn't make a whole step yet waits for the next move.
     private func moved(_ dx: Float, _ dy: Float) {
         let now = CACurrentMediaTime()
-        if now - lastScrollTime < 0.08 && hypot(dx, dy) < 1.5 {
+        if now - lastScrollTime < 0.06 && hypot(dx, dy) < 1.2 {
             return
         }
-        if now - lastClickTime < 0.06 && hypot(dx, dy) < 3.0 {
+        // Only damp tiny physical tap tremor right when the button goes down.
+        if now - lastButtonDownTime < 0.025 && hypot(dx, dy) < 1.2 {
             return
         }
         restX += dx * speed
@@ -317,15 +321,36 @@ final class HardwareMouse {
 
     private func button(_ physicalButton: Int32, _ pressed: Bool) {
         guard let guestButton = buttons.event(physicalButton, pressed: pressed) else { return }
-        lastClickTime = CACurrentMediaTime()
-        restX = 0
-        restY = 0
+        let now = CACurrentMediaTime()
         if Self.traceInput && buttonsLogged < 32 {
             buttonsLogged += 1
             HengeLog.log("input", "physical mouse button: raw=\(physicalButton) guest=\(guestButton) \(pressed ? "down" : "up")")
         }
-        henge_vm_mouse_button(guestButton, pressed ? 1 : 0)
-        if !pressed { StickyKeys.shared.releaseAll() }
+        if pressed {
+            if let timer = pendingReleaseTimers.removeValue(forKey: guestButton) {
+                timer.invalidate()
+                henge_vm_mouse_button(guestButton, 0)
+            }
+            lastButtonDownTime = now
+            henge_vm_mouse_button(guestButton, 1)
+        } else {
+            // Ensure trackpad tap-to-click pulses stay down at least 18ms for USB HID polling.
+            let elapsed = now - lastButtonDownTime
+            let minPulse: CFTimeInterval = 0.018
+            if elapsed < minPulse {
+                pendingReleaseTimers[guestButton]?.invalidate()
+                let timer = Timer(timeInterval: minPulse - elapsed, repeats: false) { [weak self] _ in
+                    self?.pendingReleaseTimers.removeValue(forKey: guestButton)
+                    henge_vm_mouse_button(guestButton, 0)
+                    StickyKeys.shared.releaseAll()
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                pendingReleaseTimers[guestButton] = timer
+            } else {
+                henge_vm_mouse_button(guestButton, 0)
+                StickyKeys.shared.releaseAll()
+            }
+        }
     }
 
     /// `GCMouseInput.scroll` reports `(dpad, xValue, yValue)` where `xValue` is horizontal and

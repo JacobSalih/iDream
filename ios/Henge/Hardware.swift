@@ -218,22 +218,25 @@ final class HardwareMouse {
     private var buttonsLogged = 0
     private var restX: Float = 0, restY: Float = 0
     private var speed: Float = 1
-    private var reverse = false
     private var scrollsLogged = 0 // the first few, to see what a device's raw values look like
-    private var lastScrollFirst: Float = 0, lastScrollSecond: Float = 0
+    private var lastScrollX: Float = 0, lastScrollY: Float = 0
+    private var scrollRestX: Float = 0, scrollRestY: Float = 0
+    private var lastScrollTime: CFTimeInterval = 0
 
     func start(scrollSpeed: Double) {
         guard session.start(scrollSpeed: scrollSpeed) else { return }
         let defaults = UserDefaults.standard
         speed = defaults.object(forKey: Self.speedKey) == nil ? 1 : Float(defaults.double(forKey: Self.speedKey))
-        reverse = defaults.bool(forKey: Self.reverseKey)
         releaseButtons()
         let swapButtons = defaults.bool(forKey: PhysicalMouseButtons.swapKey)
         buttons = PhysicalMouseButtons(swapsRightAndMiddle: swapButtons)
         buttonsLogged = 0
         HengeLog.log("input", "physical mouse: swap right/middle \(swapButtons ? "on" : "off")")
-        lastScrollFirst = 0
-        lastScrollSecond = 0
+        lastScrollX = 0
+        lastScrollY = 0
+        scrollRestX = 0
+        scrollRestY = 0
+        lastScrollTime = 0
         GCMouse.mice().forEach(attach)
         observers.append(NotificationCenter.default.addObserver(forName: .GCMouseDidConnect, object: nil, queue: .main) { [weak self] note in
             if let mouse = note.object as? GCMouse { self?.attach(mouse) }
@@ -271,6 +274,8 @@ final class HardwareMouse {
 
     func updateScrollSpeed(_ value: Double) {
         session.updateScrollSpeed(value)
+        scrollRestX = 0
+        scrollRestY = 0
     }
 
     func releaseButtons() {
@@ -287,7 +292,7 @@ final class HardwareMouse {
         input.leftButton.pressedChangedHandler = { [weak self] _, _, pressed in self?.button(0, pressed) }
         input.rightButton?.pressedChangedHandler = { [weak self] _, _, pressed in self?.button(1, pressed) }
         input.middleButton?.pressedChangedHandler = { [weak self] _, _, pressed in self?.button(2, pressed) }
-        input.scroll.valueChangedHandler = { [weak self] _, first, second in self?.scrolled(first, second) }
+        input.scroll.valueChangedHandler = { [weak self] _, xValue, yValue in self?.scrolled(xValue, yValue) }
     }
 
     /// GameController's Y runs upward. What doesn't make a whole step yet waits for the next move.
@@ -311,35 +316,60 @@ final class HardwareMouse {
         if !pressed { StickyKeys.shared.releaseAll() }
     }
 
-    /// GameController puts vertical motion on the first axis and horizontal on the second.
-    /// macOS accelerates wheel units roughly quadratically, so use a tunable square root
-    /// and cap each event to keep a small pad gesture from jumping across a page.
-    private func scrolled(_ first: Float, _ second: Float) {
+    /// `GCMouseInput.scroll` is a `GCControllerDirectionPad` whose callback arguments are
+    /// `(dpad, xValue, yValue)` — `xValue` is horizontal and `yValue` is vertical.
+    /// Accumulate linearly scaled deltas so high-rate Magic Keyboard trackpad events respond
+    /// smoothly to the user's scroll speed slider without sideways drift or runaway speed.
+    private func scrolled(_ xValue: Float, _ yValue: Float) {
+        guard xValue.isFinite, yValue.isFinite else { return }
+
         // GameController reports both axis states when either one changes. On a
         // Magic Keyboard it calls us twice per movement, with one stale axis in
-        // each call; sending both values doubles the scroll and adds sideways drift.
-        let verticalChanged = first != lastScrollFirst
-        let horizontalChanged = second != lastScrollSecond
-        lastScrollFirst = first
-        lastScrollSecond = second
-        let mostlyVertical = abs(first) > 2 * abs(second)
-        let mostlyHorizontal = abs(second) > 2 * abs(first)
-        let verticalRaw = verticalChanged && !mostlyHorizontal ? -first : 0
-        let horizontalRaw = horizontalChanged && !mostlyVertical ? second : 0
-        let scale = session.scrollScale
-        let way: Int32 = reverse ? -1 : 1
-        let horizontal = way * Self.wheelUnits(horizontalRaw, scale: scale)
-        let vertical = way * Self.wheelUnits(verticalRaw, scale: scale)
+        // each call; only consume the axis that actually updated.
+        let xChanged = xValue != lastScrollX
+        let yChanged = yValue != lastScrollY
+        lastScrollX = xValue
+        lastScrollY = yValue
+
+        let now = CACurrentMediaTime()
+        if now - lastScrollTime > 0.15 {
+            scrollRestX = 0
+            scrollRestY = 0
+        }
+        lastScrollTime = now
+
+        let mostlyVertical = abs(yValue) > 2.5 * abs(xValue)
+        let mostlyHorizontal = abs(xValue) > 2.5 * abs(yValue)
+
+        let rawX = xChanged && !mostlyVertical ? -xValue : 0
+        let rawY = yChanged && !mostlyHorizontal ? -yValue : 0
+
+        let natural = UserDefaults.standard.bool(forKey: Self.reverseKey)
+        let way: Float = natural ? -1 : 1
+        let gain = 1.2 * session.scrollScale
+
+        let horizontal = accumulateWheel(raw: rawX * way * gain, remainder: &scrollRestX)
+        let vertical = accumulateWheel(raw: rawY * way * gain, remainder: &scrollRestY)
+
         if Self.traceInput && scrollsLogged < 24 {
             scrollsLogged += 1
-            HengeLog.log("input", "scroll raw: \(first), \(second); units: \(horizontal), \(vertical)")
+            HengeLog.log("input", "scroll raw: x=\(xValue), y=\(yValue); units: \(horizontal), \(vertical)")
         }
-        if horizontal != 0 || vertical != 0 { henge_vm_mouse_scroll(horizontal, vertical) }
+        if horizontal != 0 || vertical != 0 {
+            henge_vm_mouse_scroll(horizontal, vertical)
+        }
     }
 
-    private static func wheelUnits(_ value: Float, scale: Float) -> Int32 {
-        guard value.isFinite else { return 0 }
-        let units = Int32(min(32, (22 * scale * abs(value).squareRoot()).rounded()))
-        return value < 0 ? -units : units
+    private func accumulateWheel(raw: Float, remainder: inout Float) -> Int32 {
+        guard raw != 0 else { return 0 }
+        if remainder * raw < 0 {
+            remainder = 0
+        }
+        remainder += raw
+        let whole = remainder.rounded(.towardZero)
+        guard whole != 0 else { return 0 }
+        remainder -= whole
+        let clamped = max(-8, min(8, Int32(whole)))
+        return clamped
     }
 }

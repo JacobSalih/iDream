@@ -1,7 +1,6 @@
 import Foundation
 
 enum AppLanguage: String, CaseIterable {
-    case zhHant = "zh-Hant"
     case en = "en"
 
     static let storageKey = "ipac.interfaceLanguage"
@@ -9,7 +8,7 @@ enum AppLanguage: String, CaseIterable {
     static var current: AppLanguage { read(from: .standard) }
 
     static func read(from defaults: UserDefaults) -> AppLanguage {
-        defaults.string(forKey: storageKey).flatMap(AppLanguage.init(rawValue:)) ?? .zhHant
+        defaults.string(forKey: storageKey).flatMap(AppLanguage.init(rawValue:)) ?? .en
     }
 
     func save(to defaults: UserDefaults) {

@@ -494,7 +494,7 @@ struct MacKeyRow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Desk.raised, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
-            .accessibilityLabel("隱藏鍵盤")
+            .accessibilityLabel("Hide Keyboard")
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
@@ -633,7 +633,7 @@ struct MacMenuButton: UIViewRepresentable {
     static func elements() -> [UIMenuElement] {
         guard let raw = henge_tl_app_main_menu(),
               let items = Unmanaged<NSArray>.fromOpaque(raw).takeRetainedValue() as? [[String: Any]], !items.isEmpty else {
-            return [UIAction(title: L10n.text("此程式沒有選單列項目"), attributes: .disabled) { _ in }]
+            return [UIAction(title: L10n.text("This app has no menu bar items"), attributes: .disabled) { _ in }]
         }
         return build(items)
     }
@@ -677,7 +677,7 @@ struct MacAppScreen: View {
     let app: MacApp
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var interfaceLocale
-    @State private var status = "載入中…"
+    @State private var status = "Loading…"
     @State private var loadFailure: String?
     @State private var started = false
     @State private var trackpad = UserDefaults.standard.object(forKey: MacScreenUIView.trackpadKey) as? Bool ?? true
@@ -714,7 +714,7 @@ struct MacAppScreen: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(14)
             if !started || !status.isEmpty || loadFailure != nil {
-                Text(loadFailure.map { L10n.format("無法開啟：%@", $0) } ?? L10n.text(status))
+                Text(loadFailure.map { L10n.format("Unable to open: %@", $0) } ?? L10n.text(status))
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.85))
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(.black.opacity(0.55), in: Capsule()).padding(16)
@@ -742,7 +742,7 @@ struct MacAppScreen: View {
             status = ""
             return
         }
-        status = "正在啟動…"
+        status = "Starting…"
         henge_tl_app_run_soon { rc in
             HengeLog.log("macapps", "the app's main returned \(rc)")
         }

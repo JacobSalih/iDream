@@ -3,15 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>zh-Hant</string>
+	<string>en</string>
 	<key>CFBundleLocalizations</key>
 	<array>
-		<string>zh-Hant</string>
-		<string>zh-TW</string>
 		<string>en</string>
 	</array>
 	<key>CFBundleDisplayName</key>
-	<string>Henge JIT Helper</string>
+	<string>iDream JIT Helper</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -47,7 +45,7 @@
 		<string>HengeJITHelperHandler</string>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Henge JIT 輔助程序需要尋找此裝置本機配對服務的連線埠。</string>
+	<string>iDream JIT Helper needs local network access to find the pairing service port on this device.</string>
 	<key>XPCService</key>
 	<dict>
 		<key>ServiceType</key>

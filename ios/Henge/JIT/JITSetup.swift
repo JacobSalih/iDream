@@ -16,11 +16,11 @@ enum JITMethod: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .automatic: return "自動偵測"
+        case .automatic: return "Automatic"
         case .stikDebug: return "StikDebug"
         case .trollStore: return "TrollStore"
-        case .jailbreak: return "越獄（Dopamine）"
-        case .builtIn: return "內建 StikJIT"
+        case .jailbreak: return "Jailbreak (Dopamine)"
+        case .builtIn: return "Built-in StikJIT"
         }
     }
 }
@@ -68,7 +68,7 @@ enum JITPairingFileStore {
               let identifier = dictionary["identifier"] as? String, !identifier.isEmpty else {
             throw NSError(domain: "HengeJIT", code: 10,
                           userInfo: [NSLocalizedDescriptionKey:
-                            "這不是有效的遠端配對檔案（RPPairing plist）。請依 StikDebug 指南產生配對檔後再試。"])
+                            "This is not a valid remote pairing file (RPPairing plist). Generate a pairing file following the StikDebug guide and try again."])
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
@@ -130,12 +130,12 @@ final class JITCoordinator: ObservableObject {
 
     var automaticDescription: String {
         switch resolvedMethod {
-        case .stikDebug: return "已偵測到 StikDebug，Henge 會開啟它來啟用 JIT。"
-        case .trollStore: return "已偵測到 TrollStore，Henge 會透過它啟用 JIT。"
-        case .jailbreak: return "此裝置已越獄，請於 Dopamine 開啟「Allow JIT in Apps」。"
+        case .stikDebug: return "StikDebug detected. iDream will open it to enable JIT."
+        case .trollStore: return "TrollStore detected. iDream will enable JIT through it."
+        case .jailbreak: return "This device is jailbroken. Enable \"Allow JIT in Apps\" in Dopamine."
         default: return hasPairing
-            ? "Henge 將使用已配對的內建 JIT 輔助程序。"
-            : "找不到 StikDebug、TrollStore 或越獄環境，將使用 Henge 內建 JIT 輔助程序。"
+            ? "iDream will use its paired built-in JIT helper."
+            : "StikDebug, TrollStore, or a jailbreak was not found. iDream will use its built-in JIT helper."
         }
     }
 
@@ -174,7 +174,7 @@ final class JITCoordinator: ObservableObject {
             autoTried = true
             guard !JITBootstrap.ready else { return }
             log("installed by TrollStore: asking it for JIT at launch")
-            method = .trollStore
+            method = .builtIn == resolvedMethod ? .trollStore : resolvedMethod
             enable()
             return
         }
@@ -222,19 +222,19 @@ final class JITCoordinator: ObservableObject {
             } else if JITBootstrap.requestTrollStoreAttach() {
                 awaitTrollStore()
             } else {
-                error = "未安裝 StikDebug。請先安裝 StikDebug，或設定使用內建 StikJIT。"
+                error = "StikDebug is not installed. Install StikDebug first, or configure Built-in StikJIT."
                 showSetup = true
             }
         case .trollStore:
             if JITBootstrap.requestTrollStoreAttach() {
                 awaitTrollStore()
             } else {
-                error = "無法開啟 TrollStore。請透過 TrollStore 安裝 Henge，或改用其他 JIT 方式。"
+                error = "Could not open TrollStore. Install iDream via TrollStore, or choose another JIT method."
                 showSetup = true
             }
         case .jailbreak:
             // Nothing to ask: a jailbreak marks an app as debugged as it opens, if it has been told to. Say what to turn on.
-            error = "請在 Dopamine 設定中開啟「Allow JIT in Apps」，然後重新開啟 Henge。"
+            error = "Enable \"Allow JIT in Apps\" in Dopamine settings, then reopen iDream."
             showSetup = true
         case .builtIn:
             guard HengeBuiltInJIT.isAvailable, hasPairing else {
@@ -251,19 +251,19 @@ final class JITCoordinator: ObservableObject {
     /// it never comes -- TrollStore only answers enable-jit once its URL Scheme setting is on.
     private func awaitTrollStore() {
         busy = true
-        status = "正在等待 TrollStore 啟用 JIT…"
+        status = "Waiting for TrollStore to enable JIT…"
         log("waiting for TrollStore's attach")
         _ = Self.waitForDebugger(timeout: 60) { [weak self] attached in
             guard let self else { return }
             busy = false
             if attached {
-                status = "JIT 已開啟。"
+                status = "JIT is enabled."
                 error = nil
                 attachGeneration += 1
                 log("TrollStore enabled JIT")
             } else {
                 status = nil
-                error = "TrollStore 未在 1 分鐘內啟用 JIT。請在 TrollStore 設定中開啟「URL Scheme」，並確認 Henge 係由 TrollStore 安裝（或包含 get-task-allow）。"
+                error = "TrollStore did not enable JIT within 1 minute. Enable \"URL Scheme\" in TrollStore settings and make sure iDream was installed via TrollStore (or has the get-task-allow entitlement)."
                 log("TrollStore did not enable JIT within a minute")
                 showSetup = true
             }
@@ -274,19 +274,19 @@ final class JITCoordinator: ObservableObject {
     /// so watch CS_DEBUGGED the same way awaitTrollStore does.
     private func awaitStikDebug() {
         busy = true
-        status = "正在等待 StikDebug 附加啟用…"
+        status = "Waiting for StikDebug to attach…"
         log("waiting for StikDebug's attach")
         _ = Self.waitForDebugger(timeout: 60) { [weak self] attached in
             guard let self else { return }
             busy = false
             if attached {
-                status = "JIT 已開啟。"
+                status = "JIT is enabled."
                 error = nil
                 attachGeneration += 1
                 log("StikDebug attached")
             } else {
                 status = nil
-                error = "StikDebug 未在 1 分鐘內附加完成。請確認已安裝並匯入配對檔後重試。"
+                error = "StikDebug did not attach within 1 minute. Make sure it is installed and has a pairing file imported, then try again."
                 log("StikDebug did not attach within a minute")
                 showSetup = true
             }
@@ -300,7 +300,7 @@ final class JITCoordinator: ObservableObject {
             refreshPairingStatus()
             method = .builtIn
             prepared = false
-            status = "配對檔案已匯入。"
+            status = "Pairing file imported."
             error = nil
             log("pairing file imported")
         } catch {
@@ -314,7 +314,7 @@ final class JITCoordinator: ObservableObject {
         refreshPairingStatus()
         method = .builtIn
         prepared = false
-        status = "已完成本機配對。"
+        status = "On-device pairing complete."
         error = nil
     }
 
@@ -325,7 +325,7 @@ final class JITCoordinator: ObservableObject {
         error = nil
         connectionProblem = nil
         advice = nil
-        if attempt == 1 { status = "正在檢查 LocalDevVPN 與 Developer Disk Image…" }
+        if attempt == 1 { status = "Checking LocalDevVPN and Developer Disk Image…" }
         RemotePairingPortDiscovery.resolve { port in
             HengeBuiltInJIT.send(.prepare(pairingData: pairing, rsdPort: port)) { [weak self] result in
                 guard let self else { return }
@@ -354,7 +354,7 @@ final class JITCoordinator: ObservableObject {
     func enableBuiltIn(attempt: Int = 1) {
         guard let pairing = builtInPairing() else { return }
         guard let script = JITBootstrap.scriptBase64 else {
-            error = "此安裝檔缺少 Henge JIT 指令碼，請重新安裝 Henge。"
+            error = "This installation is missing the iDream JIT script. Please reinstall iDream."
             return
         }
 
@@ -363,7 +363,7 @@ final class JITCoordinator: ObservableObject {
         error = nil
         connectionProblem = nil
         advice = nil
-        if attempt == 1 { status = "正在啟動 Henge 內建 JIT 輔助程序…" }
+        if attempt == 1 { status = "Starting iDream's built-in JIT helper…" }
         log("enabling JIT with the built-in helper" + (attempt > 1 ? " (attempt \(attempt))" : ""))
         var readiness: Timer?
         var finished = false
@@ -378,7 +378,7 @@ final class JITCoordinator: ObservableObject {
                 log("built-in JIT failed: \(failure)")
                 showSetup = true
             } else {
-                status = "JIT 已開啟。"
+                status = "JIT is enabled."
                 error = nil
                 attachGeneration += 1
                 log("built-in helper attached")
@@ -389,9 +389,9 @@ final class JITCoordinator: ObservableObject {
             HengeBuiltInJIT.send(
                 .enable(targetPID: getpid(), pairingData: pairing, scriptBase64: script, rsdPort: port),
                 started: { [weak self] in
-                    if attempt == 1 { self?.status = "正在等待 JIT 輔助程序附加…" }
+                    if attempt == 1 { self?.status = "Waiting for JIT helper to attach…" }
                     readiness = Self.waitForDebugger { attached in
-                        finish(attached ? nil : "輔助程序未在 90 秒內附加。請確認 LocalDevVPN 已連線後再試一次。")
+                        finish(attached ? nil : "The JIT helper did not attach within 90 seconds. Make sure LocalDevVPN is connected and try again.")
                     }
                 },
                 completion: { [weak self] result in
@@ -422,7 +422,7 @@ final class JITCoordinator: ObservableObject {
     func resetDDI() {
         busy = true
         error = nil
-        status = "正在重設 Developer Disk Image 快取…"
+        status = "Resetting Developer Disk Image cache…"
         HengeBuiltInJIT.send(.resetDDI) { [weak self] result in
             guard let self else { return }
             busy = false
@@ -444,7 +444,7 @@ final class JITCoordinator: ObservableObject {
             return nil
         }
         guard let pairing = try? JITPairingFileStore.data() else {
-            error = "請先在這台裝置進行本機配對，或匯入電腦產生的配對檔案。"
+            error = "Complete on-device pairing on this device first, or import a pairing file generated on a computer."
             return nil
         }
         return pairing
@@ -518,7 +518,7 @@ enum LocalDevVPN {
         }
         return false
     }
-    static var actionTitle: String { isInstalled ? "連接 LocalDevVPN" : "下載 LocalDevVPN" }
+    static var actionTitle: String { isInstalled ? "Connect LocalDevVPN" : "Download LocalDevVPN" }
 
     @MainActor static func open() {
         let installed = isInstalled
@@ -655,4 +655,3 @@ enum RemotePairingPortDiscovery {
         return resolvedPort
     }
 }
-

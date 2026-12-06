@@ -161,7 +161,7 @@ enum JITBootstrap {
             HengeLog.log("jit", "no trap servicer, but MAP_JIT executes here -- "
                              + "QEMU will map its own buffer")
         } else {
-            lastFailure = "除錯器已附加但未回應 JIT 記憶體請求，且此裝置不允許直接執行 MAP_JIT。若您是從 StikDebug 應用程式列表直接開啟 Henge（未帶入指令碼）或執行於容器 App 內，請改從主畫面開啟 Henge 並點選「開啟 JIT」。"
+            lastFailure = "A debugger attached without servicing the JIT memory request, and this device does not allow direct MAP_JIT execution. If you opened iDream from StikDebug's app list without a script or launched it inside a container app, open iDream from the Home Screen and tap \"Enable JIT\" instead."
         }
         HengeLog.log("jit", ok ? "JIT region secured; it will be handed to QEMU later"
                               : "JIT prewarm FAILED -- StikDebug is not servicing traps")

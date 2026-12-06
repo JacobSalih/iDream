@@ -408,7 +408,7 @@ def create_apfs_image(output, size_gib: int, runner=None) -> Path:
                 image.device,
                 "GPT",
                 "APFS",
-                "iPac SSD",
+                "iDream SSD",
                 "100%",
             ],
         )

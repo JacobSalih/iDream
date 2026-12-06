@@ -145,11 +145,6 @@ final class Machines: ObservableObject {
         }
     }
 
-    /// Machine folders nothing refers to (an install cut short by a crash or by quitting): their disks take real space.
-    /// A folder whose install finished (Henge stopped before it was listed) is listed again instead, and nothing is
-    /// removed when the list itself could not be read: every Mac would look unreferenced.
-    /// Downloads by builds before 0.3 kept a stopped download in the system's temporary files, where nothing could resume
-    /// or delete it (#58): those go. Downloads now stay in Restore images as .part files and go on from there.
     private func removeOldTemporaryDownloads() {
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: tmp.path) else { return }
@@ -228,8 +223,6 @@ final class Machines: ObservableObject {
     /// Where Finder file sharing puts what the user drops on Henge.
     nonisolated static var inbox: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
-    /// Folders dropped into Henge's Documents over Finder (or the Files app) that look like
-    /// an exported machine are moved in. A move, not a copy: a disk image is tens of gigabytes.
     func collectImports() {
         Task { await collect() }
     }
@@ -288,7 +281,6 @@ final class Machines: ObservableObject {
                 if move { try fm.moveItem(at: rawDisk, to: mac.disk) }
                 else { try fm.copyItem(at: rawDisk, to: mac.disk) }
             } else {
-                // Off the main thread: unpacking tens of gigabytes takes minutes.
                 let target = mac.disk.path, source = packedDisk.path
                 let ok = await Task.detached { () -> Bool in
                     hv_sparse_unpack(source, target, { done, total, _ in
@@ -323,16 +315,13 @@ final class Machines: ObservableObject {
         importing = nil
     }
 
-    /// Makes a folder "Bring in a Mac" can read back (the same files tools/export_ios.sh writes),
-    /// in Documents/Exports, which the Files app can reach. Deleting Henge deletes that folder too,
-    /// so it has to be moved out of Henge before a reinstall that replaces the app's data.
     func export(_ mac: VirtualMac) {
         guard exporting == nil, importing == nil else { return }
         exporting = mac.name
         exported = 0
         lastExport = nil
         lastError = nil
-        UIApplication.shared.isIdleTimerDisabled = true // a locked screen would suspend the app mid-way
+        UIApplication.shared.isIdleTimerDisabled = true
         Task {
             defer {
                 exporting = nil
@@ -357,7 +346,6 @@ final class Machines: ObservableObject {
         }
         let safeName = MachineStorageSafety.exportFolderName(mac.name, fallbackID: mac.id)
         let final = exports.appendingPathComponent(safeName, isDirectory: true)
-        // Each attempt keeps a unique staging folder, including complete exports from a failed commit.
         let partial = exports.appendingPathComponent(UUID().uuidString + ".moving", isDirectory: true)
         if fm.fileExists(atPath: final.path) {
             guard MachineStorageSafety.isOwnedMachineDirectory(
@@ -419,7 +407,6 @@ final class Machines: ObservableObject {
         return final
     }
 
-    /// A machine made here (the installer), already in its directory.
     func add(_ mac: VirtualMac) {
         clearEjectedFlag(for: mac.id)
         all.removeAll { $0.id == mac.id }
@@ -436,7 +423,8 @@ final class Machines: ObservableObject {
         }
     }
 
-    /// Expands an existing Mac's virtual disk (`disk.img`) up to 512 GB and relocates its GPT backup header.
+    /// Expands an existing Mac's virtual disk (`disk.img`) up to 512 GB, relocates any trailing
+    /// `Apple_APFS_Recovery` partition to the new end of the disk, and updates both GPT tables.
     func expandDisk(_ mac: VirtualMac, toGB targetGB: Int, onComplete: @escaping (VirtualMac) -> Void = { _ in }) {
         guard !Self.isVMRunning && !isBusy else {
             lastError = "Shut down the running macOS and wait for current operations to finish before resizing the disk."
@@ -557,6 +545,84 @@ final class Machines: ObservableObject {
             let newBackupPartEntryLBA = newAltLBA - partArraySectors
             let newLastUsableLBA = newBackupPartEntryLBA - 1
 
+            // Relocate trailing Apple_APFS_Recovery partition (e.g. disk0s3) to the new end of the disk
+            // so macOS can grow disk0s2 directly into the unallocated gap without disabling SIP.
+            let apfsRecoveryGUID = Data([
+                0x72, 0x76, 0x63, 0x52, // 52637672-7900-11AA-AA11-00306543ECAC
+                0x00, 0x79,
+                0xAA, 0x11,
+                0xAA, 0x11,
+                0x00, 0x30, 0x65, 0x43, 0xEC, 0xAC
+            ])
+            var highestEntryIndex: Int?
+            var highestEndLBA: UInt64 = 0
+            for idx in 0..<numEntries {
+                let base = idx * entrySize
+                let typeGUID = partEntries.subdata(in: base..<(base + 16))
+                if typeGUID.allSatisfy({ $0 == 0 }) { continue }
+                let endLBA = readUInt64LE(partEntries, at: base + 40)
+                if endLBA > highestEndLBA {
+                    highestEndLBA = endLBA
+                    highestEntryIndex = idx
+                }
+            }
+
+            if let lastIdx = highestEntryIndex {
+                let base = lastIdx * entrySize
+                let typeGUID = partEntries.subdata(in: base..<(base + 16))
+                let oldStartLBA = readUInt64LE(partEntries, at: base + 32)
+                let oldEndLBA = readUInt64LE(partEntries, at: base + 40)
+                if typeGUID == apfsRecoveryGUID, oldEndLBA >= oldStartLBA {
+                    let partSectors = oldEndLBA - oldStartLBA + 1
+                    let maxRelocatableSectors = UInt64(16 << 30) / 512
+                    if partSectors <= maxRelocatableSectors, newLastUsableLBA > oldEndLBA {
+                        let rawNewStartLBA = newLastUsableLBA + 1 - partSectors
+                        let newStartLBA = (rawNewStartLBA / 8) * 8
+                        let newEndLBA = newStartLBA + partSectors - 1
+                        if newStartLBA > oldEndLBA, newEndLBA <= newLastUsableLBA {
+                            let totalCopyBytes = Int64(partSectors) * 512
+                            let oldByteOffset = off_t(oldStartLBA) * 512
+                            let newByteOffset = off_t(newStartLBA) * 512
+                            let chunkSize = 4 << 20
+                            let buf = UnsafeMutableRawPointer.allocate(byteCount: chunkSize, alignment: 16384)
+                            defer { buf.deallocate() }
+                            var copied: Int64 = 0
+                            while copied < totalCopyBytes {
+                                let toRead = Int(min(Int64(chunkSize), totalCopyBytes - copied))
+                                let r = pread(fd, buf, toRead, oldByteOffset + off_t(copied))
+                                if r < 0 && errno == EINTR { continue }
+                                guard r > 0 else {
+                                    throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to read recovery partition during disk expansion."])
+                                }
+                                var written = 0
+                                while written < r {
+                                    let w = pwrite(fd, buf.advanced(by: written), r - written, newByteOffset + off_t(copied) + off_t(written))
+                                    if w < 0 && errno == EINTR { continue }
+                                    guard w > 0 else {
+                                        throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to relocate recovery partition to new disk end."])
+                                    }
+                                    written += w
+                                }
+                                copied += Int64(r)
+                            }
+                            // Clear stale APFS superblocks at the old recovery offset
+                            let wipeBytes = Int(min(totalCopyBytes, 64 << 20))
+                            memset(buf, 0, min(wipeBytes, chunkSize))
+                            var wiped = 0
+                            while wiped < wipeBytes {
+                                let toWipe = min(chunkSize, wipeBytes - wiped)
+                                let w = pwrite(fd, buf, toWipe, oldByteOffset + off_t(wiped))
+                                if w < 0 && errno == EINTR { continue }
+                                guard w > 0 else { break }
+                                wiped += w
+                            }
+                            writeUInt64LE(newStartLBA, into: &partEntries, at: base + 32)
+                            writeUInt64LE(newEndLBA, into: &partEntries, at: base + 40)
+                        }
+                    }
+                }
+            }
+
             // Update Protective MBR partition size if entry 0 is GPT protective (0xEE)
             if mbr[446 + 4] == 0xEE {
                 let mbrSectors = UInt32(min(newTotalSectors - 1, 0xFFFF_FFFF))
@@ -567,6 +633,14 @@ final class Machines: ObservableObject {
                 }
             }
 
+            // Write updated Primary GPT Partition Entry Array at partEntryLBA (usually LBA 2)
+            let primaryEntriesWritten = partEntries.withUnsafeBytes {
+                pwrite(fd, $0.baseAddress, partArrayBytes, off_t(partEntryLBA) * 512)
+            }
+            guard primaryEntriesWritten == partArrayBytes else {
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to write primary GPT partition entries."])
+            }
+
             // Write Backup Partition Entry Array near the new end of the disk
             let backupEntriesWritten = partEntries.withUnsafeBytes {
                 pwrite(fd, $0.baseAddress, partArrayBytes, off_t(newBackupPartEntryLBA) * 512)
@@ -575,10 +649,13 @@ final class Machines: ObservableObject {
                 throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to write backup GPT partition entries."])
             }
 
+            let partArrayCRC = gptCRC32(partEntries, length: partArrayBytes)
+
             // Update and checksum Primary GPT Header at LBA 1
             writeUInt64LE(1, into: &primaryGPT, at: 24)
             writeUInt64LE(newAltLBA, into: &primaryGPT, at: 32)
             writeUInt64LE(newLastUsableLBA, into: &primaryGPT, at: 48)
+            writeUInt32LE(partArrayCRC, into: &primaryGPT, at: 88)
             writeUInt32LE(0, into: &primaryGPT, at: 16)
             let primaryCRC = gptCRC32(primaryGPT, length: headerSize)
             writeUInt32LE(primaryCRC, into: &primaryGPT, at: 16)
@@ -593,6 +670,7 @@ final class Machines: ObservableObject {
             writeUInt64LE(1, into: &backupGPT, at: 32)
             writeUInt64LE(newLastUsableLBA, into: &backupGPT, at: 48)
             writeUInt64LE(newBackupPartEntryLBA, into: &backupGPT, at: 72)
+            writeUInt32LE(partArrayCRC, into: &backupGPT, at: 88)
             writeUInt32LE(0, into: &backupGPT, at: 16)
             let backupCRC = gptCRC32(backupGPT, length: headerSize)
             writeUInt32LE(backupCRC, into: &backupGPT, at: 16)
@@ -877,7 +955,6 @@ final class Machines: ObservableObject {
             lastError = "That folder is not a complete installation of \"\(mac.name)\" or has an invalid RAM configuration; not reattached."
             return false
         }
-        // Keep the security-scoped bookmark on pickedURL: iPadOS never grants sandbox scope to ancestors of pickedURL.
         let bookmarkTarget = pickedURL
         let pickedCanon = ExternalDriveRegistry.canonicalPath(pickedURL)
         let matchedCanon = ExternalDriveRegistry.canonicalPath(matchedDir)
@@ -919,7 +996,6 @@ final class Machines: ObservableObject {
         }
     }
 
-    /// Moves an installed Mac between this iPad's internal storage and the connected external drive.
     func moveStorage(_ mac: VirtualMac, toExternal: Bool, onComplete: @escaping (VirtualMac) -> Void = { _ in }) {
         guard !Self.isVMRunning && !isBusy else { return }
         moving = mac.name
@@ -1192,7 +1268,6 @@ final class Machines: ObservableObject {
         }.value
     }
 
-    /// Registers or refreshes a portable external Mac from `folder` under a bookmarked drive URL `baseURL`.
     @discardableResult
     private func upsertExternalMac(
         folder: URL,
@@ -1277,8 +1352,6 @@ final class Machines: ObservableObject {
         return mac
     }
 
-    /// Attaches one or more portable Macs located on an external USB-C drive folder (SSD root, `HengeMachines`,
-    /// or an individual Mac directory) without copying the disk image onto this device.
     @discardableResult
     func attachExternalDrive(_ pickedURL: URL) -> Int {
         _ = ExternalDriveRegistry.shared.retainScope(for: pickedURL)
@@ -1420,7 +1493,6 @@ final class Machines: ObservableObject {
 
     private var listURL: URL { Self.root.appendingPathComponent("machines.json") }
 
-    /// Disk images are tens of gigabytes: keep them out of iCloud and computer backups.
     private func excludeFromBackup() { Self.excludeFromBackup(Self.root) }
 
     nonisolated static func excludeFromBackup(_ dir: URL) {
@@ -1430,7 +1502,6 @@ final class Machines: ObservableObject {
         try? url.setResourceValues(values)
     }
 
-    /// machines.json is there but did not decode (damaged, or written by a newer Henge).
     private var listUnreadable = false
 
     private func load() {
@@ -1455,7 +1526,6 @@ final class Machines: ObservableObject {
                         refreshedAny = true
                     }
                 }
-                // Keep external Macs even when their USB-C drive is currently unplugged.
                 kept.append(mac)
             } else if FileManager.default.fileExists(atPath: mac.disk.path) {
                 if let actualSize = (try? FileManager.default.attributesOfItem(atPath: mac.disk.path)[.size] as? Int64), actualSize > 0, actualSize != mac.diskBytes {

@@ -43,13 +43,13 @@ enum HengeBuiltInJIT {
 
     static var unavailableReason: String? {
 #if targetEnvironment(simulator)
-        return "內建 JIT 僅支援實體裝置。"
+        return "Built-in JIT is only supported on physical devices."
 #else
         guard #available(iOS 26.0, *) else {
-            return "內建 JIT 需要 iOS 26 或更新版本，請改用 StikDebug。"
+            return "Built-in JIT requires iOS 26 or later. Use StikDebug instead."
         }
         if getenv("LC_HOME_PATH") != nil {
-            return "在 LiveContainer 內無法使用內建 JIT，請改用 StikDebug。"
+            return "Built-in JIT cannot be used inside LiveContainer. Use StikDebug instead."
         }
         return nil
 #endif
@@ -71,29 +71,29 @@ enum HengeBuiltInJIT {
             completion(.failure(HelperRequest.error(code, message)))
         }
         guard unavailableReason == nil else {
-            fail(1, unavailableReason ?? "無法使用內建 JIT。")
+            fail(1, unavailableReason ?? "Built-in JIT is unavailable.")
             return
         }
         guard let identifier = helperIdentifier else {
-            fail(2, "此安裝檔缺少 Henge JIT 輔助延伸功能。請重新安裝 Henge 並保留 App Extension，或改用 StikDebug。")
+            fail(2, "This installation is missing the iDream JIT helper extension. Reinstall iDream and keep the App Extension, or use StikDebug instead.")
             return
         }
         if NSClassFromString("NSExtension") == nil {
             dlopen("/System/Library/Frameworks/ExtensionFoundation.framework/ExtensionFoundation", RTLD_NOW)
         }
         guard let extensionClass = NSClassFromString("NSExtension") else {
-            fail(3, "iOS 未提供 Henge JIT 輔助程序所需的系統介面。")
+            fail(3, "iOS did not provide the system interface required by the iDream JIT helper.")
             return
         }
         let factory = unsafeBitCast(extensionClass as AnyObject, to: NSExtensionClassShim.self)
         let found: AnyObject
         do { found = try factory.extension(withIdentifier: identifier) }
         catch {
-            fail(2, "找不到 Henge JIT 輔助程序（\(identifier)）：\(error.localizedDescription)。請重新安裝 Henge。")
+            fail(2, "Could not find the iDream JIT helper (\(identifier)): \(error.localizedDescription). Please reinstall iDream.")
             return
         }
         guard let data = try? JSONEncoder().encode(request) else {
-            fail(4, "無法編碼傳送給 JIT 輔助程序的請求。")
+            fail(4, "Could not encode the request for the JIT helper.")
             return
         }
         let helper = HelperRequest(extension: found, operation: request.operation.rawValue,
@@ -131,14 +131,14 @@ private final class HelperRequest {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.returned(payload) } }
         }
         shim.setRequestCancellationBlock { [weak self] _, error in
-            let message = error?.localizedDescription ?? "請求已取消"
+            let message = error?.localizedDescription ?? "Request was cancelled"
             DispatchQueue.main.async { MainActor.assumeIsolated {
-                self?.end(.failure(Self.error(5, "Henge JIT 輔助程序已停止：\(message)")))
+                self?.end(.failure(Self.error(5, "iDream JIT helper stopped: \(message)")))
             } }
         }
         shim.setRequestInterruptionBlock { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated {
-                self?.end(.failure(Self.error(6, "Henge JIT 輔助程序意外停止，請重試。")))
+                self?.end(.failure(Self.error(6, "iDream JIT helper stopped unexpectedly. Please try again.")))
             } }
         }
         let item = NSExtensionItem()
@@ -147,7 +147,7 @@ private final class HelperRequest {
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 guard let self else { return }
                 guard let uuid else {
-                    self.end(.failure(Self.error(7, "無法啟動 Henge JIT 輔助程序。請重新安裝 Henge，並保留內附的 App 延伸功能。")))
+                    self.end(.failure(Self.error(7, "Could not start the iDream JIT helper. Reinstall iDream and keep the bundled App Extension.")))
                     return
                 }
                 HengeLog.log("jit-helper", "\(self.operation): started \(identifier) as pid "
@@ -160,7 +160,7 @@ private final class HelperRequest {
     private func returned(_ payload: Data?) {
         guard let payload,
               let response = try? JSONDecoder().decode(HengeJITRequest.Response.self, from: payload) else {
-            end(.failure(Self.error(8, "Henge JIT 輔助程序已結束但未回傳結果。")))
+            end(.failure(Self.error(8, "iDream JIT helper exited without returning a result.")))
             return
         }
         HengeLog.log("jit-helper", "\(operation): finished success=\(response.success ? 1 : 0)")

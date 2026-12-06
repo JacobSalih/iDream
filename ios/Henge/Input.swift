@@ -230,7 +230,7 @@ struct ModifierRow: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Desk.accent.opacity(0.9), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
-                .accessibilityLabel(L10n.text("Sill 視覺鍵盤"))
+                .accessibilityLabel(L10n.text("Sill Visual Keyboard"))
             }
             HeldKey(label: "esc", code: Keys.escape)
             HeldKey(label: "tab", code: Keys.tab)
@@ -248,7 +248,7 @@ struct ModifierRow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Desk.raised, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
-            .accessibilityLabel(L10n.text("隱藏鍵盤"))
+            .accessibilityLabel(L10n.text("Hide Keyboard"))
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 6)

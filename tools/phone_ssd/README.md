@@ -1,9 +1,9 @@
-# iPac Phone SSD Toolkit
+# iDream Phone SSD Toolkit
 
 Date: 2026-11-25
 
 Experimental manual tools for using a phone's spare storage without moving
-iPac's CPU execution, RAM or JIT off the iPad. No phone or iPad acceptance test
+iDream's CPU execution, RAM or JIT off the iPad. No phone or iPad acceptance test
 has passed yet. The toolkit does not root, jailbreak, flash or format a phone.
 
 ## Device Paths
@@ -21,7 +21,7 @@ Note10 private storage
   -> Linux USB mass-storage function
   -> USB data cable
   -> iPadOS external APFS volume
-  -> iPac's existing external-file storage
+  -> iDream's existing external-file storage
 ```
 
 Android serves opaque blocks and does not need to mount APFS. Never export
@@ -83,7 +83,7 @@ writing, not an iOS 15 disk-export plugin.
 A powered Lightning USB 3 Camera Adapter plus compatible Ethernet adapter,
 an Ethernet adapter on the iPad and an Ethernet link are a possible wired
 network route. This needs an authenticated server and a new random-access
-disk backend in iPac. Neither is implemented here. A shared folder in Files
+disk backend in iDream. Neither is implemented here. A shared folder in Files
 does not establish VM streaming without a full local copy.
 
 Run `iphone/probe.sh` from an existing iPhone terminal or SSH session for
@@ -132,11 +132,11 @@ random I/O, phone lock/sleep, vendor HAL behavior, VM boot and snapshot
 recovery remain unverified. Neither a passing mock nor a Mac image test is a
 successful phone SSD installation.
 
-Before relying on VM durability, also validate iPac's existing fast-flush
+Before relying on VM durability, also validate iDream's existing fast-flush
 and pause/snapshot behavior. The previously inspected `HV_K_FLUSH=1` path
 skips the disk flush, and the VM pause path discards flush results. This
 toolkit does not repair those existing core contracts. A phone honoring FUA
-does not prove that iPac issued every required flush. Real VM acceptance
+does not prove that iDream issued every required flush. Real VM acceptance
 must cover durable writes and error propagation, not just successful file
 opening or USB enumeration.
 

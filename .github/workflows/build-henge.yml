@@ -1,25 +1,25 @@
 # .github/workflows/build-henge.yml
 #
-# Builds a Henge.ipa from your fork's main branch on a GitHub-hosted macOS
+# Builds an iDream IPA from your fork's main branch on a GitHub-hosted macOS
 # runner, no Mac needed. Free on a PUBLIC repo: public repos get unlimited
 # minutes on hosted runners, including macOS. On a private repo, macOS minutes
 # bill at 10x, so the free tier's ~2000 min/month is only ~200 macOS minutes.
 #
 # The IPA comes out unsigned with ad-hoc signing (package_ipa.sh's normal
-# output). SideStore/AltStore re-signs it with your certificate on install
+# output). SideStore/AltStore/Impactor re-signs it with your certificate on install
 # and keeps the entitlements it can; increased-memory-limit only survives if
-# your certificate carries it, and Henge falls back to file-backed guest RAM
+# your certificate carries it, and the engine falls back to file-backed guest RAM
 # without it.
 
 name: Build iDream IPA
 
-# Manual only (Actions tab > Build Henge IPA > Run workflow): pushes to main don't build an IPA.
+# Manual only (Actions tab > Build iDream IPA > Run workflow): pushes to main don't build an IPA.
 on:
   workflow_dispatch: {}
 
 env:
   HUSK: ${{ github.workspace }}/Husk
-  HENGE_RELEASE_ROOT: ${{ github.workspace }}/iPac-Releases
+  HENGE_RELEASE_ROOT: ${{ github.workspace }}/iDream-Releases
   # The Makefile takes its slirp headers from IOS_DEPS, not HUSK:
   #   IOS_DEPS ?= $(HOME)/Documents/Coding/Husk/build/ios-arm64/sysroot
   # (HUSK is only read by ios/scripts/fetch_deps.sh.)
@@ -34,7 +34,7 @@ jobs:
     timeout-minutes: 120
 
     steps:
-      - name: Check out Henge (this fork)
+      - name: Check out iDream (this fork)
         uses: actions/checkout@v4
         with:
           path: Henge
@@ -73,12 +73,12 @@ jobs:
         working-directory: Husk
         run: bash scripts/fetch_sources.sh
 
-      # Henge only needs these three sysroot pieces: libffi (a glib dep),
+      # Only these three sysroot pieces are needed: libffi (a glib dep),
       # glib (whose meson subprojects also produce libpcre2-8 and libintl),
       # and libslirp (the guest network). Skip Husk's pixman/libucontext/qemu
       # stages entirely: that's the Android emulator, minutes instead of an
       # hour-plus.
-      - name: Build the iOS libraries Henge needs
+      - name: Build the iOS libraries needed for iDream
         working-directory: Husk
         run: bash scripts/build_ios.sh libffi glib libslirp
 
@@ -98,28 +98,15 @@ jobs:
         working-directory: Henge
         run: make ios-lib
 
-      - name: Package Henge.ipa
+      - name: Package IPA
         working-directory: Henge
         run: zsh ios/scripts/package_ipa.sh
 
-      - name: Upload iPac IPA and version notes
+      - name: Upload iDream IPA and version notes
         uses: actions/upload-artifact@v4
         with:
-          name: iPac-ipa-${{ github.sha }}
+          name: iDream-ipa-${{ github.sha }}
           path: |
-            iPac-Releases/**/*.ipa
-            iPac-Releases/**/README.md
-          if-no-files-found: error
-
-      - name: Package Henge.tipa
-        working-directory: Henge
-        run: zsh ios/scripts/package_ipa.sh --trollstore
-
-      - name: Upload iPac TIPA and version notes
-        uses: actions/upload-artifact@v4
-        with:
-          name: iPac-tipa-${{ github.sha }}
-          path: |
-            iPac-Releases/**/*.tipa
-            iPac-Releases/**/README.md
+            iDream-Releases/**/*.ipa
+            iDream-Releases/**/README.md
           if-no-files-found: error

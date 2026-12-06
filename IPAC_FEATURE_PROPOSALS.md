@@ -1,107 +1,107 @@
-# iPac 後續功能提案
+# iDream Future Feature Proposals
 
-以下是設計提案，尚未實作。所有 RAM 設定延續目前政策：允許配置全部實體 RAM，也允許超過實體 RAM；只提供警示，不自動預留、降配或阻擋。
+The following are design proposals and have not yet been implemented. All RAM settings continue the current policy: allocating up to 100% of physical RAM—or exceeding physical RAM—is permitted; warnings are shown without automatic reservation, downscaling, or blocking.
 
-## 1. 效能情境
+## 1. Performance Profiles
 
-### 保存方式
+### Storage & Application
 
-- 同時保存全域預設與每台虛擬 Mac 的覆寫設定。
-- 每份情境包含名稱、更新率、CPU 排程、閒置喚醒方式、磁碟寫入模式、JIT 快取與中繼資料模式、螢幕路由及解析度。
-- RAM 可以選擇「保留目前配置」或明確保存數值；套用情境時不可偷偷調整。
-- 設定差異分成「立即套用」「下次 Mac 開機」「重開 iPac」三種狀態。
-- JIT 快取大小在本次 iPac 啟動期間固定，因此不能把快取大小變更偽裝成即時套用。
+- Save both global defaults and per-virtual-Mac overrides.
+- Each profile includes name, refresh rate, CPU scheduling, idle wake behavior, disk write mode, JIT cache and metadata mode, display routing, and resolution.
+- RAM can be set to "Keep current allocation" or an explicit value; applying a profile must never silently adjust RAM.
+- Setting changes are categorized into three states: "Apply immediately", "Next Mac boot", and "Restart iDream".
+- JIT cache size is fixed for the current iDream launch session, so cache size changes must not be disguised as immediate.
 
-### 開發
+### Development
 
-- 60 Hz、效能核心優先，保留足夠的 JIT 快取容量。
-- 快速寫入與較完整同步模式分開選擇，保留可靠性取捨。
-- 保存共享資料夾、虛擬 Mac 工作目錄與常用終端機工作區。
-- 開啟編譯、CPU、轉譯與磁碟延遲的短時統計，不長期收集高頻日誌。
-- 切換專案只切工作區，不必重新設定 RAM 或重建虛擬機。
+- 60 Hz, performance-core priority, retaining sufficient JIT cache capacity.
+- Separate options for fast writes vs. fuller sync modes, preserving the reliability trade-off.
+- Save shared folders, virtual Mac working directories, and common terminal workspaces.
+- Enable short-lived statistics for compilation, CPU, translation, and disk latency without long-term high-frequency log collection.
+- Switching projects only switches the workspace without reconfiguring RAM or rebuilding the VM.
 
-### 低耗電
+### Low Power
 
-- 30 Hz、較低的排程優先序、關閉主動閒置輪詢。
-- 保留使用者指定 RAM，不以低耗電為理由自動減少記憶體。
-- 接電、低耗電模式與熱狀態可觸發情境建議，預設不擅自切換。
-- 每次比較顯示同一工作負載的耗時與耗電趨勢，避免只報一個不具可比性的百分比。
+- 30 Hz, lower scheduling priority, disable active idle polling.
+- Preserve user-specified RAM without automatically reducing memory for power savings.
+- Charging state, Low Power Mode, and thermal state can trigger profile suggestions, without switching automatically by default.
+- Comparisons display elapsed time and power consumption trends for the same workload rather than a single incomparable percentage.
 
-### 外接螢幕
+### External Display
 
-- 以外接螢幕作主畫面，iPad 保留觸控板、鍵盤與操作控制。
-- 保存每個螢幕識別對應的解析度、更新率、縮放與游標設定。
-- 不因接上 120 Hz 螢幕就自動提高所有虛擬 Mac 的更新率。
-- 拔除螢幕時切回 iPad，保留同一執行中的 Session，不重新開機。
-- SSD 與螢幕共用集線器時，提示可觀察的連線與 I/O 問題；不能將推測當成集線器故障診斷。
+- Use the external display as the primary screen while keeping trackpad, keyboard, and controls on the iPad.
+- Save resolution, refresh rate, scaling, and cursor settings per display identifier.
+- Do not automatically increase the refresh rate of all virtual Macs just because a 120 Hz display is connected.
+- Switch back to the iPad when unplugging the display, keeping the live session running without rebooting.
+- When an SSD and display share a hub, warn about observable connection and I/O issues without treating guesses as confirmed hub hardware diagnostics.
 
-### 驗收重點
+### Acceptance Criteria
 
-- 情境套用結果與使用者選定值一致，RAM 警示不會變成硬限制。
-- 等待開機或等待 iPac 重啟的設定有明確待套用狀態。
-- 外接顯示插拔、低耗電模式變更與語言切換均不重建 VM。
+- Applied profile results match user-selected values, and RAM warnings never become hard limits.
+- Settings awaiting a Mac boot or an iDream restart display a clear pending state.
+- External display hot-plugging, Low Power Mode changes, and language switching never rebuild the VM.
 
-## 2. SSD 開機預檢
+## 2. SSD Boot Preflight
 
-### 一個入口，三種結果
+### One Entry Point, Three Outcomes
 
-- 通過：可以開機。
-- 警示：可以由使用者確認後繼續，例如高 RAM 配置或偏低的剩餘磁碟空間。
-- 阻擋：缺必要檔案、目標身分不符、無法取得存取權限、損壞或不相容快照等已證實無法安全開機的條件。
+- Pass: Ready to boot.
+- Warning: User can confirm to proceed (e.g., high RAM allocation or low remaining disk space).
+- Block: Missing required files, mismatched target identity, inaccessible permissions, or corrupted/incompatible snapshots where safe boot is proven impossible.
 
-### 預檢項目
+### Preflight Checks
 
-1. 確認 security-scoped bookmark 可用、SSD 可讀寫、資料夾仍是使用者選定的目標。
-2. 核對虛擬 Mac 的 UUID 與儲存目標身分；不能只比較磁碟名稱或路徑。
-3. 檢查 manifest、虛擬磁碟、韌體與必要的機器資料。
-4. 依該 SSD 的實際剩餘空間，估算快照、安裝暫存與稀疏磁碟可能擴張的需求；區分 logical size 與 allocated size。
-5. 檢查目前 JIT 狀態及預熱快取是否符合本次啟動需要。預檢不得因探測而執行未受保護的 trap，或假定 debugger attached 就代表 JIT 可用。
-6. 快照核對格式版本、機器身分、虛擬硬體與必要的記憶體配置；不能只憑副檔名判斷相容。
-7. JIT 中繼資料儲存格式不是 guest 的快照內容，不應僅因切換此選項便把快照標成不相容。
-8. 顯示 RAM、App 記憶體限制與目前記憶體壓力，但不扣除安全預算或阻擋全額配置。
+1. Verify that the security-scoped bookmark is valid, the SSD is readable/writable, and the folder still matches the user-selected target.
+2. Match the virtual Mac's UUID and storage target identity rather than relying solely on volume name or path.
+3. Check the manifest, virtual disk, firmware, and required machine data.
+4. Estimate space needed for snapshots, installation temp files, and sparse disk expansion based on actual free space on the SSD; distinguish logical size from allocated size.
+5. Check current JIT status and whether the prewarmed cache meets launch requirements. Preflight must not execute an unprotected trap to probe JIT or assume an attached debugger guarantees working JIT.
+6. Verify snapshot format version, machine identity, virtual hardware, and required memory configuration rather than judging compatibility by file extension alone.
+7. JIT metadata storage format is not part of the guest snapshot state and must not mark snapshots incompatible when toggled.
+8. Display RAM, app memory limit, and current memory pressure without deducting a safety budget or blocking full allocation.
 
-### 修復動作
+### Remediation Actions
 
-- 重新選取 SSD、補齊必要檔案、重新啟用 JIT、選擇冷開機。
-- 快照有問題時保留原檔，讓使用者選擇冷開機或匯出診斷。
-- 空間不足時列出 iPac 自己擁有的暫存與快照，不掃描或刪除使用者其他資料。
-- 任何刪除前再次核對目標身分；確認畫面與執行當下不同時要求重新確認。
+- Re-select the SSD, supply missing files, re-enable JIT, or choose a cold boot.
+- Preserve original files when a snapshot has issues, letting the user choose a cold boot or export diagnostics.
+- When low on space, list only iDream-owned temp files and snapshots without scanning or deleting other user data.
+- Re-verify target identity before any deletion; require re-confirmation if the target state changed since the confirmation prompt.
 
-### 預檢報告
+### Preflight Report
 
-- 顯示問題、檢查時間、具體路徑、目前值與需要值。
-- 匯出可分享的診斷摘要，預設移除帳號、Token 與私人目錄資訊。
-- 記住成功的預檢，但 SSD 重新掛載、manifest 變更或權限失效後必須重查。
+- Show the issue, check timestamp, specific path, current value, and required value.
+- Export a shareable diagnostic summary with account info, tokens, and private directory details stripped by default.
+- Cache successful preflight results, but force a re-check if the SSD remounts, the manifest changes, or permissions expire.
 
-## 3. 其他優先方向
+## 3. Other Priority Directions
 
-### 效能錄製與瓶頸判讀
+### Performance Recording & Bottleneck Diagnosis
 
-- 使用者主動錄製 30 至 60 秒，對齊 CPU、JIT 重譯、磁碟延遲、GPU 畫面時間與熱狀態。
-- 比較同一 VM、同一工作負載在兩份情境下的結果。
-- 區分「快取容量不足造成重譯」「CPU 受限」「SSD I/O 等待」，避免泛稱記憶體不足。
+- User-initiated 30 to 60 second recording aligning CPU, JIT recompilation, disk latency, GPU frame times, and thermal state.
+- Compare results for the same VM and workload across two profiles.
+- Distinguish "recompilation due to insufficient cache capacity", "CPU-bound", and "SSD I/O wait" instead of generically blaming low memory.
 
-### SSD 斷線護航
+### SSD Disconnect Guard
 
-- 偵測斷線後停止送出新 I/O，保留已確認的狀態並等待使用者處理。
-- 只接受原本儲存身分的 SSD 重新連線；不同 SSD 即使同名也不可繼續寫入。
-- 未確認虛擬磁碟與客體的一致性前，不自動承諾無損續跑。
+- Stop issuing new I/O upon detecting a disconnect, preserve confirmed state, and wait for user intervention.
+- Only allow an SSD with the original storage identity to reconnect; never resume writes to a different SSD even if it shares the same name.
+- Do not automatically promise lossless resume before verifying virtual disk and guest consistency.
 
-### 設定變更追蹤
+### Configuration Change Tracking
 
-- 每台 Mac 保存少量設定版本與變更差異。
-- 回復設定不等於回復磁碟內容，兩個動作分開。
-- 記錄故障發生前的設定，便於找出 RAM、JIT、更新率或磁碟模式的相關性。
+- Keep a small history of configuration versions and diffs per Mac.
+- Reverting configuration does not revert disk contents; keep the two actions separate.
+- Record configuration prior to a failure to help correlate RAM, JIT, refresh rate, or disk mode issues.
 
-### 磁碟空間預估
+### Disk Space Estimation
 
-- 顯示快照、安裝暫存、目前虛擬磁碟 allocated size。
-- 預估下一個快照與安裝步驟的空間需求，不把稀疏磁碟的最大容量當成已用空間。
-- 清理預覽只列出 iPac 擁有的項目，列出可釋放空間並要求明確確認。
+- Display snapshots, installation temp files, and current virtual disk allocated size.
+- Estimate space required for the next snapshot and installation step without treating a sparse disk's maximum capacity as used space.
+- Cleanup preview lists only iDream-owned items, shows reclaimable space, and requires explicit confirmation.
 
-### 實作順序
+### Implementation Order
 
-1. SSD 開機預檢：直接減少無法開機、拔錯磁碟與空間不足的問題。
-2. 效能情境與設定差異：讓既有調整更容易反覆使用。
-3. 效能錄製：用量測決定下一輪優化方向。
-4. SSD 斷線護航：需要更多真機與故障注入測試，最後再加入自動復原。
+1. SSD Boot Preflight: Directly reduces boot failures, wrong-drive disconnects, and out-of-space errors.
+2. Performance Profiles & Config Diffs: Makes existing tuning easier to reuse consistently.
+3. Performance Recording: Uses real measurements to guide the next round of optimizations.
+4. SSD Disconnect Guard: Requires more physical device and fault-injection testing before adding automatic recovery.

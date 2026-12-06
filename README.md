@@ -4,8 +4,8 @@
 
 <h1 align="center">iDream</h1>
 
-<p align="center">Run portable macOS on iPad &amp; iPhone (USB-C external SSD plug-and-play, cross-device hardware auto-adaptation, and full English &amp; Traditional Chinese UI)</p>
-<p align="center">Portable macOS on iPad &amp; iPhone with USB-C external SSD plug-and-play — based on <a href="https://github.com/Leviidev/Henge">Henge</a> and <a href="https://github.com/iancheng64-cmd/ipac">iPac</a>.</p>
+<p align="center">Run 3D macOS apps and games on iPad &amp; iPhone with direct Metal GPU acceleration, system library translation, and lightweight background service shims</p>
+<p align="center">Native Apple Silicon graphics performance and desktop macOS compatibility on iOS &amp; iPadOS — with portable USB-C external SSD plug-and-play.</p>
 
 <p align="center">
   <a href="#installation--download">Download / Install</a>
@@ -26,7 +26,9 @@
 
 ---
 
-**iDream** is an enhanced fork built upon [`Leviidev/Henge`](https://github.com/Leviidev/Henge) and [`iancheng64-cmd/ipac`](https://github.com/iancheng64-cmd/ipac). Alongside computer-free macOS downloads and restores directly from Apple's CDN, Metal GPU acceleration, Magic Trackpad gestures, and external keyboard/mouse passthrough, it is engineered for **portable external USB-C SSDs**, **plug-and-play across multiple iPads**, **safe eject with whitelist-only SSD cleanup**, and a **clean English-first interface**.
+**iDream** is built to run 3D macOS applications and games on iOS and iPadOS without the heavy overhead of emulating an entire operating system. Through direct **Metal GPU translation**, userland ABI and syscall bridging, native macOS system libraries (`dylibs` and frameworks), and lightweight background service shims, it unlocks desktop-class graphics and software execution right on your iPad or iPhone.
+
+When a full desktop workspace is needed, iDream also includes computer-free macOS installation directly from Apple's CDN, **portable external USB-C SSD plug-and-play**, **cross-device hardware auto-adaptation**, **safe eject with whitelist-only SSD cleanup**, and **Sill multi-touch trackpad and gesture controls**.
 
 ---
 

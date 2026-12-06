@@ -7,20 +7,37 @@ struct MacSettingsView: View {
     private enum ManageDialog {
         case confirmEject
         case confirmDelete
+        case confirmExpandDisk
     }
 
     @ObservedObject private var machines = Machines.shared
     @Environment(\.dismiss) private var dismiss
     @State private var mac: VirtualMac
+    @State private var targetDiskGB: Int
     @State private var activeDialog: ManageDialog?
     @State private var movingExport = false
     @State private var pickingReconnect = false
     @State private var removed = false
 
-    init(mac: VirtualMac) { _mac = State(initialValue: mac) }
+    init(mac: VirtualMac) {
+        _mac = State(initialValue: mac)
+        let stepped = ((mac.diskGB / 16) + 1) * 16
+        let minNext = min(512, max(64, stepped))
+        let suggested = min(512, max(minNext, mac.diskGB + 64))
+        _targetDiskGB = State(initialValue: suggested)
+    }
 
     private var hardwareLocked: Bool {
-        machines.deleting != nil || machines.moving != nil || Machines.isVMRunning
+        machines.deleting != nil || machines.moving != nil || machines.resizing != nil || Machines.isVMRunning
+    }
+
+    private var minExpandableGB: Int {
+        let stepped = ((mac.diskGB / 16) + 1) * 16
+        return min(512, max(64, stepped))
+    }
+
+    private var quickDiskChoicesGB: [Int] {
+        [128, 256, 512].filter { $0 > mac.diskGB }
     }
 
     private var dialogTitle: String {
@@ -29,6 +46,8 @@ struct MacSettingsView: View {
             return L10n.format("Safely eject \"%@\"?", String(describing: mac.name))
         case .confirmDelete:
             return mac.isExternal ? L10n.format("Permanently delete \"%@\" from SSD?", String(describing: mac.name)) : L10n.format("Delete \"%@\"?", String(describing: mac.name))
+        case .confirmExpandDisk:
+            return L10n.format("Expand \"%@\" disk to %@ GB?", String(describing: mac.name), String(describing: targetDiskGB))
         case .none:
             return ""
         }
@@ -38,6 +57,13 @@ struct MacSettingsView: View {
         let _ = interfaceLocale
         ScrollView {
             VStack(spacing: 0) {
+                if let notice = machines.statusNotice {
+                    Button { machines.statusNotice = nil } label: {
+                        NoticeRow(symbol: "checkmark.circle.fill", text: notice, trailing: L10n.text("OK"), tint: Desk.good)
+                    }
+                    .padding(.top, 12)
+                }
+
                 if let err = machines.lastError {
                     Button { machines.lastError = nil } label: {
                         NoticeRow(symbol: "exclamationmark.triangle.fill", text: err, trailing: L10n.text("Dismiss"), tint: Desk.bad)
@@ -54,7 +80,7 @@ struct MacSettingsView: View {
                 TextField(L10n.text("Name"), text: $mac.name)
                     .font(.system(size: 16))
                     .submitLabel(.done)
-                    .disabled(machines.deleting != nil || machines.moving != nil)
+                    .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
                     .padding(.horizontal, 17)
                     .padding(.vertical, 14)
                     .deskCard()
@@ -209,14 +235,14 @@ struct MacSettingsView: View {
                     })) {
                         Text(L10n.format("Report this %@'s device name", String(describing: Device.name))).font(.system(size: 16))
                     }
-                    .disabled(machines.deleting != nil || machines.moving != nil)
+                    .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
                     Text(L10n.format("macOS will display %@%@. Applies on next boot.", String(describing: Device.marketingName), String(describing: Device.chipName.map { L10n.format(" (%@ chip)", String(describing: $0)) } ?? "")))
                         .font(.system(size: 13)).foregroundStyle(Desk.dim)
                     if mac.reportHostIdentity == true {
                         Toggle(isOn: Binding(get: { mac.reportHostModelID ?? false }, set: { mac.reportHostModelID = $0; save() })) {
                             Text(L10n.text("Also report model identifier")).font(.system(size: 16))
                         }
-                        .disabled(machines.deleting != nil || machines.moving != nil)
+                        .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
                         Text(L10n.format("Passes %@ to show the matching device icon while keeping the name %@. Experimental: some system features depend on model ID.", String(describing: Device.snappedModelIdentifier(forOS: mac.osName)), String(describing: Device.marketingName)))
                             .font(.system(size: 13)).foregroundStyle(Desk.dim)
                     }
@@ -231,7 +257,7 @@ struct MacSettingsView: View {
                             if Device.isPad {
                                 Toggle(L10n.text("Retina High Resolution"), isOn: Binding(get: { mac.isRetina }, set: { mac.retina = $0; save() }))
                                     .font(.system(size: 16))
-                                    .disabled(machines.deleting != nil || machines.moving != nil)
+                                    .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
                             }
                             Text(L10n.format("Auto-configured for this %@ at %@ × %@. Turn off \"Portable SSD Auto-Adapt\" above to lock resolution manually. Applies on next boot.", String(describing: Device.name), String(describing: mac.screen.width), String(describing: mac.screen.height)))
                                 .font(.system(size: 13)).foregroundStyle(Desk.dim)
@@ -260,7 +286,7 @@ struct MacSettingsView: View {
                                 Text("16:9").tag("wide")
                             }
                             .pickerStyle(.segmented)
-                            .disabled(machines.deleting != nil || machines.moving != nil)
+                            .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
                             Text(L10n.format("%@ × %@. %@Applies on next boot.", String(describing: mac.screen.width), String(describing: mac.screen.height), String(describing: Device.isPad ? L10n.text("\"Performance\" reduces GPU load by ~30%. ") : "")))
                                 .font(.system(size: 13)).foregroundStyle(Desk.dim)
                         }
@@ -288,6 +314,82 @@ struct MacSettingsView: View {
                             Text(L10n.format("Limit %@", String(describing: ByteText.string(UInt64(max(mac.diskBytes, 0)))))).font(.system(size: 16)).foregroundStyle(Desk.dim)
                         }
                         DeskBar(fraction: Double(mac.bytesUsed) / Double(max(mac.diskBytes, 1)))
+
+                        divider.padding(.vertical, 2)
+
+                        if mac.diskGB >= 512 {
+                            Text(L10n.text("Maximum virtual disk capacity (512 GB) reached."))
+                                .font(.system(size: 13))
+                                .foregroundStyle(Desk.dim)
+                        } else if let resizingName = machines.resizing {
+                            HStack(spacing: 10) {
+                                ProgressView().controlSize(.small)
+                                Text(L10n.format("Expanding \"%@\" disk…", String(describing: resizingName)))
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(Desk.dim)
+                            }
+                        } else {
+                            let safeTarget = min(512, max(minExpandableGB, targetDiskGB))
+                            if minExpandableGB < 512 {
+                                Stepper(
+                                    value: Binding(
+                                        get: { safeTarget },
+                                        set: { targetDiskGB = $0 }
+                                    ),
+                                    in: minExpandableGB...512,
+                                    step: 16
+                                ) {
+                                    HStack {
+                                        Text(L10n.text("Target Disk Size")).font(.system(size: 15))
+                                        Spacer()
+                                        Text("\(safeTarget) GB")
+                                            .font(.system(size: 15, weight: .semibold))
+                                    }
+                                }
+                                .disabled(hardwareLocked)
+                            } else {
+                                HStack {
+                                    Text(L10n.text("Target Disk Size")).font(.system(size: 15))
+                                    Spacer()
+                                    Text("512 GB").font(.system(size: 15, weight: .semibold))
+                                }
+                            }
+
+                            if !quickDiskChoicesGB.isEmpty {
+                                HStack(spacing: 8) {
+                                    ForEach(quickDiskChoicesGB, id: \.self) { gb in
+                                        let selected = safeTarget == gb
+                                        Button("\(gb) GB") {
+                                            targetDiskGB = gb
+                                        }
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(selected ? Desk.accent : Desk.raised.opacity(0.6), in: Capsule())
+                                        .foregroundStyle(selected ? Color.white : Desk.text)
+                                        .disabled(hardwareLocked)
+                                    }
+                                }
+                            }
+
+                            Button {
+                                targetDiskGB = safeTarget
+                                activeDialog = .confirmExpandDisk
+                            } label: {
+                                Label(
+                                    L10n.format("Expand Virtual Disk to %@ GB…", String(describing: safeTarget)),
+                                    systemImage: "arrow.up.left.and.arrow.down.right"
+                                )
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Desk.accentLight)
+                            }
+                            .disabled(hardwareLocked || safeTarget <= mac.diskGB)
+
+                            Text(L10n.text("Expands disk.img up to 512 GB while shut down. Afterward, boot macOS and run \"sudo diskutil apfs resizeContainer disk0s2 0\" in Terminal to claim the added space."))
+                                .font(.system(size: 13))
+                                .foregroundStyle(Desk.dim)
+                        }
+
                         if let movingName = machines.moving {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(L10n.format("Moving \"%@\"… %@%% (keep iDream open)", String(describing: movingName), String(describing: Int(machines.moved * 100))))
@@ -385,6 +487,15 @@ struct MacSettingsView: View {
                         }
                     }
                 }
+            case .confirmExpandDisk:
+                Button(L10n.format("Expand to %@ GB", String(describing: targetDiskGB))) {
+                    save()
+                    machines.expandDisk(mac, toGB: targetDiskGB) { updated in
+                        mac = updated
+                        let next = min(512, ((updated.diskGB / 16) + 1) * 16)
+                        targetDiskGB = max(next, min(512, updated.diskGB + 64))
+                    }
+                }
             }
         } message: { dialog in
             switch dialog {
@@ -396,6 +507,8 @@ struct MacSettingsView: View {
                 } else {
                     Text(L10n.format("Permanently deletes all disk files for this virtual Mac on this %@. This action cannot be undone.", String(describing: Device.name)))
                 }
+            case .confirmExpandDisk:
+                Text(L10n.format("Increases the virtual disk limit from %@ GB to %@ GB. Virtual disks cannot be shrunk later. After expanding, start macOS and run \"sudo diskutil apfs resizeContainer disk0s2 0\" in Terminal.", String(describing: mac.diskGB), String(describing: targetDiskGB)))
             }
         }
     }
@@ -473,7 +586,7 @@ struct MacSettingsView: View {
     }
 
     private func save() {
-        guard !removed, machines.deleting == nil, machines.moving == nil else { return }
+        guard !removed, machines.deleting == nil, machines.moving == nil, machines.resizing == nil else { return }
         if mac.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { mac.name = "Mac" }
         guard let current = machines.all.first(where: { $0.id == mac.id }), current != mac else { return }
         machines.update(mac)

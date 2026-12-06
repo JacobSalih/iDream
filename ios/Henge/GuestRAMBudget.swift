@@ -32,11 +32,11 @@ struct GuestRAMBudget {
 
     func notice(for ramMB: Int) -> Notice? {
         guard Self.isValidPortableRAMMB(ramMB) else {
-            return Notice(text: L10n.text("記憶體設定無效；目前可設定 1–16 GB。"), isHighRisk: true)
+            return Notice(text: L10n.text("Invalid memory setting; currently 1–16 GB is supported."), isHighRisk: true)
         }
         if ramMB >= physicalRAMMB {
             return Notice(
-                text: L10n.text("已配置全部或超過實體 RAM。iPadOS、iPac 與 GPU 仍需記憶體，可能導致系統記憶體不足、App 被終止或未儲存資料遺失；此設定仍可啟動。"),
+                text: L10n.text("All or more than physical RAM is allocated. iPadOS, iDream, and the GPU still need memory, which may cause out-of-memory crashes, app termination, or unsaved data loss; this configuration can still boot."),
                 isHighRisk: true
             )
         }
@@ -44,12 +44,12 @@ struct GuestRAMBudget {
         // This threshold informs the warning, not allocation or boot eligibility.
         if remaining < max(2048, physicalRAMMB / 4) + estimatedJITFootprintMB + 512 {
             return Notice(
-                text: L10n.format("剩餘實體 RAM 約 %@，仍須負擔 iPadOS、JIT、iPac 與 GPU。高負載可能耗盡記憶體；此設定仍可啟動。", String(describing: Self.text(remaining))),
+                text: L10n.format("About %@ of physical RAM remains, which must still cover iPadOS, JIT, iDream, and the GPU. Heavy workloads may exhaust memory; this configuration can still boot.", String(describing: Self.text(remaining))),
                 isHighRisk: true
             )
         }
         if ramMB < 4096 {
-            return Notice(text: L10n.text("macOS 配置低於 4 GB，較容易使用交換空間，效能可能降低。"), isHighRisk: false)
+            return Notice(text: L10n.text("Allocating less than 4 GB to macOS increases swap usage and may reduce performance."), isHighRisk: false)
         }
         return nil
     }

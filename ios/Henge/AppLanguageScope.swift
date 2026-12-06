@@ -10,6 +10,6 @@ struct AppLanguageScope<Content: View>: View {
     }
 
     var body: some View {
-        content.environment(\.locale, (AppLanguage(rawValue: language) ?? .zhHant).locale)
+        content.environment(\.locale, (AppLanguage(rawValue: language) ?? AppLanguage.current).locale)
     }
 }

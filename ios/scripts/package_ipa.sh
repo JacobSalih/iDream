@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds Henge for iOS into a versioned folder in ~/Downloads/iPac-Releases.
+# Builds Henge for iOS into a versioned folder in ~/Downloads/iDream-Releases.
 # Unsigned build, then signed ad hoc inside out with the entitlements file named by the
 # HENGE_ENTITLEMENTS environment variable (default Henge/Henge.entitlements), as Husk's
 # package_ipa.sh does: the sideloader (SideStore, AltStore, Impactor) re-signs it
@@ -35,11 +35,11 @@ check_version_build() {
         return 1
     fi
 }
-RELEASE_ROOT="${HENGE_RELEASE_ROOT:-$HOME/Downloads/iPac-Releases}"
+RELEASE_ROOT="${HENGE_RELEASE_ROOT:-$HOME/Downloads/iDream-Releases}"
 RELEASE_DIR="$RELEASE_ROOT/v${VERSION}-build${BUILD}"
 EXT=ipa
 [ "$TROLLSTORE" = true ] && EXT=tipa
-OUT="${HENGE_IPA_OUT:-$RELEASE_DIR/iPac-v${VERSION}-build${BUILD}.${EXT}}"
+OUT="${HENGE_IPA_OUT:-$RELEASE_DIR/iDream-v${VERSION}-build${BUILD}.${EXT}}"
 OUT="${OUT:a}"
 RELEASE_DIR="${RELEASE_DIR:a}"
 if [ "$PRINT_OUTPUT" = true ]; then
@@ -71,7 +71,7 @@ done
 [ $rc -eq 0 ] || { echo "==> bundle is not installable; refusing to package" >&2; exit 1; }
 
 mkdir -p "${OUT:h}"
-STAGE="$(mktemp -d "${OUT:h}/.ipac-stage.XXXXXX")"
+STAGE="$(mktemp -d "${OUT:h}/.idream-stage.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/Payload"
 cp -R "$APP" "$STAGE/Payload/"
@@ -106,7 +106,7 @@ if [[ "${OUT:h}" == "$RELEASE_DIR" ]]; then
     if [ -f "$NOTES" ]; then
         cp "$NOTES" "$STAGE/README.md"
     else
-        printf '# iPac v%s (Build %s)\n\nSource commit: `%s`.\n\nNo version-specific change notes were available at packaging time. Consult the GitHub release and source history for verified changes.\n' \
+        printf '# iDream v%s (Build %s)\n\nSource commit: `%s`.\n\nNo version-specific change notes were available at packaging time. Consult the GitHub release and source history for verified changes.\n' \
             "$VERSION" "$BUILD" "$(git -C "$IOS/.." rev-parse --short=12 HEAD 2>/dev/null || echo unknown)" > "$STAGE/README.md"
     fi
     for script in measure_system.sh measure_app_window.sh; do

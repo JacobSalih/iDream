@@ -1345,7 +1345,7 @@ void hv_xhci_scroll(HvXhci *x, int dx, int dy) {
     while (dx || dy) {
         int sx = dx > 127 ? 127 : dx < -127 ? -127 : dx;
         int sy = dy > 127 ? 127 : dy < -127 ? -127 : dy;
-        uint8_t report[5] = {0x02, (uint8_t)(int8_t)(-sx), (uint8_t)(int8_t)sy, 0, 0};
+        uint8_t report[5] = {0x02, (uint8_t)(int8_t)sx, (uint8_t)(int8_t)(-sy), 0, 0};
         abs_enqueue(x, report);
         dx -= sx;
         dy -= sy;

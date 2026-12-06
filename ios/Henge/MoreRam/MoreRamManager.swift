@@ -22,25 +22,25 @@ enum MoreRamError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidServerURL:
-            return "Anisette 伺服器網址無效。"
+            return "Invalid Anisette server URL."
         case .missingCredentials:
-            return "請輸入 Apple ID 與密碼。"
+            return "Enter your Apple ID and password."
         case .missingProvisioningURLs:
-            return "無法從 Apple 取得 Anisette 佈署網址，請稍後再試。"
+            return "Could not fetch Anisette provisioning URLs from Apple. Please try again later."
         case .invalidServerResponse(let detail):
-            return "伺服器回傳格式異常：\(detail)"
+            return "Invalid server response: \(detail)"
         case .missingADIData:
-            return "Anisette headers 缺少必要欄位。"
+            return "Anisette headers are missing required fields."
         case .provisioningFailed(let reason):
-            return "Anisette 裝置註冊失敗：\(reason)"
+            return "Anisette device provisioning failed: \(reason)"
         case .notSignedIn:
-            return "請先登入 Apple ID 並選擇開發者團隊。"
+            return "Sign in with your Apple ID and select a developer team first."
         case .noTeamsFound:
-            return "此 Apple ID 名下找不到可用的開發者團隊。"
+            return "No eligible developer teams found for this Apple ID."
         case .invalidSideStoreFile(let detail):
-            return "SideStore 帳號檔格式不符：\(detail)"
+            return "Invalid SideStore account file format: \(detail)"
         case .randomGenerationFailed(let status):
-            return "無法產生安全裝置識別碼（OSStatus \(status)）。"
+            return "Could not generate a secure device identifier (OSStatus \(status))."
         }
     }
 }
@@ -209,7 +209,7 @@ final class MoreRamAnisette {
     private func provisionAndFetch(session: URLSession) async throws -> AnisetteData {
         try checkOperation()
         let identity = try ensureClientIdentity()
-        logHandler("正在向 Apple 查詢 Anisette 佈署網址…")
+        logHandler("Querying Apple for Anisette provisioning URLs…")
 
         var lookupRequest = buildAppleRequest(
             url: URL(string: "https://gsa.apple.com/grandslam/GsService2/lookup")!,
@@ -228,7 +228,7 @@ final class MoreRamAnisette {
             throw MoreRamError.missingProvisioningURLs
         }
 
-        logHandler("正在透過 Anisette v3 WebSocket 註冊裝置…")
+        logHandler("Provisioning device via Anisette v3 WebSocket…")
         let endpoint = webSocketURL(from: baseURL.appendingPathComponent("v3").appendingPathComponent("provisioning_session"))
         var wsRequest = URLRequest(url: endpoint)
         wsRequest.timeoutInterval = 12
@@ -240,12 +240,12 @@ final class MoreRamAnisette {
             let message = try await socket.receive()
             try checkOperation()
             guard case .string(let text) = message else {
-                throw MoreRamError.provisioningFailed("伺服器回傳了非文字 WebSocket 訊框。")
+                throw MoreRamError.provisioningFailed("Server returned a non-text WebSocket frame.")
             }
             guard let raw = text.data(using: .utf8),
                   let json = try JSONSerialization.jsonObject(with: raw) as? [String: Any],
                   let result = json["result"] as? String else {
-                throw MoreRamError.provisioningFailed("無法解析伺服器 JSON。")
+                throw MoreRamError.provisioningFailed("Could not parse server JSON.")
             }
 
             switch result {
@@ -256,16 +256,16 @@ final class MoreRamAnisette {
                 try await sendJSON(["spim": spim], on: socket)
             case "GiveEndProvisioningData":
                 guard let cpim = json["cpim"] as? String else {
-                    throw MoreRamError.provisioningFailed("伺服器未提供 cpim 參數。")
+                    throw MoreRamError.provisioningFailed("Server did not provide the cpim parameter.")
                 }
                 let endData = try await fetchEndProvisioning(url: endURL, cpim: cpim, identity: identity, session: session)
                 try await sendJSON(endData, on: socket)
             case "ProvisioningSuccess":
                 guard let adiPb = json["adi_pb"] as? String, !adiPb.isEmpty else {
-                    throw MoreRamError.provisioningFailed("伺服器未回傳 adi_pb 資料。")
+                    throw MoreRamError.provisioningFailed("Server did not return adi_pb data.")
                 }
                 MoreRamKeychain.shared.adiPb = adiPb
-                logHandler("Anisette 裝置註冊完成。")
+                logHandler("Anisette device provisioning complete.")
                 return try await fetchV3Headers(
                     identifier: identity.identifier,
                     adiPb: adiPb,
@@ -279,7 +279,7 @@ final class MoreRamAnisette {
                 }
             }
         }
-        throw MoreRamError.provisioningFailed("Anisette 佈署程序逾時。")
+        throw MoreRamError.provisioningFailed("Anisette provisioning timed out.")
     }
 
     private func fetchStartProvisioning(url: URL, identity: (identifier: String, mdLu: String, deviceId: String), session: URLSession) async throws -> String {
@@ -292,7 +292,7 @@ final class MoreRamAnisette {
         try checkOperation()
         guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: [String: Any]],
               let spim = plist["Response"]?["spim"] as? String else {
-            throw MoreRamError.invalidServerResponse("Apple 未回傳有效的 start provisioning 資料。")
+            throw MoreRamError.invalidServerResponse("Apple did not return valid start provisioning data.")
         }
         return spim
     }
@@ -308,7 +308,7 @@ final class MoreRamAnisette {
         guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: [String: Any]],
               let ptm = plist["Response"]?["ptm"] as? String,
               let tk = plist["Response"]?["tk"] as? String else {
-            throw MoreRamError.invalidServerResponse("Apple 未回傳有效的 end provisioning 資料。")
+            throw MoreRamError.invalidServerResponse("Apple did not return valid end provisioning data.")
         }
         return ["ptm": ptm, "tk": tk]
     }
@@ -316,7 +316,7 @@ final class MoreRamAnisette {
     private func fetchV3Headers(identifier: String, adiPb: String, allowReprovision: Bool, session: URLSession) async throws -> AnisetteData {
         try checkOperation()
         let identity = try ensureClientIdentity()
-        logHandler("正在向 \(baseURL.host ?? baseURL.absoluteString) 取得 Anisette v3 Headers…")
+        logHandler("Fetching Anisette v3 headers from \(baseURL.host ?? baseURL.absoluteString)…")
 
         var request = URLRequest(url: baseURL.appendingPathComponent("v3").appendingPathComponent("get_headers"))
         request.httpMethod = "POST"
@@ -331,13 +331,13 @@ final class MoreRamAnisette {
         try checkOperation()
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            throw MoreRamError.invalidServerResponse("Anisette 回傳非 JSON 格式（HTTP \(statusCode)）。")
+            throw MoreRamError.invalidServerResponse("Anisette returned a non-JSON response (HTTP \(statusCode)).")
         }
 
         if Self.stringField("result", in: json) == "GetHeadersError" {
-            let message = Self.stringField("message", in: json) ?? "未知錯誤"
+            let message = Self.stringField("message", in: json) ?? "Unknown error"
             if allowReprovision && message.contains("-45061") {
-                logHandler("Anisette 憑證需重新佈署（-45061），自動重新註冊中…")
+                logHandler("Anisette credentials require reprovisioning (-45061), re-registering automatically…")
                 MoreRamKeychain.shared.adiPb = nil
                 return try await provisionAndFetch(session: session)
             }
@@ -454,11 +454,11 @@ struct MoreRamSideStoreAccount: Decodable {
         let adiPB = parsed.adiPB.trimmingCharacters(in: .whitespacesAndNewlines)
         let localUser = parsed.localUser.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard !email.isEmpty else { throw MoreRamError.invalidSideStoreFile("缺少 email 欄位。") }
-        guard !password.isEmpty else { throw MoreRamError.invalidSideStoreFile("缺少 password 欄位。") }
-        guard !adiPB.isEmpty else { throw MoreRamError.invalidSideStoreFile("缺少 adiPB 欄位。") }
+        guard !email.isEmpty else { throw MoreRamError.invalidSideStoreFile("Missing email field.") }
+        guard !password.isEmpty else { throw MoreRamError.invalidSideStoreFile("Missing password field.") }
+        guard !adiPB.isEmpty else { throw MoreRamError.invalidSideStoreFile("Missing adiPB field.") }
         guard let decoded = Data(base64Encoded: localUser), decoded.count == 16 else {
-            throw MoreRamError.invalidSideStoreFile("local_user 必須為 16 bytes Base64 字串。")
+            throw MoreRamError.invalidSideStoreFile("local_user must be a 16-byte Base64 string.")
         }
 
         MoreRamKeychain.shared.appleIDEmail = email
@@ -487,7 +487,7 @@ struct MoreRamAppIDItem: Identifiable {
 
     var isLikelyHengeOrIPac: Bool {
         let lower = bundleIdentifier.lowercased()
-        return isCurrentApp || lower.contains("henge") || lower.contains("ipac")
+        return isCurrentApp || lower.contains("idream") || lower.contains("henge") || lower.contains("ipac")
     }
 
     var hasIncreasedMemoryLimit: Bool {
@@ -680,7 +680,7 @@ final class MoreRamCoordinator: ObservableObject {
             let imported = try MoreRamSideStoreAccount.importAndStore(from: data)
             appleID = imported.email
             password = imported.password
-            appendLog("已匯入 SideStore 帳號資料（\(imported.email)）。")
+            appendLog("Imported SideStore account data (\(imported.email)).")
             let queuedOperation = operationState.begin(.authentication)
             Task {
                 await performSignInAndAutoUnlock(interactive: true, scheduledOperation: queuedOperation)
@@ -762,7 +762,7 @@ final class MoreRamCoordinator: ObservableObject {
             let anisetteData = try await anisette.getAnisetteData()
             try checkAuthentication(operation)
 
-            appendLog("正在向 Apple Developer Services 驗證身分…")
+            appendLog("Authenticating with Apple Developer Services…")
             let (authedAccount, authedSession) = try await AppleAPI.shared.authenticate(
                 appleID: trimmedID,
                 password: signInPassword,
@@ -788,7 +788,7 @@ final class MoreRamCoordinator: ObservableObject {
                 MoreRamKeychain.shared.clearCredentials()
             }
 
-            appendLog("登入成功，正在讀取開發者團隊…")
+            appendLog("Signed in. Fetching developer teams…")
             let fetchedTeams = try await AppleAPI.shared.fetchTeamsForAccount(
                 account: authedAccount,
                 session: authedSession
@@ -804,19 +804,19 @@ final class MoreRamCoordinator: ObservableObject {
         } catch {
             guard operationState.isCurrent(operation) else { return }
             if hitNonInteractiveTwoFactor && !interactive {
-                appendLog("背景自動啟用需要雙重認證，請點選輸入驗證碼。")
+                appendLog("Background auto-enable requires two-factor authentication. Tap to enter your verification code.")
                 autoState = .needsTwoFactor
                 return
             }
             if error is CancellationError || cancellationRequested {
-                appendLog("已取消登入驗證。")
+                appendLog("Sign-in verification cancelled.")
                 if !Entitlements.increasedMemory {
-                    autoState = hasStoredCredentials ? .failed("已取消驗證。") : .needsSetup
+                    autoState = hasStoredCredentials ? .failed("Verification cancelled.") : .needsSetup
                 }
             } else {
                 let message = error.localizedDescription
                 errorMessage = message
-                appendLog("失敗：\(message)")
+                appendLog("Failed: \(message)")
                 if !Entitlements.increasedMemory {
                     autoState = .failed(message)
                 }
@@ -854,7 +854,7 @@ final class MoreRamCoordinator: ObservableObject {
                 throw CancellationError()
             } catch {
                 try checkAuthentication(operation)
-                appendLog("讀取團隊 \(team.name) App ID 時略過：\(error.localizedDescription)")
+                appendLog("Skipped fetching App IDs for team \(team.name): \(error.localizedDescription)")
             }
         }
 
@@ -869,7 +869,7 @@ final class MoreRamCoordinator: ObservableObject {
 
         guard let target = matchedCandidate else {
             requiresManualAppIDSelection = true
-            let notice = "找不到對應目前 iPac（\(currentBundleID)）的 App ID，請在下方清單手動選取。"
+            let notice = "Could not find an App ID matching the current iDream bundle (\(currentBundleID)). Select one manually from the list below."
             errorMessage = notice
             appendLog(notice)
             if !Entitlements.increasedMemory {
@@ -878,7 +878,7 @@ final class MoreRamCoordinator: ObservableObject {
             return
         }
 
-        appendLog("已自動鎖定目標 App ID：\(target.bundleIdentifier)，正在向 Apple 開通大記憶體…")
+        appendLog("Matched target App ID: \(target.bundleIdentifier). Enabling increased memory limit with Apple…")
         await enableIncreasedMemory(for: target)
         try checkAuthentication(operation)
     }
@@ -933,7 +933,7 @@ final class MoreRamCoordinator: ObservableObject {
             try operationState.check(operation, selectedTeamID: selectedTeamID)
             appIDs = Self.sortItems(ids.map { MoreRamAppIDItem(appID: $0) })
             appIDsTeamID = team.identifier
-            appendLog("已載入 \(appIDs.count) 個 App ID。")
+            appendLog("Loaded \(appIDs.count) App IDs.")
         } catch {
             guard operationState.isCurrent(operation, selectedTeamID: selectedTeamID),
                   !(error is CancellationError) else { return }
@@ -949,7 +949,7 @@ final class MoreRamCoordinator: ObservableObject {
         }
         guard appIDsTeamID == team.identifier,
               appIDs.contains(where: { $0.id == item.id && $0.bundleIdentifier == item.bundleIdentifier }) else {
-            errorMessage = "App ID 清單已變更，請重新整理後再試。"
+            errorMessage = "The App ID list has changed. Refresh and try again."
             return
         }
         let operation = operationState.begin(.capabilityUpdate, teamID: team.identifier)
@@ -984,7 +984,7 @@ final class MoreRamCoordinator: ObservableObject {
                 try operationState.check(operation, selectedTeamID: selectedTeamID)
                 guard tryExtended, !requestedExtended, !(error is CancellationError) else { throw error }
                 appliedCapabilities = ["INCREASED_MEMORY_LIMIT"]
-                appendLog("此團隊不支援 Extended Virtual Addressing，自動改以 INCREASED_MEMORY_LIMIT 套用…")
+                appendLog("This team does not support Extended Virtual Addressing; falling back to INCREASED_MEMORY_LIMIT…")
                 updated = try await AppleAPI.shared.updateAppID(
                     item.appID,
                     capabilities: appliedCapabilities,
@@ -997,19 +997,19 @@ final class MoreRamCoordinator: ObservableObject {
                 appIDs[idx] = MoreRamAppIDItem(appID: updated, didJustUnlock: true)
             }
             recordUnlocked(bundleIdentifier: item.bundleIdentifier)
-            let extras = appliedCapabilities.contains("EXTENDED_VIRTUAL_ADDRESSING") ? "（含 Extended Virtual Addressing）" : ""
-            successBanner = "已自動為 \(item.bundleIdentifier) 向 Apple 開通大記憶體權限\(extras)！只要在簽名工具點一次 Refresh 即可永久生效。"
+            let extras = appliedCapabilities.contains("EXTENDED_VIRTUAL_ADDRESSING") ? " (including Extended Virtual Addressing)" : ""
+            successBanner = "Automatically enabled the increased memory entitlement\(extras) for \(item.bundleIdentifier) with Apple! Simply tap Refresh once in your signing app for it to take effect permanently."
             if item.isCurrentApp {
                 requiresManualAppIDSelection = false
                 autoState = Entitlements.increasedMemory ? .alreadyActive : .unlockedPendingRefresh(item.bundleIdentifier)
             }
-            appendLog("已自動開通：\(item.bundleIdentifier) -> \(appliedCapabilities.joined(separator: ", "))")
+            appendLog("Enabled: \(item.bundleIdentifier) -> \(appliedCapabilities.joined(separator: ", "))")
         } catch {
             guard operationState.isCurrent(operation, selectedTeamID: selectedTeamID),
                   !(error is CancellationError) else { return }
             let message = error.localizedDescription
             errorMessage = message
-            appendLog("更新 \(item.bundleIdentifier) 失敗：\(message)")
+            appendLog("Failed to update \(item.bundleIdentifier): \(message)")
             if item.isCurrentApp && !Entitlements.increasedMemory {
                 autoState = .failed(message)
             }
@@ -1047,7 +1047,7 @@ final class MoreRamCoordinator: ObservableObject {
     func resetAnisetteCache() {
         signOut(clearSavedCredentials: false)
         MoreRamKeychain.shared.clearAnisette()
-        appendLog("已清除本地 Anisette 裝置快取，下次登入將重新註冊。")
+        appendLog("Cleared local Anisette device cache. The device will re-provision on next sign-in.")
     }
 
     private func invalidateInFlightOperations() {

@@ -35,9 +35,9 @@ enum DeskAppearance: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .system: return L10n.text("跟隨系統")
-        case .light: return L10n.text("淺色")
-        case .dark: return L10n.text("深色")
+        case .system: return L10n.text("System")
+        case .light: return L10n.text("Light")
+        case .dark: return L10n.text("Dark")
         }
     }
     var style: UIUserInterfaceStyle {

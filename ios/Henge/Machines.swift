@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import zlib
 
 /// machine.json in a machine or exported folder. Optional portable fields stay backward compatible with older manifests.
 private typealias MachineFile = PortableMachineManifest
@@ -35,13 +36,15 @@ final class Machines: ObservableObject {
     /// While a Mac is being moved between this iPad and an external drive.
     @Published private(set) var moving: String?
     @Published private(set) var moved: Double = 0
+    /// While a Mac's virtual disk is being expanded.
+    @Published private(set) var resizing: String?
     /// While a Mac's files are being safely deleted.
     @Published private(set) var deleting: String?
     /// The last finished export, ready to be moved out of Henge.
     @Published var lastExport: URL?
 
     var isBusy: Bool {
-        moving != nil || exporting != nil || importing != nil || deleting != nil || Installer.shared.busy
+        moving != nil || exporting != nil || importing != nil || deleting != nil || resizing != nil || Installer.shared.busy
     }
 
     private static let ejectedIDsKey = "henge.ejectedExternalIDs"
@@ -176,8 +179,11 @@ final class Machines: ObservableObject {
                     HengeLog.log("machines", "preserving installed machine \(id): its files or RAM configuration could not be validated")
                     continue
                 }
+                let actualDisk = (try? fm.attributesOfItem(atPath: item.appendingPathComponent("disk.img").path)[.size] as? Int64)
+                    ?? info.diskBytes.flatMap { $0 > 0 ? $0 : nil }
+                    ?? (64 << 30)
                 var mac = VirtualMac(id: id, name: info.name ?? "Mac", ecid: info.ecid, seed: info.seed ?? 0,
-                                     ramMB: info.ramMB ?? Device.adaptiveGuestRAMMB, diskBytes: 64 << 30,
+                                     ramMB: info.ramMB ?? Device.adaptiveGuestRAMMB, diskBytes: actualDisk,
                                      cpuCount: info.cpuCount)
                 let os = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 mac.osName = os.isEmpty ? nil : os
@@ -427,6 +433,214 @@ final class Machines: ObservableObject {
         save()
         if mac.isAvailable {
             Self.writePortableManifest(for: mac, in: mac.directory)
+        }
+    }
+
+    /// Expands an existing Mac's virtual disk (`disk.img`) up to 512 GB and relocates its GPT backup header.
+    func expandDisk(_ mac: VirtualMac, toGB targetGB: Int, onComplete: @escaping (VirtualMac) -> Void = { _ in }) {
+        guard !Self.isVMRunning && !isBusy else {
+            lastError = "Shut down the running macOS and wait for current operations to finish before resizing the disk."
+            return
+        }
+        let safeGB = min(max(64, targetGB), 512)
+        let newBytes = Int64(safeGB) << 30
+        if mac.isExternal && !ensureExternalAccess(for: mac) {
+            lastError = "Connect \"\(mac.externalDriveName ?? "External Drive")\" before resizing the disk."
+            return
+        }
+        let diskURL = mac.disk
+        let approvedRoot = mac.isExternal ? ExternalDriveRegistry.shared.rootFolder(for: mac.id) : Self.root
+        let driveTarget = mac.isExternal ? ExternalDriveRegistry.shared.driveTarget(for: mac.id) : nil
+        guard let approvedRoot, !mac.isExternal || driveTarget != nil else {
+            lastError = "Could not verify storage permissions for \"\(mac.name)\"."
+            return
+        }
+
+        resizing = mac.name
+        lastError = nil
+        statusNotice = nil
+
+        Task {
+            defer { resizing = nil }
+            do {
+                try await Self.performDiskExpansion(
+                    diskURL: diskURL,
+                    newBytes: newBytes,
+                    approvedRoot: approvedRoot,
+                    validating: driveTarget
+                )
+                var updated = mac
+                updated.diskBytes = newBytes
+                update(updated)
+                statusNotice = "Expanded \"\(mac.name)\" disk to \(safeGB) GB. Start macOS and run in Terminal: sudo diskutil apfs resizeContainer disk0s2 0"
+                HengeLog.log("machines", "expanded \(mac.name) disk to \(safeGB) GB")
+                onComplete(updated)
+            } catch {
+                lastError = error.localizedDescription
+                HengeLog.log("machines", "disk resize for \(mac.name) failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    nonisolated private static func performDiskExpansion(
+        diskURL: URL,
+        newBytes: Int64,
+        approvedRoot: URL,
+        validating driveTarget: ExternalDriveTarget?
+    ) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            let fd = try MachineStorageSafety.openRegularFile(
+                diskURL, approvedRoot: approvedRoot, flags: O_RDWR, validating: driveTarget
+            )
+            defer { close(fd) }
+
+            var st = stat()
+            guard fstat(fd, &st) == 0, st.st_size > 0 else {
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not read current disk size."])
+            }
+            let oldBytes = Int64(st.st_size)
+            guard newBytes > oldBytes else {
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "New disk size must be larger than the current disk (\(oldBytes >> 30) GB). Shrinking an existing macOS volume is not supported."])
+            }
+            guard newBytes % 512 == 0 else {
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Target disk size must be 512-byte sector aligned."])
+            }
+
+            let deltaBytes = newBytes - oldBytes
+            let freeBytes = ExternalInstallStorage.volumeFreeBytes(at: diskURL.deletingLastPathComponent())
+            let supportsSparse = (try? diskURL.deletingLastPathComponent().resourceValues(forKeys: [.volumeSupportsSparseFilesKey]))?.volumeSupportsSparseFiles ?? true
+            let requiredFree = supportsSparse ? (256 << 20) : (deltaBytes + (512 << 20))
+            if freeBytes > 0 && freeBytes < requiredFree {
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Insufficient free storage to expand disk (need about \(ByteText.string(UInt64(requiredFree))), \(ByteText.string(UInt64(freeBytes))) available)."])
+            }
+
+            var mbr = Data(count: 512)
+            let mbrRead = mbr.withUnsafeMutableBytes { pread(fd, $0.baseAddress, 512, 0) }
+            guard mbrRead == 512 else {
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to read Protective MBR."])
+            }
+
+            var primaryGPT = Data(count: 512)
+            let gptRead = primaryGPT.withUnsafeMutableBytes { pread(fd, $0.baseAddress, 512, 512) }
+            guard gptRead == 512, String(bytes: primaryGPT.prefix(8), encoding: .ascii) == "EFI PART" else {
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid or missing GPT partition header in disk.img."])
+            }
+
+            let headerSize = Int(readUInt32LE(primaryGPT, at: 12))
+            guard headerSize >= 92, headerSize <= 512 else {
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unsupported GPT header size (\(headerSize))."])
+            }
+            let oldAltLBA = readUInt64LE(primaryGPT, at: 32)
+            let partEntryLBA = readUInt64LE(primaryGPT, at: 72)
+            let numEntries = Int(readUInt32LE(primaryGPT, at: 80))
+            let entrySize = Int(readUInt32LE(primaryGPT, at: 84))
+            let partArrayBytes = numEntries * entrySize
+            guard partArrayBytes > 0, partArrayBytes <= 1024 * 1024 else {
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid GPT partition entry table size."])
+            }
+
+            var partEntries = Data(count: partArrayBytes)
+            let entriesRead = partEntries.withUnsafeMutableBytes {
+                pread(fd, $0.baseAddress, partArrayBytes, off_t(partEntryLBA) * 512)
+            }
+            guard entriesRead == partArrayBytes else {
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to read GPT partition entries."])
+            }
+
+            guard ftruncate(fd, off_t(newBytes)) == 0 else {
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to extend disk.img (check free storage space)."])
+            }
+
+            let newTotalSectors = UInt64(newBytes) / 512
+            let partArraySectors = UInt64((partArrayBytes + 511) / 512)
+            let newAltLBA = newTotalSectors - 1
+            let newBackupPartEntryLBA = newAltLBA - partArraySectors
+            let newLastUsableLBA = newBackupPartEntryLBA - 1
+
+            // Update Protective MBR partition size if entry 0 is GPT protective (0xEE)
+            if mbr[446 + 4] == 0xEE {
+                let mbrSectors = UInt32(min(newTotalSectors - 1, 0xFFFF_FFFF))
+                writeUInt32LE(mbrSectors, into: &mbr, at: 446 + 12)
+                let mbrWritten = mbr.withUnsafeBytes { pwrite(fd, $0.baseAddress, 512, 0) }
+                guard mbrWritten == 512 else {
+                    throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to write updated Protective MBR."])
+                }
+            }
+
+            // Write Backup Partition Entry Array near the new end of the disk
+            let backupEntriesWritten = partEntries.withUnsafeBytes {
+                pwrite(fd, $0.baseAddress, partArrayBytes, off_t(newBackupPartEntryLBA) * 512)
+            }
+            guard backupEntriesWritten == partArrayBytes else {
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to write backup GPT partition entries."])
+            }
+
+            // Update and checksum Primary GPT Header at LBA 1
+            writeUInt64LE(1, into: &primaryGPT, at: 24)
+            writeUInt64LE(newAltLBA, into: &primaryGPT, at: 32)
+            writeUInt64LE(newLastUsableLBA, into: &primaryGPT, at: 48)
+            writeUInt32LE(0, into: &primaryGPT, at: 16)
+            let primaryCRC = gptCRC32(primaryGPT, length: headerSize)
+            writeUInt32LE(primaryCRC, into: &primaryGPT, at: 16)
+            let primaryWritten = primaryGPT.withUnsafeBytes { pwrite(fd, $0.baseAddress, 512, 512) }
+            guard primaryWritten == 512 else {
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to write updated primary GPT header."])
+            }
+
+            // Build, checksum, and write Backup GPT Header at newAltLBA
+            var backupGPT = primaryGPT
+            writeUInt64LE(newAltLBA, into: &backupGPT, at: 24)
+            writeUInt64LE(1, into: &backupGPT, at: 32)
+            writeUInt64LE(newLastUsableLBA, into: &backupGPT, at: 48)
+            writeUInt64LE(newBackupPartEntryLBA, into: &backupGPT, at: 72)
+            writeUInt32LE(0, into: &backupGPT, at: 16)
+            let backupCRC = gptCRC32(backupGPT, length: headerSize)
+            writeUInt32LE(backupCRC, into: &backupGPT, at: 16)
+            let backupWritten = backupGPT.withUnsafeBytes {
+                pwrite(fd, $0.baseAddress, 512, off_t(newAltLBA) * 512)
+            }
+            guard backupWritten == 512 else {
+                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to write updated backup GPT header."])
+            }
+
+            // Clear old backup GPT header signature so stale headers do not remain mid-disk
+            if oldAltLBA > 1 && oldAltLBA < newBackupPartEntryLBA {
+                let zeros = Data(count: 512)
+                _ = zeros.withUnsafeBytes { pwrite(fd, $0.baseAddress, 512, off_t(oldAltLBA) * 512) }
+            }
+
+            guard fsync(fd) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+        }.value
+    }
+
+    private nonisolated static func readUInt32LE(_ data: Data, at offset: Int) -> UInt32 {
+        data.subdata(in: offset..<(offset + 4)).withUnsafeBytes {
+            UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self))
+        }
+    }
+
+    private nonisolated static func readUInt64LE(_ data: Data, at offset: Int) -> UInt64 {
+        data.subdata(in: offset..<(offset + 8)).withUnsafeBytes {
+            UInt64(littleEndian: $0.loadUnaligned(as: UInt64.self))
+        }
+    }
+
+    private nonisolated static func writeUInt32LE(_ value: UInt32, into data: inout Data, at offset: Int) {
+        var le = value.littleEndian
+        withUnsafeBytes(of: &le) { data.replaceSubrange(offset..<(offset + 4), with: $0) }
+    }
+
+    private nonisolated static func writeUInt64LE(_ value: UInt64, into data: inout Data, at offset: Int) {
+        var le = value.littleEndian
+        withUnsafeBytes(of: &le) { data.replaceSubrange(offset..<(offset + 8), with: $0) }
+    }
+
+    private nonisolated static func gptCRC32(_ data: Data, length: Int) -> UInt32 {
+        data.prefix(length).withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: Bytef.self).baseAddress else { return 0 }
+            return UInt32(zlib.crc32(0, base, uInt(length)))
         }
     }
 
@@ -1244,6 +1458,10 @@ final class Machines: ObservableObject {
                 // Keep external Macs even when their USB-C drive is currently unplugged.
                 kept.append(mac)
             } else if FileManager.default.fileExists(atPath: mac.disk.path) {
+                if let actualSize = (try? FileManager.default.attributesOfItem(atPath: mac.disk.path)[.size] as? Int64), actualSize > 0, actualSize != mac.diskBytes {
+                    mac.diskBytes = actualSize
+                    refreshedAny = true
+                }
                 kept.append(mac)
             }
         }

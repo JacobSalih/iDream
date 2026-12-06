@@ -17,33 +17,33 @@ enum InstallStorageMode: String, CaseIterable, Identifiable, Codable {
     var title: String {
         switch self {
         case .internalOnly:
-            return L10n.text("本機儲存（原始模式）")
+            return L10n.text("Internal Storage (Default)")
         case .externalStaging:
-            return L10n.text("外接安裝 → 存回本機")
+            return L10n.text("External Install → Save Locally")
         case .externalFull:
-            return L10n.text("完整外接 SSD（隨身模式）")
+            return L10n.text("Full External SSD (Portable)")
         }
     }
 
     var shortTitle: String {
         switch self {
         case .internalOnly:
-            return L10n.format("此 %@", Device.name)
+            return L10n.format("This %@", Device.name)
         case .externalStaging:
-            return L10n.format("外接安裝 → %@", Device.name)
+            return L10n.format("External Install → %@", Device.name)
         case .externalFull:
-            return L10n.text("完整外接 SSD")
+            return L10n.text("Full External SSD")
         }
     }
 
     var subtitle: String {
         switch self {
         case .internalOnly:
-            return L10n.format("原始模式：直接在此 %@ 內部空間下載並安裝 macOS。", Device.name)
+            return L10n.format("Default mode: Download and install macOS directly on this %@'s internal storage.", Device.name)
         case .externalStaging:
-            return L10n.format("適合 64 GB %@：將 12–24 GB 安裝檔與暫存檔放在外接硬碟，安裝完成後自動清除，最後成品留在 %@ 內可拔除硬碟使用。", Device.name, Device.name)
+            return L10n.format("Ideal for 64 GB %@: Stores 12–24 GB installer and temporary files on the external drive and cleans them up automatically after installation, leaving the finished Mac on your %@ so you can unplug the drive.", Device.name, Device.name)
         case .externalFull:
-            return L10n.format("將安裝檔與整個 Mac 系統（64 GB disk.img）都放在外接 SSD，幾乎不佔 %@ 本機空間，插上別台 iPad 也能直接開機執行。", Device.name)
+            return L10n.format("Keeps installer files and the entire virtual Mac (64 GB disk.img) on the external SSD, using almost zero internal %@ space and letting you boot directly on another iPad.", Device.name)
         }
     }
 
@@ -430,7 +430,7 @@ final class ExternalInstallStorage: ObservableObject {
         if let configuredName, !configuredName.isEmpty {
             return configuredName
         }
-        return Machines.shared.all.first(where: \.isExternal)?.externalDriveName ?? "外接 SSD"
+        return Machines.shared.all.first(where: \.isExternal)?.externalDriveName ?? "External SSD"
     }
 
     var canClearDrive: Bool {
@@ -548,7 +548,7 @@ final class ExternalInstallStorage: ObservableObject {
             return "\(vol) / \(last)"
         }
         if !vol.isEmpty { return vol }
-        return last.isEmpty ? "外接硬碟" : last
+        return last.isEmpty ? "External Drive" : last
     }
 
     nonisolated static func directoryBytes(_ dir: URL) -> Int64 {
@@ -572,7 +572,7 @@ final class ExternalInstallStorage: ObservableObject {
     @discardableResult
     func selectFolder(_ pickedURL: URL) -> Bool {
         guard !isClearing && !Installer.shared.busy && !Machines.shared.isBusy && !Machines.isVMRunning else {
-            lastError = "請先等待目前作業完成，再變更外接 SSD 資料夾。"
+            lastError = "Wait for the current operation to finish before changing the external SSD folder."
             return false
         }
         lastError = nil
@@ -585,7 +585,7 @@ final class ExternalInstallStorage: ObservableObject {
             try? FileManager.default.removeItem(at: probe)
         } catch {
             ExternalDriveRegistry.shared.releaseScopeIfUnused(for: pickedURL, keepURL: folderURL)
-            lastError = "這個資料夾無法寫入（例如唯讀 NTFS 格式）。請將外接 SSD 格式化為 APFS 或 exFAT 後再選擇。"
+            lastError = "This folder is not writable (for example, read-only NTFS). Format the external SSD as APFS or exFAT and select it again."
             HengeLog.log("storage", "selected folder not writable (\(pickedURL.path)): \(error.localizedDescription)")
             return false
         }
@@ -615,7 +615,7 @@ final class ExternalInstallStorage: ObservableObject {
             return true
         } catch {
             ExternalDriveRegistry.shared.releaseScopeIfUnused(for: pickedURL, keepURL: folderURL)
-            lastError = "無法儲存該資料夾的存取權限（\(error.localizedDescription)）。"
+            lastError = "Could not save access permissions for this folder (\(error.localizedDescription))."
             HengeLog.log("storage", "bookmark creation failed: \(error.localizedDescription)")
             return false
         }
@@ -684,7 +684,7 @@ final class ExternalInstallStorage: ObservableObject {
     func inspectHengeDataOnDrive() -> ExternalDriveHengeSummary? {
         refreshConnection()
         guard let target = currentDriveTarget() else {
-            lastError = "外接 SSD 尚未連接或無法讀取，請確認硬碟已插上後重試。"
+            lastError = "The external SSD is not connected or cannot be read. Make sure the drive is plugged in and try again."
             return nil
         }
         let root = target.rootURL
@@ -759,12 +759,12 @@ final class ExternalInstallStorage: ObservableObject {
     @discardableResult
     func safeEjectDrive() -> Bool {
         guard !Machines.isVMRunning && !Machines.shared.isBusy && !isClearing else {
-            lastError = "請先將執行中的 macOS 關機並等待目前作業完成，再執行安全退出。"
+            lastError = "Shut down any running macOS and wait for current operations to finish before safely ejecting."
             return false
         }
         refreshConnection()
         let target = currentDriveTarget()
-        let driveName = target?.displayName ?? configuredName ?? "外接 SSD"
+        let driveName = target?.displayName ?? configuredName ?? "External SSD"
         if let target {
             _ = Machines.shared.ejectAllExternalMacs(on: target.rootURL, markAsExplicitlyEjected: false, keepURL: nil)
             ExternalDriveRegistry.shared.forceReleaseAllScopes(matching: target.rootURL)
@@ -779,7 +779,7 @@ final class ExternalInstallStorage: ObservableObject {
         supportsSparseFiles = true
         lastError = nil
         mode = .internalOnly
-        statusMessage = "已安全退出「\(driveName)」，SSD 內所有資料皆已完整保留。現在可以安心拔除 USB-C 硬碟。"
+        statusMessage = "Safely ejected \"\(driveName)\". All data on the SSD remains intact—you can now safely unplug the USB-C drive."
         HengeLog.log("storage", "safely ejected external drive \(driveName)")
         return true
     }
@@ -790,13 +790,13 @@ final class ExternalInstallStorage: ObservableObject {
     ) {
         guard !isClearing else { onComplete(false); return }
         guard !Machines.isVMRunning && !Machines.shared.isBusy else {
-            lastError = "請先將執行中的 macOS 關機並等待目前作業完成，再清除外接 SSD 上的 Henge 資料。"
+            lastError = "Shut down any running macOS and wait for current operations to finish before clearing iDream data on the external SSD."
             onComplete(false)
             return
         }
         refreshConnection()
         guard let current = currentDriveTarget(), current == summary.target, current.isAvailable else {
-            lastError = "外接 SSD 已變更或中斷連線。為保護資料，請重新確認清除目標。"
+            lastError = "The external SSD changed or disconnected. To protect your data, reconfirm the target drive before clearing."
             onComplete(false)
             return
         }
@@ -856,7 +856,7 @@ final class ExternalInstallStorage: ObservableObject {
                     )
                     clearedPaths.insert(canon)
                 } catch {
-                    errs.append("\(machine.dir.lastPathComponent)：\(error.localizedDescription)")
+                    errs.append("\(machine.dir.lastPathComponent): \(error.localizedDescription)")
                 }
             }
 
@@ -874,7 +874,7 @@ final class ExternalInstallStorage: ObservableObject {
                         )
                         clearedPaths.insert(canon)
                     } catch {
-                        errs.append("\(child.lastPathComponent)：\(error.localizedDescription)")
+                        errs.append("\(child.lastPathComponent): \(error.localizedDescription)")
                     }
                 }
             }
@@ -886,7 +886,7 @@ final class ExternalInstallStorage: ObservableObject {
                     freedBytes += bytes
                     removedStaging = bytes > 0 || !fm.fileExists(atPath: stagingDir.path)
                 } catch {
-                    errs.append("HengeInstall：\(error.localizedDescription)")
+                    errs.append("HengeInstall: \(error.localizedDescription)")
                 }
             }
 
@@ -904,15 +904,15 @@ final class ExternalInstallStorage: ObservableObject {
                 )
                 self.refreshConnection()
                 if !finalErrors.isEmpty {
-                    self.lastError = "清除過程發生部分錯誤：\(finalErrors.joined(separator: "；"))"
+                    self.lastError = "Some errors occurred while clearing: \(finalErrors.joined(separator: "; "))"
                     HengeLog.log("storage", "clear external drive partial error: \(finalErrors.joined(separator: "; "))")
                     onComplete(false)
                 } else if finalFreed == 0 && nothingHandled {
-                    self.statusMessage = "「\(driveName)」上目前沒有可清除的 Henge 系統或安裝檔（您的其他個人檔案未受影響）。"
+                    self.statusMessage = "No iDream virtual machines or installer files were found on \"\(driveName)\" (your personal files were not touched)."
                     HengeLog.log("storage", "cleared external drive \(driveName): nothing to remove")
                     onComplete(true)
                 } else {
-                    self.statusMessage = "已清除「\(driveName)」上的 Henge 資料，共釋放 \(ByteText.string(UInt64(max(finalFreed, 0))))。SSD 內其他個人檔案均已完整保留。"
+                    self.statusMessage = "Cleared iDream data on \"\(driveName)\", freeing \(ByteText.string(UInt64(max(finalFreed, 0)))). All other personal files on the SSD remain intact."
                     HengeLog.log("storage", "cleared external drive \(driveName): freed \(finalFreed) bytes")
                     onComplete(true)
                 }

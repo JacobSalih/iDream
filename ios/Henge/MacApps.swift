@@ -40,20 +40,20 @@ struct MacApp: Identifiable, Hashable {
     var verdict: (title: String, detail: String) {
         switch UInt32(kind) {
         case HENGE_TL_PROGRAM.rawValue:
-            return ("免開 macOS 直接執行（實驗性）",
-                    "無視窗命令列程式：Henge 可不啟動虛擬機直接載入並執行。")
+            return ("Run Without macOS (Experimental)",
+                    "Headless command-line tool: iDream can load and run it directly without booting a virtual machine.")
         case HENGE_TL_SWIFTUI.rawValue:
-            return ("尚未支援：SwiftUI App",
-                    "此程式呼叫的 SwiftUI 元件尚未完成獨立執行支援，請先於虛擬 Mac 內開啟。")
+            return ("Not Yet Supported: SwiftUI App",
+                    "Standalone execution for the SwiftUI components used by this app is not yet complete. Open it inside a virtual Mac instead.")
         case HENGE_TL_CATALYST.rawValue:
-            return ("尚未支援：Mac Catalyst App",
-                    "獨立視窗轉譯仍在開發中，請先於虛擬 Mac 內開啟。")
+            return ("Not Yet Supported: Mac Catalyst App",
+                    "Standalone window translation is still in development. Open it inside a virtual Mac instead.")
         case HENGE_TL_APPKIT.rawValue:
-            return ("實驗性：AppKit 視窗 App",
-                    "由 Henge 模擬 AppKit 繪製視窗，主要針對 Chromium / Electron / CEF 瀏覽器與工具測試，其他程式可能會提前停止。")
+            return ("Experimental: AppKit Windowed App",
+                    "iDream emulates AppKit to render windows, primarily tested with Chromium / Electron / CEF browsers and tools; other apps may exit early.")
         default:
-            return ("僅支援 Intel (x86_64)",
-                    "缺少 Apple Silicon (arm64) 原生程式碼，請在虛擬 Mac 透過 Rosetta 執行。")
+            return ("Intel (x86_64) Only",
+                    "Missing native Apple Silicon (arm64) code. Run it inside a virtual Mac using Rosetta.")
         }
     }
 
@@ -93,7 +93,7 @@ final class MacAppsStore: ObservableObject {
     /// A .dmg (its apps and programs are copied out), an .app, or a lone program.
     func bring(in url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
-        busy = L10n.format("正在匯入 %@…", url.lastPathComponent)
+        busy = L10n.format("Importing %@…", url.lastPathComponent)
         problem = nil
         let folder = Self.folder
         Task.detached(priority: .userInitiated) {
@@ -111,7 +111,7 @@ final class MacAppsStore: ObservableObject {
                 do { try FileManager.default.copyItem(at: url, to: to) } catch { trouble = error.localizedDescription }
                 if trouble == nil, MacApp(url: to) == nil {
                     try? FileManager.default.removeItem(at: to)
-                    trouble = L10n.format("%@ 不是有效的 Mac App 或可執行檔。", url.lastPathComponent)
+                    trouble = L10n.format("%@ is not a valid Mac app or executable.", url.lastPathComponent)
                 }
             }
             let found = trouble
@@ -125,7 +125,7 @@ final class MacAppsStore: ObservableObject {
 
     func addSamples() {
         guard let samples = Bundle.main.url(forResource: "tl-samples", withExtension: "dmg") else {
-            problem = "此版本未包含範例程式。"
+            problem = "Sample programs are not included in this build."
             return
         }
         bring(in: samples)
@@ -155,7 +155,7 @@ struct MacAppsView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 0) {
-                    Text(L10n.text("透過 Henge 內建轉譯層不需啟動虛擬 Mac 即可執行部分 Mac 程式。目前支援無視窗命令列工具，視窗應用屬實驗階段。"))
+                    Text(L10n.text("Run select Mac programs without booting a virtual Mac using iDream's built-in translation layer. Headless command-line tools are supported; windowed apps are experimental."))
                         .font(.system(size: 14)).foregroundStyle(Desk.dim)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 4).padding(.bottom, 12)
@@ -164,8 +164,8 @@ struct MacAppsView: View {
                     if store.apps.isEmpty && store.busy == nil {
                         VStack(spacing: 10) {
                             Image(systemName: "shippingbox").font(.system(size: 34)).foregroundStyle(Desk.faint)
-                            Text(L10n.text("尚無匯入的程式")).font(.system(size: 17, weight: .semibold))
-                            Text(L10n.text("可從「檔案」App 匯入 .dmg 或 .app，或先加入內建範例程式測試。"))
+                            Text(L10n.text("No Imported Programs")).font(.system(size: 17, weight: .semibold))
+                            Text(L10n.text("Import a .dmg or .app from the Files app, or add the built-in sample programs to test."))
                                 .font(.system(size: 14)).foregroundStyle(Desk.dim).multilineTextAlignment(.center)
                         }
                         .padding(28).frame(maxWidth: .infinity).deskCard()
@@ -173,7 +173,7 @@ struct MacAppsView: View {
                     ForEach(store.apps) { app in
                         NavigationLink(value: app) { MacAppRow(app: app) }.buttonStyle(.plain).padding(.bottom, 10)
                     }
-                    Button(L10n.text("加入範例程式")) { store.addSamples() }
+                    Button(L10n.text("Add Sample Programs")) { store.addSamples() }
                         .buttonStyle(DeskButtonStyle()).padding(.top, 8)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12).deskColumn()
@@ -182,9 +182,9 @@ struct MacAppsView: View {
             .navigationTitle("Mac App")
             .navigationDestination(for: MacApp.self) { MacAppRunView(app: $0) }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(L10n.text("完成")) { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.text("Done")) { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
-                    Button { picking = true } label: { Image(systemName: "plus") }.accessibilityLabel(L10n.text("匯入 Mac App"))
+                    Button { picking = true } label: { Image(systemName: "plus") }.accessibilityLabel(L10n.text("Import Mac App"))
                 }
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.diskImage, .applicationBundle, .folder, .unixExecutable, .data]) { result in
@@ -222,9 +222,9 @@ struct MacAppRunView: View {
         var text: String {
             switch self {
             case .failed(let reason):
-                return L10n.format("無法執行：%@", reason)
+                return L10n.format("Unable to run: %@", reason)
             case .finished(let code):
-                return L10n.format("已結束（結束碼 %@）。", String(describing: code))
+                return L10n.format("Exited (code %@).", String(describing: code))
             }
         }
     }
@@ -249,23 +249,23 @@ struct MacAppRunView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(17).deskCard()
 
-                DeskHeading(L10n.text("關於"))
+                DeskHeading(L10n.text("About"))
                 VStack(alignment: .leading, spacing: 6) {
-                    if !app.identifier.isEmpty { LabeledContent(L10n.text("識別碼"), value: app.identifier) }
-                    LabeledContent(L10n.text("架構"), value: [app.arm64 ? "Apple Silicon" : nil, app.intel ? "Intel" : nil].compactMap { $0 }.joined(separator: L10n.text(" 與 ")))
-                    if !app.minMacOS.isEmpty { LabeledContent(L10n.text("最低 macOS"), value: L10n.format("%@ 或更新版本", app.minMacOS)) }
+                    if !app.identifier.isEmpty { LabeledContent(L10n.text("Identifier"), value: app.identifier) }
+                    LabeledContent(L10n.text("Architecture"), value: [app.arm64 ? "Apple Silicon" : nil, app.intel ? "Intel" : nil].compactMap { $0 }.joined(separator: L10n.text(" and ")))
+                    if !app.minMacOS.isEmpty { LabeledContent(L10n.text("Minimum macOS"), value: L10n.format("%@ or later", app.minMacOS)) }
                 }
                 .font(.system(size: 15)).padding(17).deskCard()
 
                 if app.canRun {
-                    Button(running ? L10n.text("執行中…") : L10n.text("執行")) { run() }
+                    Button(running ? L10n.text("Running…") : L10n.text("Run")) { run() }
                         .buttonStyle(DeskButtonStyle()).disabled(running || (result == nil && henge_tl_ran_program() != 0)).padding(.top, 16)
-                    Text(L10n.text("每次啟動 Henge 僅能執行一個獨立程式。執行完畢後請關閉重開 Henge 再執行下一個或啟動虛擬 Mac。"))
+                    Text(L10n.text("Only one standalone program can run per iDream launch. Force-quit and reopen iDream before running another program or booting a virtual Mac."))
                         .font(.system(size: 13)).foregroundStyle(Desk.dim).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
                     if result != nil || !output.isEmpty {
-                        DeskHeading(L10n.text("輸出結果"))
+                        DeskHeading(L10n.text("Output"))
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(output.isEmpty ? L10n.text("（無輸出內容）") : output)
+                            Text(output.isEmpty ? L10n.text("(No output)") : output)
                                 .font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             if let result { Text(result.text).font(.system(size: 13, weight: .semibold)).foregroundStyle(Desk.dim) }
@@ -274,20 +274,20 @@ struct MacAppRunView: View {
                     }
                 }
                 if app.canOpenWindowed {
-                    Button(L10n.text("開啟視窗（實驗性）")) { showScreen = true }
+                    Button(L10n.text("Open Window (Experimental)")) { showScreen = true }
                         .buttonStyle(DeskButtonStyle()).disabled(henge_tl_ran_program() != 0).padding(.top, 16)
-                    Text(L10n.text("每次啟動 Henge 僅能執行一個應用程式。輕點為左鍵、單指捲動、雙指拖曳、長按為右鍵；鍵盤按鈕可叫出輸入。結束後請上滑關閉 Henge。"))
+                    Text(L10n.text("Only one app can run per iDream launch. Tap to left-click, scroll with one finger, drag with two fingers, and long-press to right-click; use the keyboard button to type. Swipe up to force-quit iDream when finished."))
                         .font(.system(size: 13)).foregroundStyle(Desk.dim).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
                 }
-                Button(L10n.text("刪除"), role: .destructive) { confirmDelete = true }.padding(.top, 24)
+                Button(L10n.text("Delete"), role: .destructive) { confirmDelete = true }.padding(.top, 24)
             }
             .padding(.horizontal, 16).padding(.vertical, 12).deskColumn()
         }
         .background(Desk.page)
         .navigationTitle(app.name)
         .fullScreenCover(isPresented: $showScreen) { MacAppScreen(app: app) }
-        .confirmationDialog(L10n.format("確定刪除「%@」嗎？", app.name), isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button(L10n.text("刪除"), role: .destructive) { store.delete(app); dismiss() }
+        .confirmationDialog(L10n.format("Delete \"%@\"?", app.name), isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button(L10n.text("Delete"), role: .destructive) { store.delete(app); dismiss() }
         }
     }
 

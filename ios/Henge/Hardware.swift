@@ -220,7 +220,7 @@ final class HardwareMouse {
     private var speed: Float = 1
     private var scrollsLogged = 0 // the first few, to see what a device's raw values look like
     private var lastScrollX: Float = 0, lastScrollY: Float = 0
-    private var scrollRestY: Float = 0
+    private var scrollRestX: Float = 0, scrollRestY: Float = 0
     private var lastScrollTime: CFTimeInterval = 0
 
     func start(scrollSpeed: Double) {
@@ -234,6 +234,7 @@ final class HardwareMouse {
         HengeLog.log("input", "physical mouse: swap right/middle \(swapButtons ? "on" : "off")")
         lastScrollX = 0
         lastScrollY = 0
+        scrollRestX = 0
         scrollRestY = 0
         lastScrollTime = 0
         GCMouse.mice().forEach(attach)
@@ -273,6 +274,7 @@ final class HardwareMouse {
 
     func updateScrollSpeed(_ value: Double) {
         session.updateScrollSpeed(value)
+        scrollRestX = 0
         scrollRestY = 0
     }
 
@@ -317,38 +319,43 @@ final class HardwareMouse {
         if !pressed { StickyKeys.shared.releaseAll() }
     }
 
-    /// `GCMouseInput.scroll` reports `(dpad, xValue, yValue)` where `yValue` is vertical finger
-    /// movement and `xValue` is horizontal. `henge_vm_mouse_scroll(vertical, horizontal)` expects
-    /// vertical wheel ticks as its first argument; keeping the second argument at 0 prevents the
-    /// engine's horizontal HID path from drifting the pointer diagonally.
+    /// `GCMouseInput.scroll` reports `(dpad, xValue, yValue)` where `xValue` is horizontal and
+    /// `yValue` is vertical. `henge_vm_mouse_scroll(dx, dy)` routes `dy` to vertical wheel and
+    /// `dx` to horizontal two-finger pan on the emulated USB Magic Trackpad 2.
     private func scrolled(_ xValue: Float, _ yValue: Float) {
         guard xValue.isFinite, yValue.isFinite else { return }
 
+        let xChanged = xValue != lastScrollX
         let yChanged = yValue != lastScrollY
         lastScrollX = xValue
         lastScrollY = yValue
 
         let now = CACurrentMediaTime()
         if now - lastScrollTime > 0.15 {
+            scrollRestX = 0
             scrollRestY = 0
         }
         lastScrollTime = now
 
+        let mostlyVertical = abs(yValue) > 2.5 * abs(xValue)
         let mostlyHorizontal = abs(xValue) > 2.5 * abs(yValue)
+
+        let rawX = xChanged && !mostlyVertical ? -xValue : 0
         let rawY = yChanged && !mostlyHorizontal ? -yValue : 0
 
         let natural = UserDefaults.standard.bool(forKey: Self.reverseKey)
         let way: Float = natural ? -1 : 1
         let gain = 1.2 * session.scrollScale
 
+        let horizontal = accumulateWheel(raw: rawX * way * gain, remainder: &scrollRestX)
         let vertical = accumulateWheel(raw: rawY * way * gain, remainder: &scrollRestY)
 
         if Self.traceInput && scrollsLogged < 24 {
             scrollsLogged += 1
-            HengeLog.log("input", "scroll raw: x=\(xValue), y=\(yValue); vertical: \(vertical)")
+            HengeLog.log("input", "scroll raw: x=\(xValue), y=\(yValue); units: dx=\(horizontal), dy=\(vertical)")
         }
-        if vertical != 0 {
-            henge_vm_mouse_scroll(vertical, 0)
+        if horizontal != 0 || vertical != 0 {
+            henge_vm_mouse_scroll(horizontal, vertical)
         }
     }
 

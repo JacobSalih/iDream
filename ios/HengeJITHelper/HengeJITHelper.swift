@@ -34,13 +34,13 @@ private enum HengeJITWork {
             try manager.createDirectory(at: root, withIntermediateDirectories: true)
             if request.operation == .resetDDI {
                 try StikJIT.resetCachedDDI(at: paths)
-                return .init(success: true, message: "已重設開發者磁碟映像（DDI）快取。",
+                return .init(success: true, message: "Developer Disk Image (DDI) cache has been reset.",
                              txmPresent: StikJIT.isTXMPresent)
             }
 
             guard let pairingData = request.pairingData, !pairingData.isEmpty else {
                 throw NSError(domain: "HengeJITHelper", code: 1,
-                              userInfo: [NSLocalizedDescriptionKey: "未提供配對檔案。"])
+                              userInfo: [NSLocalizedDescriptionKey: "No pairing file provided."])
             }
             let pairingURL = root.appendingPathComponent("pairingFile-\(UUID().uuidString).plist")
             try pairingData.write(to: pairingURL, options: .atomic)
@@ -62,12 +62,12 @@ private enum HengeJITWork {
                 switch readiness {
                 case .ready(let security):
                     return .init(success: true,
-                                 message: "LocalDevVPN 連線正常，開發者磁碟映像（DDI）已就緒。" + portNote,
+                                 message: "LocalDevVPN is connected and Developer Disk Image (DDI) is ready." + portNote,
                                  txmPresent: security.isTXMPresent)
                 case .unreachable(let reason), .preparationFailed(let reason):
                     return .init(success: false, message: reason + portNote, txmPresent: StikJIT.isTXMPresent)
                 @unknown default:
-                    return .init(success: false, message: "StikJIT 回傳未知的準備狀態。",
+                    return .init(success: false, message: "StikJIT returned an unknown preparation state.",
                                  txmPresent: StikJIT.isTXMPresent)
                 }
             case .enable:
@@ -75,7 +75,7 @@ private enum HengeJITWork {
                       let scriptBase64 = request.scriptBase64, !scriptBase64.isEmpty else {
                     throw NSError(domain: "HengeJITHelper", code: 2,
                                   userInfo: [NSLocalizedDescriptionKey:
-                                    "未提供目標程序或 Henge JIT 指令碼。"])
+                                    "Target process or JIT script was not provided."])
                 }
                 try StikJIT.enableJIT(
                     targetPID: targetPID,
@@ -86,7 +86,7 @@ private enum HengeJITWork {
                     forceScript: true,
                     preparationProgress: { NSLog("[HengeJIT] prepare: %@", String(describing: $0)) },
                     progress: { NSLog("[HengeJIT] %@", $0) })
-                return .init(success: true, message: "Henge detached cleanly from its built-in JIT helper." + portNote,
+                return .init(success: true, message: "iDream detached cleanly from its built-in JIT helper." + portNote,
                              txmPresent: StikJIT.isTXMPresent)
             case .resetDDI:
                 preconditionFailure("Handled above")
@@ -132,7 +132,7 @@ final class HengeJITHelperHandler: NSObject, NSExtensionRequestHandling {
             if let data, let request = try? JSONDecoder().decode(HengeJITRequest.self, from: data) {
                 response = HengeJITWork.handle(request)
             } else {
-                response = .init(success: false, message: "Henge JIT 輔助程序未收到請求內容。",
+                response = .init(success: false, message: "iDream JIT Helper did not receive request data.",
                                  txmPresent: nil)
             }
             let item = NSExtensionItem()

@@ -25,6 +25,7 @@ struct VirtualMac: Identifiable, Codable, Hashable {
     var isExternal: Bool { externalFolderBookmark != nil }
     var adaptsToHost: Bool { autoAdaptToHost ?? isExternal }
     var effectiveRAMMB: Int { adaptsToHost ? Device.adaptiveGuestRAMMB : ramMB }
+    var diskGB: Int { max(1, Int(diskBytes >> 30)) }
     var configuredCPUs: Int {
         if let cpuCount { return max(1, min(Device.maxEngineCPUs, cpuCount)) }
         let legacy = UserDefaults.standard.integer(forKey: "henge.cpus")
@@ -44,6 +45,10 @@ struct VirtualMac: Identifiable, Codable, Hashable {
         guard value > 0 else { return }
         freezeEffectiveHardware()
         cpuCount = max(1, min(Device.maxCPUCount, value))
+    }
+    mutating func overrideDiskBytes(_ value: Int64) {
+        guard value > diskBytes, value <= (512 << 30) else { return }
+        diskBytes = value
     }
     private mutating func freezeEffectiveHardware() {
         if adaptsToHost {

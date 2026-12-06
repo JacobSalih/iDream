@@ -222,6 +222,7 @@ final class HardwareMouse {
     private var lastScrollX: Float = 0, lastScrollY: Float = 0
     private var scrollRestX: Float = 0, scrollRestY: Float = 0
     private var lastScrollTime: CFTimeInterval = 0
+    private var lastClickTime: CFTimeInterval = 0
 
     func start(scrollSpeed: Double) {
         guard session.start(scrollSpeed: scrollSpeed) else { return }
@@ -237,6 +238,7 @@ final class HardwareMouse {
         scrollRestX = 0
         scrollRestY = 0
         lastScrollTime = 0
+        lastClickTime = 0
         GCMouse.mice().forEach(attach)
         observers.append(NotificationCenter.default.addObserver(forName: .GCMouseDidConnect, object: nil, queue: .main) { [weak self] note in
             if let mouse = note.object as? GCMouse { self?.attach(mouse) }
@@ -297,7 +299,11 @@ final class HardwareMouse {
 
     /// GameController's Y runs upward. What doesn't make a whole step yet waits for the next move.
     private func moved(_ dx: Float, _ dy: Float) {
-        if CACurrentMediaTime() - lastScrollTime < 0.08 && hypot(dx, dy) < 1.5 {
+        let now = CACurrentMediaTime()
+        if now - lastScrollTime < 0.08 && hypot(dx, dy) < 1.5 {
+            return
+        }
+        if now - lastClickTime < 0.06 && hypot(dx, dy) < 3.0 {
             return
         }
         restX += dx * speed
@@ -311,6 +317,9 @@ final class HardwareMouse {
 
     private func button(_ physicalButton: Int32, _ pressed: Bool) {
         guard let guestButton = buttons.event(physicalButton, pressed: pressed) else { return }
+        lastClickTime = CACurrentMediaTime()
+        restX = 0
+        restY = 0
         if Self.traceInput && buttonsLogged < 32 {
             buttonsLogged += 1
             HengeLog.log("input", "physical mouse button: raw=\(physicalButton) guest=\(guestButton) \(pressed ? "down" : "up")")
@@ -320,8 +329,7 @@ final class HardwareMouse {
     }
 
     /// `GCMouseInput.scroll` reports `(dpad, xValue, yValue)` where `xValue` is horizontal and
-    /// `yValue` is vertical. `henge_vm_mouse_scroll(dx, dy)` routes `dy` to standard USB HID
-    /// vertical `Wheel` and `dx` to standard USB HID horizontal `AC Pan`.
+    /// `yValue` is vertical. `henge_vm_mouse_scroll(dx, dy)` forwards both axes over USB HID.
     private func scrolled(_ xValue: Float, _ yValue: Float) {
         guard xValue.isFinite, yValue.isFinite else { return }
 
@@ -341,7 +349,7 @@ final class HardwareMouse {
         let mostlyHorizontal = abs(xValue) > 2.0 * abs(yValue)
 
         let rawX = xChanged && !mostlyVertical ? -xValue : 0
-        let rawY = yChanged && !mostlyHorizontal ? -yValue : 0
+        let rawY = yChanged && !mostlyHorizontal ? yValue : 0
 
         let natural = UserDefaults.standard.bool(forKey: Self.reverseKey)
         let way: Float = natural ? -1 : 1

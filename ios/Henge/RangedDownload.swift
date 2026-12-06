@@ -19,11 +19,11 @@ final class RangedDownload: NSObject, URLSessionDataDelegate, @unchecked Sendabl
 
         var errorDescription: String? {
             switch self {
-            case .invalidContentRange: return "下載伺服器回傳了無效或錯誤的檔案範圍。"
-            case .rejectedRange: return "下載伺服器拒絕續傳，無法確認暫存檔是否完整。"
-            case let .unexpectedStatus(status): return "下載伺服器回傳 HTTP \(status)。"
-            case let .endedEarly(have, total): return "下載提前結束（已取得 \(have)／\(total) 位元組）。"
-            case .alreadyStarted: return "這次下載作業已經啟動。"
+            case .invalidContentRange: return "Download server returned an invalid or mismatched byte range."
+            case .rejectedRange: return "Download server rejected resume request; could not verify partial file integrity."
+            case let .unexpectedStatus(status): return "Download server returned HTTP \(status)."
+            case let .endedEarly(have, total): return "Download ended early (\(have) of \(total) bytes received)."
+            case .alreadyStarted: return "This download has already started."
             }
         }
     }
@@ -113,7 +113,7 @@ final class RangedDownload: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         var st = stat()
         guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG else {
             close(fd)
-            throw NSError(domain: "Henge", code: 4, userInfo: [NSLocalizedDescriptionKey: "下載目的地不是一般檔案。"])
+            throw NSError(domain: "Henge", code: 4, userInfo: [NSLocalizedDescriptionKey: "Download destination is not a regular file."])
         }
         have = st.st_size
         handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)

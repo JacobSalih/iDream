@@ -169,6 +169,10 @@ struct HomeView: View {
             NoticeRow(symbol: "externaldrive.fill",
                       text: L10n.format("Moving \"%@\"… %.0f%%", name, machines.moved * 100))
         }
+        if let name = machines.resizing {
+            NoticeRow(symbol: "internaldrive.fill",
+                      text: L10n.format("Expanding \"%@\" disk…", String(describing: name)), tint: Desk.accentLight)
+        }
         if let name = machines.deleting {
             NoticeRow(symbol: "trash.fill", text: L10n.format("Safely erasing \"%@\"…", String(describing: name)), tint: Desk.warn)
         }

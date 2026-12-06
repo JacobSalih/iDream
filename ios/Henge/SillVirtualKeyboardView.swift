@@ -52,7 +52,7 @@ final class SillKeyboardController: ObservableObject {
     }
 }
 
-/// Apple iPadOS Floating Keyboard + Magic Keyboard (English + Zhuyin + inline iPadOS IME compose).
+/// Apple iPadOS Floating Keyboard + Magic Keyboard (English + inline iPadOS IME compose).
 struct SillVirtualKeyboardView: View {
     @ObservedObject var controller: SillKeyboardController
     let onSwitchToIME: () -> Void
@@ -64,20 +64,15 @@ struct SillVirtualKeyboardView: View {
     @AppStorage("henge.sillKeyboard.scale") private var savedScale: Double = 0.88
     @AppStorage("henge.sillKeyboard.normX") private var normX: Double = 0.50
     @AppStorage("henge.sillKeyboard.normY") private var normY: Double = 0.83
-    @AppStorage("henge.sillKeyboard.inputMode") private var inputModeRaw: String = SillKeyboardInputMode.english.rawValue
 
     @GestureState private var dragDelta: CGSize = .zero
     @GestureState private var pinchScale: CGFloat = 1.0
     @State private var resizeStartScale: Double?
-    @State private var showChineseCompose = false
+    @State private var showCompose = false
     @State private var imeDraft = ""
     @FocusState private var composeFocused: Bool
 
     private var isPad: Bool { Device.isPad }
-
-    private var inputMode: SillKeyboardInputMode {
-        SillKeyboardInputMode(rawValue: inputModeRaw) ?? .english
-    }
 
     private func clampedScale(_ raw: Double) -> Double {
         min(max(raw, 0.65), 1.35)
@@ -98,7 +93,7 @@ struct SillVirtualKeyboardView: View {
             let innerWidth = max(deckWidth - deckPaddingH * 2, 220)
             let deckRadius: CGFloat = isPad ? 22 : 18
 
-            let estimatedDeckHeight: CGFloat = (showChineseCompose ? 42 : 0) + 36 + keyHeight * 5 + rowSpacing * 4 + 34
+            let estimatedDeckHeight: CGFloat = (showCompose ? 42 : 0) + 36 + keyHeight * 5 + rowSpacing * 4 + 34
             let halfW = deckWidth / 2
             let halfH = estimatedDeckHeight / 2
             let minX = min(container.width / 2, halfW + 8)
@@ -115,8 +110,8 @@ struct SillVirtualKeyboardView: View {
                     containerSize: container
                 )
 
-                if showChineseCompose {
-                    chineseComposeBar(scale: s)
+                if showCompose {
+                    composeBar(scale: s)
                         .frame(width: innerWidth)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
@@ -231,9 +226,9 @@ struct SillVirtualKeyboardView: View {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.9)) {
-                        showChineseCompose.toggle()
+                        showCompose.toggle()
                     }
-                    if showChineseCompose {
+                    if showCompose {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                             composeFocused = true
                         }
@@ -247,10 +242,10 @@ struct SillVirtualKeyboardView: View {
                         Text(L10n.text("Compose"))
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                     }
-                    .foregroundStyle(showChineseCompose ? .white : .white.opacity(0.88))
+                    .foregroundStyle(showCompose ? .white : .white.opacity(0.88))
                     .padding(.horizontal, 9)
                     .frame(height: 24)
-                    .background(showChineseCompose ? Color.accentColor : Color.white.opacity(0.12), in: Capsule())
+                    .background(showCompose ? Color.accentColor : Color.white.opacity(0.12), in: Capsule())
                 }
                 .buttonStyle(ApplePressButtonStyle(reduceMotion: reduceMotion))
 
@@ -320,25 +315,6 @@ struct SillVirtualKeyboardView: View {
             // Scrollable Mac shortcuts strip
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: max(5 * s, 4)) {
-                    FloatingShortcutPill(
-                        label: inputMode == .zhuyin ? "Zhuyin / EN" : "ABC / Zhuyin",
-                        symbol: "globe",
-                        scale: s,
-                        reduceMotion: reduceMotion,
-                        highlighted: inputMode == .zhuyin
-                    ) {
-                        toggleBilingualMode(switchMacSource: true)
-                    }
-
-                    FloatingShortcutPill(
-                        label: "Candidate ↓",
-                        symbol: nil,
-                        scale: s,
-                        reduceMotion: reduceMotion
-                    ) {
-                        controller.triggerShortcut([SillLinuxKey.down])
-                    }
-
                     ForEach(SillKeyboardLayout.shortcuts) { shortcut in
                         FloatingShortcutPill(
                             label: shortcut.label,
@@ -356,7 +332,7 @@ struct SillVirtualKeyboardView: View {
         }
     }
 
-    private func chineseComposeBar(scale s: CGFloat) -> some View {
+    private func composeBar(scale s: CGFloat) -> some View {
         HStack(spacing: 6) {
             TextField(L10n.text("Type with iPadOS keyboard or handwriting…"), text: $imeDraft)
                 .textFieldStyle(.plain)
@@ -364,14 +340,14 @@ struct SillVirtualKeyboardView: View {
                 .foregroundStyle(.white)
                 .focused($composeFocused)
                 .submitLabel(.send)
-                .onSubmit { sendChineseDraft() }
+                .onSubmit { sendDraft() }
                 .padding(.horizontal, 10)
                 .frame(height: 30)
                 .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.5))
 
             Button {
-                sendChineseDraft()
+                sendDraft()
             } label: {
                 Text(L10n.text("Send"))
                     .font(.system(size: 12.5, weight: .semibold))
@@ -385,20 +361,12 @@ struct SillVirtualKeyboardView: View {
         }
     }
 
-    private func sendChineseDraft() {
+    private func sendDraft() {
         let text = imeDraft
         guard !text.isEmpty else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         Sharing.paste(text)
         imeDraft = ""
-    }
-
-    private func toggleBilingualMode(switchMacSource: Bool) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        inputModeRaw = (inputMode == .zhuyin ? SillKeyboardInputMode.english : .zhuyin).rawValue
-        if switchMacSource {
-            controller.triggerShortcut([SillLinuxKey.leftCtrl, SillLinuxKey.space])
-        }
     }
 
     private func cornerResizeHandle(baseDeckWidth: CGFloat) -> some View {
@@ -462,23 +430,20 @@ struct SillVirtualKeyboardView: View {
         let halfArrowHeight = max((keyHeight - 2.5) / 2, 12)
 
         return HStack(spacing: keySpacing) {
-            // Bottom-left Globe key: toggles Zhuyin <-> ABC keycaps + Mac ⌃Space
+            // Bottom-left Globe key: switches macOS input source (⌃Space)
             Button {
-                toggleBilingualMode(switchMacSource: true)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                controller.triggerShortcut([SillLinuxKey.leftCtrl, SillLinuxKey.space])
             } label: {
-                VStack(spacing: 1) {
-                    Image(systemName: "globe")
-                        .font(.system(size: max(12.5 * uiScale, 10.5), weight: .medium))
-                    Text(inputMode == .zhuyin ? "ZH" : "EN")
-                        .font(.system(size: max(8 * uiScale, 7), weight: .semibold, design: .rounded))
-                }
-                .foregroundStyle(Color.white.opacity(0.92))
-                .frame(width: globeWidth, height: keyHeight)
-                .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: keyRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
-                )
+                Image(systemName: "globe")
+                    .font(.system(size: max(13 * uiScale, 11), weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.92))
+                    .frame(width: globeWidth, height: keyHeight)
+                    .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: keyRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                    )
             }
             .buttonStyle(ApplePressButtonStyle(reduceMotion: reduceMotion))
 
@@ -512,7 +477,6 @@ struct SillVirtualKeyboardView: View {
         AppleFloatingKeycap(
             spec: spec,
             controller: controller,
-            inputMode: inputMode,
             width: width,
             height: height,
             cornerRadius: radius,
@@ -587,7 +551,6 @@ private struct FloatingShortcutPill: View {
 private struct AppleFloatingKeycap: View {
     let spec: SillKeySpec
     @ObservedObject var controller: SillKeyboardController
-    let inputMode: SillKeyboardInputMode
     let width: CGFloat
     let height: CGFloat
     let cornerRadius: CGFloat
@@ -708,19 +671,6 @@ private struct AppleFloatingKeycap: View {
             Image(systemName: symbol)
                 .font(.system(size: compact ? max(9.5 * uiScale, 8) : max(13.5 * uiScale, 11), weight: .medium))
                 .foregroundStyle(foregroundColor)
-        } else if inputMode == .zhuyin, let bopomofo = SillKeyboardLayout.zhuyinLegend(for: spec.code) {
-            ZStack {
-                Text(bopomofo)
-                    .font(.system(size: max(14.5 * uiScale, 11.5), weight: .regular))
-                    .foregroundStyle(foregroundColor)
-                    .offset(y: 2 * uiScale)
-                Text(spec.label.uppercased())
-                    .font(.system(size: max(8 * uiScale, 6.5), weight: .medium, design: .rounded))
-                    .foregroundStyle(foregroundColor.opacity(0.42))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.top, max(2.5 * uiScale, 2))
-                    .padding(.leading, max(4 * uiScale, 3))
-            }
         } else if let shifted = spec.shiftedLabel {
             VStack(spacing: 0.5) {
                 Text(shifted)

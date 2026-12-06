@@ -19,19 +19,19 @@ struct MacOSRelease: Identifiable, Hashable {
            but its GPU driver (protocol 0x1f) never starts WindowServer's GPU work under Henge yet: not offered until it does. */
         MacOSRelease(id: "22G120", name: "macOS Ventura 13.6",
                      url: URL(string: "https://updates.cdn-apple.com/2023FallFCS/fullrestores/042-55833/C0830847-A2F8-458F-B680-967991820931/UniversalMac_13.6_22G120_Restore.ipsw")!,
-                     bytes: 12_297 << 20, note: "下載體積最小（總計約 35 GB），適合可用容量較緊張的裝置。", macBytes: 23 << 30),
+                     bytes: 12_297 << 20, note: "Smallest download (~35 GB total), best for devices with limited free storage.", macBytes: 23 << 30),
         MacOSRelease(id: "23G93", name: "macOS Sonoma 14.6.1",
                      url: URL(string: "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw")!,
-                     bytes: 14_106 << 20, note: "下載檔案比 Sequoia 小（總計約 40 GB）。", macBytes: 26 << 30),
+                     bytes: 14_106 << 20, note: "Smaller download than Sequoia (~40 GB total).", macBytes: 26 << 30),
         MacOSRelease(id: "24G90", name: "macOS Sequoia 15.6.1",
                      url: URL(string: "https://updates.cdn-apple.com/2025SummerFCS/fullrestores/093-10809/CFD6DD38-DAF0-40DA-854F-31AAD1294C6F/UniversalMac_15.6.1_24G90_Restore.ipsw")!,
-                     bytes: 16_035 << 20, note: "推薦：Henge 完整實測相容性最佳的版本。"),
+                     bytes: 16_035 << 20, note: "Recommended: Best tested compatibility with iDream."),
         MacOSRelease(id: "25G83", name: "macOS Tahoe 26.6.2",
                      url: URL(string: "https://updates.cdn-apple.com/2026SummerFCS/fullrestores/140-75212/A2A24B94-1FC1-45A3-93F7-C51B02AF1F4D/UniversalMac_26.6.2_25G83_Restore.ipsw")!,
-                     bytes: 18_856 << 20, note: "可安裝並運作，但首次建立帳號較慢（可能需約 10 分鐘）。"),
+                     bytes: 18_856 << 20, note: "Installs and runs, though initial account setup is slow (may take ~10 minutes)."),
         MacOSRelease(id: "26B123", name: "macOS 27.2",
                      url: URL(string: "https://updates.cdn-apple.com/2026FallFCS/c9671975-52db-4fb5-9af2-00217169ba8d/UniversalMac_27.2_26B123_Restore.ipsw")!,
-                     bytes: 24_409 << 20, note: "最新版本，目前執行速度較慢且 Safari 頁面可能顯示空白。"),
+                     bytes: 24_409 << 20, note: "Latest release; currently runs slower and Safari pages may render blank."),
     ]
 
     /// Selected in the Install tab when nothing is downloaded yet: the one Henge is tested with most.
@@ -203,10 +203,10 @@ final class Installer: NSObject, ObservableObject {
         machineName = name
         installingReleaseName = release.name
         installingTargetLabel = Self.installingVMOnExternal
-            ? "外接 SSD「\(ExternalInstallStorage.shared.configuredName ?? "外接 SSD")」"
-            : "這台 \(Device.name)"
+            ? "External SSD \"\(ExternalInstallStorage.shared.configuredName ?? "External SSD")\""
+            : "This \(Device.name)"
         UIApplication.shared.isIdleTimerDisabled = true // the screen locking would suspend the download and the restore
-        grace = UIApplication.shared.beginBackgroundTask(withName: "Henge install") {
+        grace = UIApplication.shared.beginBackgroundTask(withName: "iDream install") {
             MainActor.assumeIsolated { Installer.shared.endGrace() }
         }
         Task {
@@ -215,7 +215,7 @@ final class Installer: NSObject, ObservableObject {
             var mode = Self.activeMode
             var usedExternalFiles = false
             var vmOnExternal = false
-            var driveName = "外接 SSD"
+            var driveName = "External SSD"
             var installDriveTarget: ExternalDriveTarget?
             var machineDriveTarget: ExternalDriveTarget?
             var machineApprovedRoot: URL?
@@ -231,12 +231,12 @@ final class Installer: NSObject, ObservableObject {
                 vmOnExternal = Self.installingVMOnExternal
                 installDriveTarget = usedExternalFiles ? ExternalInstallStorage.shared.currentDriveTarget() : nil
                 guard !usedExternalFiles || installDriveTarget != nil else {
-                    throw message("外接 SSD 已中斷連線或變更，請重新選擇安裝資料夾。")
+                    throw message("External SSD disconnected or changed. Please reselect the installation folder.")
                 }
                 let imageDirectory = Self.imageDirectory
                 let externalStagingRoot = usedExternalFiles ? ExternalInstallStorage.shared.stagingRoot : nil
-                driveName = ExternalInstallStorage.shared.configuredName ?? "外接 SSD"
-                installingTargetLabel = vmOnExternal ? "外接 SSD「\(driveName)」" : "這台 \(Device.name)"
+                driveName = ExternalInstallStorage.shared.configuredName ?? "External SSD"
+                installingTargetLabel = vmOnExternal ? "External SSD \"\(driveName)\"" : "This \(Device.name)"
                 let rom = try await BootROM.file() // before the long download, so a problem shows up at once
                 HengeLog.log("install", "boot ROM ready (mode=\(mode.rawValue))")
                 let ipsw = try await download(release, directory: imageDirectory, validating: installDriveTarget)
@@ -262,11 +262,11 @@ final class Installer: NSObject, ObservableObject {
                 HengeLog.log("install", "\(name): installed \(release.name) (mode=\(mode.rawValue))")
                 switch mode {
                 case .internalOnly:
-                    phase = .done("已將 \(release.name) 安裝至「\(name)」。請從多工上滑完全關閉 Henge 後重新開啟，即可點按「啟動」。")
+                    phase = .done("Installed \(release.name) to \"\(name)\". Swipe up from the App Switcher to completely close iDream, then reopen it to tap Start.")
                 case .externalStaging:
-                    phase = .done("已將 \(release.name) 安裝至「\(name)」（本機空間），並已自動清除 \(driveName) 上的暫存安裝檔，現在可以拔除硬碟。請從多工上滑完全關閉 Henge 後重新開啟，即可點按「啟動」。")
+                    phase = .done("Installed \(release.name) to \"\(name)\" (internal storage) and automatically cleared temporary installer files from \(driveName). You can now unplug the drive. Swipe up from the App Switcher to completely close iDream, then reopen it to tap Start.")
                 case .externalFull:
-                    phase = .done("已將 \(release.name) 完整安裝於「\(name)」（外接 SSD：\(driveName)），暫存安裝檔已自動清除。未來啟動或拔除前請務必注意連接狀態。請從多工上滑完全關閉 Henge 後重新開啟，即可點按「啟動」。")
+                    phase = .done("Installed \(release.name) completely on \"\(name)\" (External SSD: \(driveName)) and automatically cleared temporary installer files. Make sure the drive stays connected before booting and safely eject before unplugging. Swipe up from the App Switcher to completely close iDream, then reopen it to tap Start.")
                 }
             } catch {
                 HengeLog.log("install", "failed: \(error.localizedDescription)")
@@ -301,24 +301,24 @@ final class Installer: NSObject, ObservableObject {
         ExternalInstallStorage.shared.refreshConnection()
         if Self.activeMode.needsExternalDrive {
             guard ExternalInstallStorage.shared.isConfigured else {
-                throw message("請先選擇外接 SSD 資料夾，或將安裝位置切回「本機儲存」。")
+                throw message("Select an external SSD folder first, or switch the install location back to Internal Storage.")
             }
             guard ExternalInstallStorage.shared.isConnected else {
-                let drive = ExternalInstallStorage.shared.configuredName ?? "外接 SSD"
-                throw message("外接 SSD（\(drive)）未連接。請插上硬碟或切回「本機儲存」。")
+                let drive = ExternalInstallStorage.shared.configuredName ?? "External SSD"
+                throw message("External SSD (\(drive)) is not connected. Plug in the drive or switch back to Internal Storage.")
             }
         }
         let free = ExternalInstallStorage.volumeFreeBytes(at: URL(fileURLWithPath: NSHomeDirectory()))
         let needed = Self.internalSpaceNeeded(r)
         if free > 0 && free < needed {
-            throw message("此\(Device.name)需要約 \(ByteText.string(UInt64(needed))) 本機可用空間，目前剩餘 \(ByteText.string(UInt64(free)))。")
+            throw message("This \(Device.name) needs about \(ByteText.string(UInt64(needed))) of free internal space (\(ByteText.string(UInt64(free))) available).")
         }
         if Self.activeMode.needsExternalDrive {
             let extFree = ExternalInstallStorage.shared.freeBytes
             let extNeeded = Self.externalSpaceNeeded(r)
             if extFree > 0 && extFree < extNeeded {
-                let drive = ExternalInstallStorage.shared.configuredName ?? "外接 SSD"
-                throw message("「\(drive)」需要約 \(ByteText.string(UInt64(extNeeded))) 可用空間，目前僅剩 \(ByteText.string(UInt64(extFree)))。")
+                let drive = ExternalInstallStorage.shared.configuredName ?? "External SSD"
+                throw message("\"\(drive)\" needs about \(ByteText.string(UInt64(extNeeded))) of free space (only \(ByteText.string(UInt64(extFree))) available).")
             }
         }
     }
@@ -328,7 +328,7 @@ final class Installer: NSObject, ObservableObject {
     private func download(_ r: MacOSRelease, directory: URL, validating driveTarget: ExternalDriveTarget?) async throws -> URL {
         try Task.checkCancellation()
         guard driveTarget?.isAvailable != false else {
-            throw message("外接 SSD 已中斷連線或變更，下載作業已停止。")
+            throw message("External SSD disconnected or changed. Download stopped.")
         }
         let approvedRoot = driveTarget?.rootURL ?? Machines.root
         let dest = directory.appendingPathComponent("\(r.id).ipsw")
@@ -350,7 +350,7 @@ final class Installer: NSObject, ObservableObject {
         HengeLog.log("install", "downloading \(r.url.absoluteString)")
         for attempt in 1...20 {
             guard driveTarget?.isAvailable != false else {
-                throw message("外接 SSD 已中斷連線或變更，下載作業已停止。")
+                throw message("External SSD disconnected or changed. Download stopped.")
             }
             let d = RangedDownload(url: r.url, part: part, approvedRoot: approvedRoot, validating: driveTarget) { have, total in
                 Task { @MainActor in
@@ -367,7 +367,7 @@ final class Installer: NSObject, ObservableObject {
                 try Task.checkCancellation()
                 if FileManager.default.fileExists(atPath: dest.path) {
                     guard RestoreImageValidation.isManagedFile(dest, in: directory) else {
-                        throw message("映像目的路徑不是 iPac 管理的一般檔案，已保留原始檔案。")
+                        throw message("The image destination is not a regular file managed by iDream; the existing file was kept.")
                     }
                     _ = try MachineStorageSafety.removeRegularFile(dest, approvedRoot: approvedRoot, validating: driveTarget)
                 }
@@ -384,7 +384,7 @@ final class Installer: NSObject, ObservableObject {
                 try await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }
-        throw message("下載持續失敗，請稍後再試。")
+        throw message("Download failed repeatedly. Please try again later.")
     }
 
 
@@ -405,13 +405,13 @@ final class Installer: NSObject, ObservableObject {
         )
         if onExternal {
             guard let bookmark = ExternalInstallStorage.shared.bookmarkData else {
-                throw message("外接硬碟權限遺失，請重新選擇外接硬碟資料夾。")
+                throw message("External drive permission was lost. Please reselect the external drive folder.")
             }
-            let driveName = ExternalInstallStorage.shared.configuredName ?? "外接 SSD"
+            let driveName = ExternalInstallStorage.shared.configuredName ?? "External SSD"
             mac.externalFolderBookmark = bookmark
             mac.externalDriveName = driveName
             guard ExternalDriveRegistry.shared.resolveAndRegister(id: mac.id, bookmark: bookmark) != nil else {
-                throw message("無法存取「\(driveName)」，請確認外接硬碟已連接且可寫入。")
+                throw message("Cannot access \"\(driveName)\". Make sure the external drive is connected and writable.")
             }
         }
         (mac.screenWidth, mac.screenHeight) = Device.fittingScreen
@@ -437,7 +437,7 @@ final class Installer: NSObject, ObservableObject {
             }
         }
         guard !mac.isExternal || driveTarget != nil else {
-            throw message("外接 SSD 已中斷連線或變更，無法建立虛擬 Mac。")
+            throw message("External SSD disconnected or changed. Cannot create the virtual Mac.")
         }
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         if !onExternal {
@@ -449,13 +449,13 @@ final class Installer: NSObject, ObservableObject {
         // Run disk allocation off the main thread so non-sparse volumes (exFAT) never stall the UI or trip the watchdog.
         try await Task.detached(priority: .userInitiated) {
             guard FileManager.default.createFile(atPath: diskDest.path, contents: nil) else {
-                throw NSError(domain: "Henge", code: 2, userInfo: [NSLocalizedDescriptionKey: "無法建立虛擬磁碟檔 disk.img。"])
+                throw NSError(domain: "Henge", code: 2, userInfo: [NSLocalizedDescriptionKey: "Could not create virtual disk file disk.img."])
             }
             let h = try FileHandle(forWritingTo: diskDest)
             defer { try? h.close() }
             try h.truncate(atOffset: UInt64(64) << 30)
         }.value
-        guard henge_make_aux(auxDest.path) == 0 else { throw message("無法建立輔助儲存區 auxiliary.bin。") }
+        guard henge_make_aux(auxDest.path) == 0 else { throw message("Could not create auxiliary storage file auxiliary.bin.") }
         Machines.writePortableManifest(for: mac, in: dir)
         mac.diskBytes = 64 << 30
         HengeLog.log("install", "new machine \(name): ECID \(ecid), 64 GB disk (\(onExternal ? "external" : "internal"))")
@@ -467,14 +467,14 @@ final class Installer: NSObject, ObservableObject {
 
     private func install(_ mac: VirtualMac, ipsw: URL, cpus: Int, externalStagingRoot: URL?,
                          validating driveTarget: ExternalDriveTarget?) async throws {
-        guard JITBootstrap.ready else { throw message("請先開啟 JIT：安裝程式需要 JIT 才能執行 macOS 回復環境。") }
+        guard JITBootstrap.ready else { throw message("Enable JIT first: the installer requires JIT to run the macOS recovery environment.") }
         // The temporary restore environment needs 2 GB; the installed Mac keeps its selected RAM.
         var restoring = mac
         restoring.autoAdaptToHost = false
         restoring.ramMB = max(mac.ramMB, 2048)
         let ram = GuestMemory.prepare(restoring, requestedRAMMB: restoring.ramMB)
         guard ram >= 2048 else {
-            throw message(GuestMemory.lastFailure ?? "安裝需要至少 2 GB 的本機可用空間做為虛擬記憶體緩衝。")
+            throw message(GuestMemory.lastFailure ?? "Installation requires at least 2 GB of free internal space for the virtual memory buffer.")
         }
         setenv("HV_WRITE_CACHE", "0", 1) // the ~15 GB the restore writes goes straight to storage (host/disk.c); this process runs no other Mac
         let work: URL
@@ -490,7 +490,7 @@ final class Installer: NSObject, ObservableObject {
             approvedRoot = workDriveTarget?.rootURL ?? Machines.root
         }
         guard workDriveTarget?.isAvailable != false else {
-            throw message("外接 SSD 已中斷連線或變更，安裝作業已停止。")
+            throw message("External SSD disconnected or changed. Installation stopped.")
         }
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         defer {
@@ -510,13 +510,13 @@ final class Installer: NSObject, ObservableObject {
             step = Int(henge_install_step())
             stepProgress = henge_install_progress()
             if step == 100 { break }
-            if step == 101 { throw message("系統還原安裝失敗，詳細原因請檢視日誌（設定 → 分享 henge.log）。") }
+            if step == 101 { throw message("System restore installation failed. Check the log for details (Settings → Share henge.log).") }
             if henge_vm_state() == 2 && step < 100 {
                 // The restore ends with the machine restarting, and idevicerestore finishes a
                 // little after; a stop with no result after that is a failure.
                 for _ in 0..<90 where henge_install_step() < 100 { try await Task.sleep(nanoseconds: 1_000_000_000) }
                 if henge_install_step() == 100 { break }
-                throw message("安裝過程中虛擬機提前停止（\(String(cString: henge_vm_exit_reason()))）。")
+                throw message("The virtual machine stopped unexpectedly during installation (\(String(cString: henge_vm_exit_reason()))).")
             }
         }
         // In the list before anything else: stopping the restore system can take a while, and if Henge is
@@ -537,21 +537,21 @@ final class Installer: NSObject, ObservableObject {
         switch shutdown {
         case .clean: break
         case .diskError:
-            throw message(L10n.text("還原後磁碟同步失敗。已保留虛擬 Mac 和安裝映像；請確認儲存裝置已連線且可寫入。"))
+            throw message(L10n.text("Post-restore disk sync failed. The virtual Mac and restore image were kept; verify that your storage device is connected and writable."))
         case .unconfirmed:
-            throw message(L10n.text("無法確認還原後的磁碟已安全停止。已保留虛擬 Mac 和安裝映像；請保持儲存裝置連線。"))
+            throw message(L10n.text("Could not confirm that the disk stopped cleanly after restore. The virtual Mac and restore image were kept; keep your storage device connected."))
         }
     }
 
     static func stepName(_ step: Int) -> String {
         switch step {
-        case 0: return "正在尋找虛擬 Mac"
-        case 1: return "正在啟動安裝程式"
-        case 2: return "正在寫入 macOS 系統"
-        case 3: return "正在驗證 macOS"
-        case 4: return "正在安裝韌體"
-        case 6, 7: return "正在安裝系統檔案"
-        default: return "安裝中"
+        case 0: return "Locating virtual Mac"
+        case 1: return "Starting installer"
+        case 2: return "Writing macOS system"
+        case 3: return "Verifying macOS"
+        case 4: return "Installing firmware"
+        case 6, 7: return "Installing system files"
+        default: return "Installing"
         }
     }
 
@@ -564,6 +564,6 @@ private enum RestoreDownloadError: LocalizedError {
     case invalidImage
 
     var errorDescription: String? {
-        "下載的 IPSW 不完整、內容損毀或版本不符，將重新下載；原始預拷貝映像不會被刪除。"
+        "The downloaded IPSW is incomplete, corrupted, or mismatched and will be re-downloaded; any pre-copied image will not be deleted."
     }
 }

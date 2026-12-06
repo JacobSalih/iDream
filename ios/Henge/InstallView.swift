@@ -37,7 +37,7 @@ struct InstallView: View {
         case .ejectSSD:
             return L10n.text("Safely eject external SSD?")
         case .clearSSD(let summary):
-            return L10n.format("Erase Henge data on \"%@\"?", String(describing: summary.driveName))
+            return L10n.format("Erase iDream data on \"%@\"?", String(describing: summary.driveName))
         case .none:
             return ""
         }
@@ -101,8 +101,8 @@ struct InstallView: View {
                 case .clearSSD(let summary):
                     Button(
                         summary.totalBytes > 0
-                            ? L10n.format("Erase Henge Data Only (Free %@)", String(describing: ByteText.string(UInt64(summary.totalBytes))))
-                            : L10n.text("Confirm Erase Henge Data"),
+                            ? L10n.format("Erase iDream Data Only (Free %@)", String(describing: ByteText.string(UInt64(summary.totalBytes))))
+                            : L10n.text("Confirm Erase iDream Data"),
                         role: .destructive
                     ) {
                         extStorage.clearAllHengeDataOnDrive(confirmed: summary) { _ in
@@ -118,9 +118,9 @@ struct InstallView: View {
                     Text(L10n.format("Verifies no VMs or active installations are running, then releases access permissions and mount records for \"%@\". All macOS images and personal files on the SSD remain intact.", String(describing: extStorage.effectiveDriveName)))
                 case .clearSSD(let summary):
                     if summary.isEmpty {
-                        Text(L10n.format("No Henge VMs or temporary install files found on \"%@\". Other personal files on your SSD are unaffected.", String(describing: summary.driveName)))
+                        Text(L10n.format("No iDream VMs or temporary install files found on \"%@\". Other personal files on your SSD are unaffected.", String(describing: summary.driveName)))
                     } else {
-                        Text(L10n.format("Deletes only Henge data on \"%@\" (%@ Mac(s)%@, freeing ~%@). All other personal files on your SSD remain intact. This action cannot be undone.", String(describing: summary.driveName), String(describing: summary.machineCount), String(describing: summary.hasInstallFiles ? L10n.text(", including HengeInstall temp files") : ""), String(describing: ByteText.string(UInt64(summary.totalBytes)))))
+                        Text(L10n.format("Deletes only iDream data on \"%@\" (%@ Mac(s)%@, freeing ~%@). All other personal files on your SSD remain intact. This action cannot be undone.", String(describing: summary.driveName), String(describing: summary.machineCount), String(describing: summary.hasInstallFiles ? L10n.text(", including temporary installer files") : ""), String(describing: ByteText.string(UInt64(summary.totalBytes)))))
                     }
                 }
             }
@@ -241,7 +241,7 @@ struct InstallView: View {
                     if extStorage.isClearing {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text(L10n.text("Erasing Henge data on SSD…"))
+                            Text(L10n.text("Erasing iDream data on SSD…"))
                                 .font(.system(size: 13))
                                 .foregroundStyle(Desk.dim)
                         }

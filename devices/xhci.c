@@ -135,7 +135,7 @@ struct HvXhciDev {
 };
 /* Port 3: standard HID mouse ("iPac Touch Pointer"):
    - Report ID 1 (5 bytes): absolute touch pointer (buttons, 12-bit X, 12-bit Y)
-   - Report ID 2 (3 bytes): relative vertical Wheel (0x38) and horizontal AC Pan (0x0238) */
+   - Report ID 2 (3 bytes): relative scroll axes */
 static const uint8_t abs_report_desc[] = {
     0x05, 0x01,             /* Usage Page (Generic Desktop) */
     0x09, 0x02,             /* Usage (Mouse) */
@@ -1345,7 +1345,7 @@ void hv_xhci_scroll(HvXhci *x, int dx, int dy) {
     while (dx || dy) {
         int sx = dx > 127 ? 127 : dx < -127 ? -127 : dx;
         int sy = dy > 127 ? 127 : dy < -127 ? -127 : dy;
-        uint8_t report[5] = {0x02, (uint8_t)(int8_t)sy, (uint8_t)(int8_t)sx, 0, 0};
+        uint8_t report[5] = {0x02, (uint8_t)(int8_t)sx, (uint8_t)(int8_t)sy, 0, 0};
         abs_enqueue(x, report);
         dx -= sx;
         dy -= sy;

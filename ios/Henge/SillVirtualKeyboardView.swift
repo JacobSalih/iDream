@@ -52,7 +52,7 @@ final class SillKeyboardController: ObservableObject {
     }
 }
 
-/// Apple iPadOS Floating Keyboard + Taiwan Magic Keyboard (English + 注音 ㄅㄆㄇ + inline iPadOS Chinese compose).
+/// Apple iPadOS Floating Keyboard + Magic Keyboard (English + Zhuyin + inline iPadOS IME compose).
 struct SillVirtualKeyboardView: View {
     @ObservedObject var controller: SillKeyboardController
     let onSwitchToIME: () -> Void
@@ -64,7 +64,7 @@ struct SillVirtualKeyboardView: View {
     @AppStorage("henge.sillKeyboard.scale") private var savedScale: Double = 0.88
     @AppStorage("henge.sillKeyboard.normX") private var normX: Double = 0.50
     @AppStorage("henge.sillKeyboard.normY") private var normY: Double = 0.83
-    @AppStorage("henge.sillKeyboard.inputMode") private var inputModeRaw: String = SillKeyboardInputMode.zhuyin.rawValue
+    @AppStorage("henge.sillKeyboard.inputMode") private var inputModeRaw: String = SillKeyboardInputMode.english.rawValue
 
     @GestureState private var dragDelta: CGSize = .zero
     @GestureState private var pinchScale: CGFloat = 1.0
@@ -76,7 +76,7 @@ struct SillVirtualKeyboardView: View {
     private var isPad: Bool { Device.isPad }
 
     private var inputMode: SillKeyboardInputMode {
-        SillKeyboardInputMode(rawValue: inputModeRaw) ?? .zhuyin
+        SillKeyboardInputMode(rawValue: inputModeRaw) ?? .english
     }
 
     private func clampedScale(_ raw: Double) -> Double {
@@ -197,7 +197,7 @@ struct SillVirtualKeyboardView: View {
         containerSize: CGSize
     ) -> some View {
         VStack(spacing: 4) {
-            // Top bar: Grabber handle (drag to move, double-tap to reset), resize pills, Chinese compose & Hide
+            // Top bar: Grabber handle (drag to move, double-tap to reset), resize pills, IME compose & Hide
             HStack(spacing: 6) {
                 // Drag handle region occupies left/center grabber space
                 HStack(spacing: 6) {
@@ -227,7 +227,7 @@ struct SillVirtualKeyboardView: View {
                     }
                 }
 
-                // Chinese compose toggle pill
+                // Inline IME compose toggle pill
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.9)) {
@@ -244,7 +244,7 @@ struct SillVirtualKeyboardView: View {
                     HStack(spacing: 3) {
                         Image(systemName: "character.bubble")
                             .font(.system(size: 11, weight: .semibold))
-                        Text(L10n.text("中文組字"))
+                        Text(L10n.text("Compose"))
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                     }
                     .foregroundStyle(showChineseCompose ? .white : .white.opacity(0.88))
@@ -297,7 +297,7 @@ struct SillVirtualKeyboardView: View {
                         .background(Color.white.opacity(0.12), in: Capsule())
                 }
                 .buttonStyle(ApplePressButtonStyle(reduceMotion: reduceMotion))
-                .accessibilityLabel(L10n.text("切換系統輸入法"))
+                .accessibilityLabel(L10n.text("Switch to System Keyboard"))
 
                 // Pure SwiftUI Hide Button (never blocked by gesture recognizers)
                 Button {
@@ -313,15 +313,15 @@ struct SillVirtualKeyboardView: View {
                         .background(Color.white.opacity(0.16), in: Capsule())
                 }
                 .buttonStyle(ApplePressButtonStyle(reduceMotion: reduceMotion))
-                .accessibilityLabel(L10n.text("隱藏鍵盤"))
+                .accessibilityLabel(L10n.text("Hide Keyboard"))
             }
             .frame(width: innerWidth)
 
-            // Scrollable Mac shortcuts strip (including Zhuyin candidate down + Mac input source toggle)
+            // Scrollable Mac shortcuts strip
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: max(5 * s, 4)) {
                     FloatingShortcutPill(
-                        label: inputMode == .zhuyin ? "注音／英" : "ABC／注音",
+                        label: inputMode == .zhuyin ? "Zhuyin / EN" : "ABC / Zhuyin",
                         symbol: "globe",
                         scale: s,
                         reduceMotion: reduceMotion,
@@ -331,7 +331,7 @@ struct SillVirtualKeyboardView: View {
                     }
 
                     FloatingShortcutPill(
-                        label: "選字 ↓",
+                        label: "Candidate ↓",
                         symbol: nil,
                         scale: s,
                         reduceMotion: reduceMotion
@@ -358,7 +358,7 @@ struct SillVirtualKeyboardView: View {
 
     private func chineseComposeBar(scale s: CGFloat) -> some View {
         HStack(spacing: 6) {
-            TextField(L10n.text("用 iPad 注音／手寫輸入中文…"), text: $imeDraft)
+            TextField(L10n.text("Type with iPadOS keyboard or handwriting…"), text: $imeDraft)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13.5))
                 .foregroundStyle(.white)
@@ -373,7 +373,7 @@ struct SillVirtualKeyboardView: View {
             Button {
                 sendChineseDraft()
             } label: {
-                Text(L10n.text("送出"))
+                Text(L10n.text("Send"))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
@@ -462,14 +462,14 @@ struct SillVirtualKeyboardView: View {
         let halfArrowHeight = max((keyHeight - 2.5) / 2, 12)
 
         return HStack(spacing: keySpacing) {
-            // Apple bottom-left Globe key: toggles 注音 <-> ABC keycaps + Mac ⌃Space
+            // Bottom-left Globe key: toggles Zhuyin <-> ABC keycaps + Mac ⌃Space
             Button {
                 toggleBilingualMode(switchMacSource: true)
             } label: {
                 VStack(spacing: 1) {
                     Image(systemName: "globe")
                         .font(.system(size: max(12.5 * uiScale, 10.5), weight: .medium))
-                    Text(inputMode == .zhuyin ? "注" : "EN")
+                    Text(inputMode == .zhuyin ? "ZH" : "EN")
                         .font(.system(size: max(8 * uiScale, 7), weight: .semibold, design: .rounded))
                 }
                 .foregroundStyle(Color.white.opacity(0.92))
@@ -701,7 +701,7 @@ private struct AppleFloatingKeycap: View {
             || controller.activeModifiers.contains(SillLinuxKey.rightShift)
 
         if spec.code == SillLinuxKey.space {
-            Text(L10n.text("空白"))
+            Text(L10n.text("Space"))
                 .font(.system(size: max(11 * uiScale, 9.5), weight: .regular))
                 .foregroundStyle(Color.white.opacity(0.42))
         } else if let symbol = sfSymbol(for: spec.code, active: isInverted, pressed: isPressed) {

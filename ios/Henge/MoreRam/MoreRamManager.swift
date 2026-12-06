@@ -121,16 +121,27 @@ final class MoreRamKeychain {
 @MainActor
 final class MoreRamAnisette {
     nonisolated static let defaultServerURL = "https://ani.sidestore.io"
-
-    private static let clientInfo = "<iMac18,3> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-    private static let userAgent = "AuthKit/1 (Macintosh; OS X 27.0) (com.apple.akd/1.0)"
+    nonisolated static let defaultClientInfo = "<MacBookPro18,3> <Mac OS X;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+    nonisolated static let defaultUserAgent = "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.akd/1.0)"
 
     private let baseURL: URL
+    private let clientInfo: String
+    private let userAgent: String
     private let operationIsCurrent: () -> Bool
     private let logHandler: (String) -> Void
 
-    init(serverURL: URL, operationIsCurrent: @escaping () -> Bool, logHandler: @escaping (String) -> Void) {
+    init(
+        serverURL: URL,
+        clientInfo: String = MoreRamAnisette.defaultClientInfo,
+        userAgent: String = MoreRamAnisette.defaultUserAgent,
+        operationIsCurrent: @escaping () -> Bool,
+        logHandler: @escaping (String) -> Void
+    ) {
         self.baseURL = Self.normalizeBaseURL(serverURL)
+        let trimmedClient = clientInfo.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedAgent = userAgent.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.clientInfo = trimmedClient.isEmpty ? Self.defaultClientInfo : trimmedClient
+        self.userAgent = trimmedAgent.isEmpty ? Self.defaultUserAgent : trimmedAgent
         self.operationIsCurrent = operationIsCurrent
         self.logHandler = logHandler
     }
@@ -358,7 +369,7 @@ final class MoreRamAnisette {
             routingInfo: routingInfo,
             deviceUniqueIdentifier: identity.deviceId,
             deviceSerialNumber: "0",
-            deviceDescription: Self.clientInfo,
+            deviceDescription: clientInfo,
             date: Date(),
             locale: Locale.current,
             timeZone: TimeZone.current
@@ -393,8 +404,8 @@ final class MoreRamAnisette {
     private func buildAppleRequest(url: URL, mdLu: String, deviceId: String) -> URLRequest {
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
-        request.setValue(Self.clientInfo, forHTTPHeaderField: "X-Mme-Client-Info")
-        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(clientInfo, forHTTPHeaderField: "X-Mme-Client-Info")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("text/x-xml-plist", forHTTPHeaderField: "Content-Type")
         request.setValue("*/*", forHTTPHeaderField: "Accept")
         request.setValue(mdLu, forHTTPHeaderField: "X-Apple-I-MD-LU")
@@ -526,6 +537,8 @@ final class MoreRamCoordinator: ObservableObject {
     private static let unlockedBundleIDsKey = "ipac.moreram.unlockedBundleIDs"
 
     @AppStorage("ipac.anisetteURL") var anisetteServerURL = MoreRamAnisette.defaultServerURL
+    @AppStorage("ipac.anisetteClientInfo") var anisetteClientInfo = MoreRamAnisette.defaultClientInfo
+    @AppStorage("ipac.anisetteUserAgent") var anisetteUserAgent = MoreRamAnisette.defaultUserAgent
     @AppStorage("ipac.moreram.autoOnLaunch") var autoEnableOnLaunch = true
     @AppStorage("ipac.moreram.dismissedHomePromptBuild") var dismissedHomePromptBuild = ""
 
@@ -635,7 +648,7 @@ final class MoreRamCoordinator: ObservableObject {
         dismissedHomePromptBuild = currentBuildTag
     }
 
-    /// Runs automatically once per launch when iPac becomes active.
+    /// Runs automatically once per launch when iDream becomes active.
     func autoUnlockOnLaunchIfNeeded() async {
         if Entitlements.increasedMemory {
             autoState = .alreadyActive
@@ -750,10 +763,15 @@ final class MoreRamCoordinator: ObservableObject {
         }
 
         do {
-            let anisette = MoreRamAnisette(serverURL: serverURL, operationIsCurrent: { [weak self] in
-                guard let self else { return false }
-                return self.operationState.isCurrent(operation) && !self.cancellationRequested
-            }) { [weak self] line in
+            let anisette = MoreRamAnisette(
+                serverURL: serverURL,
+                clientInfo: anisetteClientInfo,
+                userAgent: anisetteUserAgent,
+                operationIsCurrent: { [weak self] in
+                    guard let self else { return false }
+                    return self.operationState.isCurrent(operation) && !self.cancellationRequested
+                }
+            ) { [weak self] line in
                 Task { @MainActor in
                     guard let self, self.operationState.isCurrent(operation) else { return }
                     self.appendLog(line)

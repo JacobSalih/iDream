@@ -133,12 +133,52 @@ struct HvXhciDev {
     const uint8_t *report_desc;
     unsigned report_desc_len;
 };
-/* Port 3: standard HID absolute mouse ("iPac Touch Pointer"), distinct from the relative trackpad. */
+/* Port 3: standard HID mouse ("iPac Touch Pointer"):
+   - Report ID 1 (5 bytes): absolute touch pointer (buttons, 12-bit X, 12-bit Y)
+   - Report ID 2 (3 bytes): relative vertical Wheel (0x38) and horizontal AC Pan (0x0238) */
 static const uint8_t abs_report_desc[] = {
-    0x05, 1, 0x09, 2, 0xa1, 1, 0x09, 1, 0xa1, 0,
-    0x05, 9, 0x19, 1, 0x29, 3, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 3, 0x81, 2,
-    0x75, 5, 0x95, 1, 0x81, 3, 0x05, 1, 0x09, 0x30, 0x09, 0x31,
-    0x15, 0, 0x26, 0xff, 0x7f, 0x75, 16, 0x95, 2, 0x81, 2, 0xc0, 0xc0
+    0x05, 0x01,             /* Usage Page (Generic Desktop) */
+    0x09, 0x02,             /* Usage (Mouse) */
+    0xa1, 0x01,             /* Collection (Application) */
+    0x09, 0x01,             /*   Usage (Pointer) */
+    0xa1, 0x00,             /*   Collection (Physical) */
+    0x85, 0x01,             /*     Report ID (1) */
+    0x05, 0x09,             /*     Usage Page (Button) */
+    0x19, 0x01,             /*     Usage Minimum (1) */
+    0x29, 0x03,             /*     Usage Maximum (3) */
+    0x15, 0x00,             /*     Logical Minimum (0) */
+    0x25, 0x01,             /*     Logical Maximum (1) */
+    0x75, 0x01,             /*     Report Size (1) */
+    0x95, 0x03,             /*     Report Count (3) */
+    0x81, 0x02,             /*     Input (Data, Var, Abs) */
+    0x75, 0x05,             /*     Report Size (5) */
+    0x95, 0x01,             /*     Report Count (1) */
+    0x81, 0x03,             /*     Input (Const, Var, Abs) */
+    0x05, 0x01,             /*     Usage Page (Generic Desktop) */
+    0x09, 0x30,             /*     Usage (X) */
+    0x09, 0x31,             /*     Usage (Y) */
+    0x15, 0x00,             /*     Logical Minimum (0) */
+    0x26, 0xff, 0x0f,       /*     Logical Maximum (4095) */
+    0x75, 0x0c,             /*     Report Size (12) */
+    0x95, 0x02,             /*     Report Count (2) */
+    0x81, 0x02,             /*     Input (Data, Var, Abs) */
+    0x85, 0x02,             /*     Report ID (2) */
+    0x05, 0x01,             /*     Usage Page (Generic Desktop) */
+    0x09, 0x38,             /*     Usage (Wheel) */
+    0x15, 0x81,             /*     Logical Minimum (-127) */
+    0x25, 0x7f,             /*     Logical Maximum (127) */
+    0x75, 0x08,             /*     Report Size (8) */
+    0x95, 0x01,             /*     Report Count (1) */
+    0x81, 0x06,             /*     Input (Data, Var, Rel) */
+    0x05, 0x0c,             /*     Usage Page (Consumer) */
+    0x0a, 0x38, 0x02,       /*     Usage (AC Pan) */
+    0x15, 0x81,             /*     Logical Minimum (-127) */
+    0x25, 0x7f,             /*     Logical Maximum (127) */
+    0x75, 0x08,             /*     Report Size (8) */
+    0x95, 0x01,             /*     Report Count (1) */
+    0x81, 0x06,             /*     Input (Data, Var, Rel) */
+    0xc0,                   /*   End Collection */
+    0xc0                    /* End Collection */
 };
 static const uint8_t abs_device_desc[18] = {
     18, 1, 0, 2, 0, 0, 0, 64, 0x09, 0x12, 1, 0, 0, 1, 1, 2, 3, 1
@@ -387,11 +427,17 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
     } else if (type == 0xa1 && req == 1) { /* GET_REPORT: wValue is (type << 8) | report ID */
         if (x->slots[slot].dev == 0) src = x->state, len = 8;
         else if (x->slots[slot].dev == 2) {
-            if (value != 0x0100) return -1;
-            pthread_mutex_lock(&x->mu);
-            memcpy(tmp, x->abs_state, 5);
-            pthread_mutex_unlock(&x->mu);
-            src = tmp; len = 5;
+            int rtype = value >> 8, rid = value & 0xff;
+            if (rtype != 1) return -1;
+            if (rid == 1) {
+                pthread_mutex_lock(&x->mu);
+                memcpy(tmp, x->abs_state, 5);
+                pthread_mutex_unlock(&x->mu);
+                src = tmp; len = 5;
+            } else if (rid == 2) {
+                tmp[0] = 0x02; tmp[1] = 0; tmp[2] = 0;
+                src = tmp; len = 3;
+            } else return -1;
         }
         else {
             int rtype = value >> 8, rid = value & 0xff;
@@ -534,8 +580,10 @@ static void run_ep_in(HvXhci *x, int slot) {
             if (type != TRB_NORMAL) continue;
             uint64_t buf = (uint64_t)trb[1] << 32 | trb[0];
             uint32_t want = trb[2] & 0x1ffff;
-            uint32_t n = want < 5 ? want : 5;
-            wr(x, buf, x->abs_reports[x->abs_head % HV_XHCI_REPORTS], n);
+            const uint8_t *rep = x->abs_reports[x->abs_head % HV_XHCI_REPORTS];
+            uint32_t rlen = rep[0] == 2 ? 3 : 5;
+            uint32_t n = want < rlen ? want : rlen;
+            wr(x, buf, rep, n);
             x->abs_head++;
             transfer_event(x, at, n < want ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, dci);
         }
@@ -784,6 +832,7 @@ static void reset(HvXhci *x) {
     memset(x->abs_reports, 0, sizeof x->abs_reports);
     x->abs_head = x->abs_tail = 0;
     memset(x->abs_state, 0, sizeof x->abs_state);
+    x->abs_state[0] = 0x01;
     memset(x->state, 0, sizeof x->state);
     memset(x->tp_fingers, 0, sizeof x->tp_fingers);
     x->tp_button = 0;
@@ -1241,21 +1290,33 @@ void hv_xhci_touch_button(HvXhci *x, int down) {
 
 static void abs_enqueue(HvXhci *x, const uint8_t report[5]) {
     uint32_t tail = x->abs_tail;
-    if (tail != x->abs_head && x->abs_reports[(tail - 1) % HV_XHCI_REPORTS][0] == report[0]) {
-        memcpy(x->abs_reports[(tail - 1) % HV_XHCI_REPORTS], report, 5);
-    } else {
-        if (tail - x->abs_head == HV_XHCI_REPORTS) {
-            x->abs_head++;
+    if (report[0] == 1 && tail != x->abs_head) {
+        uint8_t *prev = x->abs_reports[(tail - 1) % HV_XHCI_REPORTS];
+        if (prev[0] == 1 && prev[1] == report[1]) {
+            memcpy(prev, report, 5);
+            memcpy(x->abs_state, report, 5);
+            return;
         }
-        memcpy(x->abs_reports[tail % HV_XHCI_REPORTS], report, 5);
-        __atomic_store_n(&x->abs_tail, tail + 1, __ATOMIC_RELEASE);
     }
-    memcpy(x->abs_state, report, 5);
+    if (tail - x->abs_head == HV_XHCI_REPORTS) {
+        x->abs_head++;
+    }
+    memcpy(x->abs_reports[tail % HV_XHCI_REPORTS], report, 5);
+    __atomic_store_n(&x->abs_tail, tail + 1, __ATOMIC_RELEASE);
+    if (report[0] == 1) memcpy(x->abs_state, report, 5);
 }
 
 int hv_xhci_absolute(HvXhci *x, int px, int py, unsigned buttons) {
     if (!x || (unsigned)px > 32767 || (unsigned)py > 32767) return 0;
-    uint8_t report[5] = {(uint8_t)(buttons & 7), (uint8_t)px, (uint8_t)(px >> 8), (uint8_t)py, (uint8_t)(py >> 8)};
+    uint16_t x12 = (uint16_t)(px >> 3);
+    uint16_t y12 = (uint16_t)(py >> 3);
+    uint8_t report[5] = {
+        0x01,
+        (uint8_t)(buttons & 7),
+        (uint8_t)(x12 & 0xff),
+        (uint8_t)(((x12 >> 8) & 0x0f) | ((y12 & 0x0f) << 4)),
+        (uint8_t)((y12 >> 4) & 0xff)
+    };
     pthread_mutex_lock(&x->mu);
     abs_enqueue(x, report);
     pthread_mutex_unlock(&x->mu);
@@ -1267,15 +1328,30 @@ void hv_xhci_absolute_cancel(HvXhci *x) {
     if (!x) return;
     int woke = 0;
     pthread_mutex_lock(&x->mu);
-    if (x->abs_state[0]) {
+    if (x->abs_state[0] == 0x01 && x->abs_state[1]) {
         uint8_t up[5];
         memcpy(up, x->abs_state, 5);
-        up[0] = 0;
+        up[1] = 0;
         abs_enqueue(x, up);
         woke = 1;
     }
     pthread_mutex_unlock(&x->mu);
     if (woke && x->m) hv_machine_wake(x->m);
+}
+
+void hv_xhci_scroll(HvXhci *x, int dx, int dy) {
+    if (!x || (!dx && !dy)) return;
+    pthread_mutex_lock(&x->mu);
+    while (dx || dy) {
+        int sx = dx > 127 ? 127 : dx < -127 ? -127 : dx;
+        int sy = dy > 127 ? 127 : dy < -127 ? -127 : dy;
+        uint8_t report[5] = {0x02, (uint8_t)(int8_t)sy, (uint8_t)(int8_t)sx, 0, 0};
+        abs_enqueue(x, report);
+        dx -= sx;
+        dy -= sy;
+    }
+    pthread_mutex_unlock(&x->mu);
+    if (x->m) hv_machine_wake(x->m);
 }
 
 void hv_xhci_poll(HvXhci *x) {

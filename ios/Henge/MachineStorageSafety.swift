@@ -53,7 +53,7 @@ private final class DriveDirectoryAccess: @unchecked Sendable {
 
     func duplicateDescriptor() throws -> Int32 {
         guard isAvailable else {
-            throw MachineStorageSafety.failure("外接 SSD 已變更或中斷連線，未執行清除。")
+            throw MachineStorageSafety.failure("External SSD changed or disconnected; cleanup aborted.")
         }
         let copy = dup(descriptor)
         guard copy >= 0 else { throw MachineStorageSafety.posixFailure() }
@@ -160,14 +160,14 @@ enum MachineStorageSafety {
         let identity = DirectoryIdentity(opened)
         if let expected {
             guard identity == expected, containsOnlyMachineEntries(fd) else {
-                throw failure("舊備份資料夾已變更，未執行清除。")
+                throw failure("Previous backup folder changed; cleanup aborted.")
             }
         }
         guard target?.isAvailable != false else {
-            throw failure("外接 SSD 已變更或中斷連線，未執行清除。")
+            throw failure("External SSD changed or disconnected; cleanup aborted.")
         }
         guard ownsMachine(fd, directoryName: directory.lastPathComponent) else {
-            throw failure("無法確認這個資料夾屬於 iPac，未刪除任何檔案。")
+            throw failure("Could not verify that this folder belongs to iDream; no files were deleted.")
         }
         for name in knownMachineEntries {
             var info = stat()
@@ -177,7 +177,7 @@ enum MachineStorageSafety {
             }
             let kind = info.st_mode & S_IFMT
             guard kind == S_IFREG || (name == "restore" && kind == S_IFDIR) else {
-                throw failure("「\(name)」不是預期的 iPac 檔案，未刪除任何檔案。")
+                throw failure("\"\(name)\" is not an expected iDream file; no files were deleted.")
             }
             if kind == S_IFDIR {
                 let child = openat(fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -195,7 +195,7 @@ enum MachineStorageSafety {
             }
             let kind = info.st_mode & S_IFMT
             guard kind == S_IFREG || (name == "restore" && kind == S_IFDIR) else {
-                throw failure("「\(name)」不是預期的 iPac 檔案，已停止清除以保護資料。")
+                throw failure("\"\(name)\" is not an expected iDream file; cleanup stopped to protect your data.")
             }
             bytes += try removeEntry(name, from: fd, info: info)
         }
@@ -220,7 +220,7 @@ enum MachineStorageSafety {
         let fd = try openDirectory(directory, within: approvedRoot, validating: target)
         defer { close(fd) }
         guard target?.isAvailable != false else {
-            throw failure("外接 SSD 已變更或中斷連線，未執行清除。")
+            throw failure("External SSD changed or disconnected; cleanup aborted.")
         }
         try validateTree(fd)
         var bytes: Int64 = 0
@@ -243,7 +243,7 @@ enum MachineStorageSafety {
         var info = stat()
         guard fstatat(fd, file.lastPathComponent, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw posixFailure() }
         guard info.st_mode & S_IFMT == S_IFREG else {
-            throw failure("清除目標不是一般檔案，未執行刪除。")
+            throw failure("Target to delete is not a regular file; deletion aborted.")
         }
         return try removeEntry(file.lastPathComponent, from: fd, info: info)
     }
@@ -263,7 +263,7 @@ enum MachineStorageSafety {
         let writes = flags & O_ACCMODE != O_RDONLY
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, !writes || info.st_nlink == 1 else {
             close(fd)
-            throw failure("檔案不是一般檔案或含有不安全的連結，未執行作業。")
+            throw failure("File is not a regular file or contains an unsafe link; operation aborted.")
         }
         if flags & O_TRUNC != 0, ftruncate(fd, 0) != 0 {
             close(fd)
@@ -286,12 +286,12 @@ enum MachineStorageSafety {
         validating target: ExternalDriveTarget? = nil
     ) throws {
         guard source.deletingLastPathComponent().standardizedFileURL == destination.deletingLastPathComponent().standardizedFileURL else {
-            throw failure("下載檔案只能在同一個已授權資料夾內完成搬移。")
+            throw failure("Downloaded files can only be finalized within the same authorized folder.")
         }
         let parent = try openDirectory(source.deletingLastPathComponent(), within: approvedRoot, validating: target)
         defer { close(parent) }
         guard isRegularFile(source.lastPathComponent, in: parent) else {
-            throw failure("下載檔案不是一般檔案，未執行搬移。")
+            throw failure("Downloaded file is not a regular file; move aborted.")
         }
         guard renameatx_np(parent, source.lastPathComponent, parent, destination.lastPathComponent, UInt32(RENAME_EXCL)) == 0 else {
             throw posixFailure()
@@ -310,7 +310,7 @@ enum MachineStorageSafety {
         validating target: ExternalDriveTarget? = nil
     ) throws {
         guard source.deletingLastPathComponent().standardizedFileURL == destination.deletingLastPathComponent().standardizedFileURL else {
-            throw failure("系統資料夾只能在同一個已授權目錄內完成搬移。")
+            throw failure("Machine folders can only be moved within the same authorized directory.")
         }
         let parent = try openDirectory(source.deletingLastPathComponent(), within: approvedRoot, validating: target)
         defer { close(parent) }
@@ -318,7 +318,7 @@ enum MachineStorageSafety {
         guard child >= 0 else { throw posixFailure() }
         defer { close(child) }
         guard ownsMachine(child, directoryName: source.lastPathComponent) else {
-            throw failure("無法確認來源資料夾屬於 iPac，未執行搬移。")
+            throw failure("Could not verify that the source folder belongs to iDream; move aborted.")
         }
         guard renameatx_np(parent, source.lastPathComponent, parent, destination.lastPathComponent, UInt32(RENAME_EXCL)) == 0 else {
             throw posixFailure()
@@ -339,7 +339,7 @@ enum MachineStorageSafety {
     ) throws -> DirectoryIdentity? {
         guard source.standardizedFileURL != destination.standardizedFileURL,
               source.deletingLastPathComponent().standardizedFileURL == destination.deletingLastPathComponent().standardizedFileURL else {
-            throw failure("匯出來源與目的必須是同一個已授權目錄內的不同資料夾。")
+            throw failure("Export source and destination must be different folders within the same authorized directory.")
         }
         let parent = try openDirectory(source.deletingLastPathComponent(), within: approvedRoot, validating: target)
         defer { close(parent) }
@@ -357,7 +357,7 @@ enum MachineStorageSafety {
               isRegularFile("installed", in: child),
               !(try names(in: child)).contains(".installing"),
               containsOnlyMachineEntries(child) else {
-            throw failure("新匯出尚未完整或含有未知檔案，既有備份已保留。")
+            throw failure("New export is incomplete or contains unknown files; existing backup was kept.")
         }
 
         var destinationInfo = stat()
@@ -365,7 +365,7 @@ enum MachineStorageSafety {
         var flags = UInt32(RENAME_EXCL)
         if fstatat(parent, destinationName, &destinationInfo, AT_SYMLINK_NOFOLLOW) == 0 {
             guard destinationInfo.st_mode & S_IFMT == S_IFDIR else {
-                throw failure("匯出目的不是一般資料夾，未覆寫既有資料。")
+                throw failure("Export destination is not a regular folder; existing data was not overwritten.")
             }
             let previous = openat(parent, destinationName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             guard previous >= 0 else { throw posixFailure() }
@@ -378,7 +378,7 @@ enum MachineStorageSafety {
                   identityECID(previous) == ecid,
                   ownsMachine(previous, directoryName: destinationName),
                   containsOnlyMachineEntries(previous) else {
-                throw failure("匯出目的已變更、含有未知檔案或其他系統，未覆寫既有資料。")
+                throw failure("Export destination changed, contains unknown files, or belongs to another virtual Mac; existing data was not overwritten.")
             }
             backupIdentity = previousIdentity
             flags = UInt32(RENAME_SWAP)
@@ -389,15 +389,15 @@ enum MachineStorageSafety {
         guard matchesDirectory(sourceName, in: parent, identity: sourceIdentity),
               backupIdentity.map({ matchesDirectory(destinationName, in: parent, identity: $0) }) ?? true,
               target?.isAvailable != false else {
-            throw failure("匯出資料夾或外接 SSD 已變更，既有備份已保留。")
+            throw failure("Export folder or external SSD changed; existing backup was kept.")
         }
         guard renameOperation(parent, sourceName, parent, destinationName, flags) == 0 else {
             let error = posixFailure()
-            throw failure("無法安全完成匯出搬移（\(error.localizedDescription)）。既有備份未刪除；新匯出保留在「\(sourceName)」，可稍後重試或取出。")
+            throw failure("Could not safely finalize export move (\(error.localizedDescription)). Existing backup was not deleted; the new export remains at \"\(sourceName)\" and can be retried or retrieved later.")
         }
         guard matchesDirectory(destinationName, in: parent, identity: sourceIdentity),
               backupIdentity.map({ matchesDirectory(sourceName, in: parent, identity: $0) }) ?? true else {
-            throw failure("匯出搬移後資料夾已變更，已保留所有資料，未清除備份。")
+            throw failure("Folder changed after export move; all data was kept and backup was not removed.")
         }
         return backupIdentity
     }
@@ -410,7 +410,7 @@ enum MachineStorageSafety {
         let fd = try openDirectory(directory, within: approvedRoot, validating: target)
         defer { close(fd) }
         guard target?.isAvailable != false else {
-            throw failure("外接 SSD 已變更或中斷連線，未執行清除。")
+            throw failure("External SSD changed or disconnected; cleanup aborted.")
         }
         let entries = try names(in: fd)
         for name in entries where name.hasPrefix("restore-") && UUID(uuidString: String(name.dropFirst(8))) != nil {
@@ -457,7 +457,7 @@ enum MachineStorageSafety {
         let rootPath = approvedRoot.standardizedFileURL.path
         let directoryPath = directory.standardizedFileURL.path
         guard directoryPath == rootPath || directoryPath.hasPrefix(rootPath + "/") else {
-            throw failure("資料夾已超出已授權範圍，未執行檔案作業。")
+            throw failure("Folder is outside the authorized scope; file operation aborted.")
         }
         let relative = directoryPath == rootPath ? "" : String(directoryPath.dropFirst(rootPath.count + 1))
         return relative.split(separator: "/").map(String.init)
@@ -473,7 +473,7 @@ enum MachineStorageSafety {
         let rootPath = approvedRoot.standardizedFileURL.path
         var rootInfo = stat()
         guard lstat(rootPath, &rootInfo) == 0, rootInfo.st_mode & S_IFMT == S_IFDIR else {
-            throw failure("資料夾無法存取，或包含不安全的符號連結。")
+            throw failure("Folder is inaccessible or contains an unsafe symbolic link.")
         }
         let rootCanonical = approvedRoot.resolvingSymlinksInPath().standardizedFileURL.path
         let current = open(rootCanonical, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -492,13 +492,13 @@ enum MachineStorageSafety {
             let next = openat(current, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             close(current)
             guard next >= 0 else {
-                throw failure("資料夾無法存取，或包含不安全的符號連結。")
+                throw failure("Folder is inaccessible or contains an unsafe symbolic link.")
             }
             current = next
             var info = stat()
             guard fstat(current, &info) == 0, info.st_dev == rootInfo.st_dev else {
                 close(current)
-                throw failure("資料夾已移至另一個磁碟，未執行檔案作業。")
+                throw failure("Folder moved to another volume; file operation aborted.")
             }
         }
         return current
@@ -565,7 +565,7 @@ enum MachineStorageSafety {
     private static func removeEntry(_ name: String, from fd: Int32, info: stat) throws -> Int64 {
         let kind = info.st_mode & S_IFMT
         guard kind == S_IFREG || kind == S_IFDIR else {
-            throw failure("清除範圍包含符號連結或未知檔案，已停止作業。")
+            throw failure("Cleanup scope contains a symbolic link or unknown file; operation stopped.")
         }
         if kind == S_IFDIR {
             let child = openat(fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -573,7 +573,7 @@ enum MachineStorageSafety {
             defer { close(child) }
             var opened = stat()
             guard fstat(child, &opened) == 0, opened.st_dev == info.st_dev, opened.st_ino == info.st_ino else {
-                throw failure("清除目標已變更，已停止作業。")
+                throw failure("Cleanup target changed; operation stopped.")
             }
             var bytes: Int64 = 0
             for item in try names(in: child) {
@@ -584,7 +584,7 @@ enum MachineStorageSafety {
             var current = stat()
             guard fstatat(fd, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
                   current.st_dev == opened.st_dev, current.st_ino == opened.st_ino else {
-                throw failure("清除目標已變更，已停止作業。")
+                throw failure("Cleanup target changed; operation stopped.")
             }
             guard unlinkat(fd, name, AT_REMOVEDIR) == 0 else { throw posixFailure() }
             return bytes
@@ -600,11 +600,11 @@ enum MachineStorageSafety {
             var info = stat()
             guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw posixFailure() }
             guard info.st_dev == rootInfo.st_dev else {
-                throw failure("清除範圍包含其他磁碟，未刪除任何檔案。")
+                throw failure("Cleanup scope spans another volume; no files were deleted.")
             }
             let kind = info.st_mode & S_IFMT
             guard kind == S_IFREG || kind == S_IFDIR else {
-                throw failure("清除範圍包含符號連結或未知檔案，未刪除任何檔案。")
+                throw failure("Cleanup scope contains a symbolic link or unknown file; no files were deleted.")
             }
             if kind == S_IFDIR {
                 let child = openat(fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)

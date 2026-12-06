@@ -29,8 +29,8 @@ import UserNotifications
 @MainActor final class OnDevicePairing: ObservableObject {
     static let shared = OnDevicePairing()
 
-    /// Shown on the iPhone as "Pair with Henge"; the host identifier is derived from it.
-    static let hostName = "Henge"
+    /// Shown on the iPhone as "Pair with iDream"; the host identifier is derived from it.
+    static let hostName = "iDream"
     static let timeout: TimeInterval = 300
 
     enum Phase: Equatable {
@@ -79,7 +79,7 @@ import UserNotifications
         guard Self.isSupported, !active, session == nil else { return }
         var error: UnsafeMutablePointer<CChar>?
         guard let session = husk_rppairing_new(Self.hostName, &error) else {
-            fail(Self.take(error) ?? "Henge 無法開啟本機配對連接埠。")
+            fail(Self.take(error) ?? "iDream could not open the local pairing port.")
             return
         }
         self.session = session
@@ -95,7 +95,7 @@ import UserNotifications
         beginBackground()
         deadline = Timer.scheduledTimer(withTimeInterval: Self.timeout, repeats: false) { _ in
             MainActor.assumeIsolated {
-                OnDevicePairing.shared.cancel(reason: "配對已逾時。請準備前往「設定」配對時再試一次。")
+                OnDevicePairing.shared.cancel(reason: "Pairing timed out. Try again when you are ready to pair in Settings.")
             }
         }
 
@@ -140,12 +140,12 @@ import UserNotifications
         log("code shown")
         #if compiler(>=6.2)
         if #available(iOS 26.0, *), let task = continued as? BGContinuedProcessingTask {
-            task.updateTitle("配對碼 \(pin)", subtitle: "請在此 \(Self.deviceKind) 輸入此驗證碼以與 Henge 配對")
+            task.updateTitle("Pairing Code \(pin)", subtitle: "Enter this code on this \(Self.deviceKind) to pair with iDream")
             task.progress.completedUnitCount = 1
         }
         #endif
         if UIApplication.shared.applicationState != .active {
-            notify("Henge 配對碼：\(pin)", body: "請在您的 \(Self.deviceKind) 輸入此驗證碼以完成配對。")
+            notify("iDream Pairing Code: \(pin)", body: "Enter this code on your \(Self.deviceKind) to complete pairing.")
         }
     }
 
@@ -160,19 +160,19 @@ import UserNotifications
             do {
                 guard let data else { throw NSError(domain: "HengeJIT", code: 20) }
                 try JITCoordinator.shared.storeOnDevicePairing(data)
-                phase = .paired(device: device ?? "此 \(Self.deviceKind)")
+                phase = .paired(device: device ?? "This \(Self.deviceKind)")
                 log("paired")
                 if UIApplication.shared.applicationState != .active {
-                    notify("已與 Henge 完成配對", body: "請返回 Henge 完成 JIT 設定。")
+                    notify("Paired with iDream", body: "Return to iDream to finish JIT setup.")
                 }
                 endBackground(success: true)
             } catch {
-                fail("配對已完成，但 Henge 無法儲存配對檔案。")
+                fail("Pairing succeeded, but iDream could not save the pairing file.")
             }
         case 2:
             endBackground(success: false)
         default:
-            fail(message.map { "配對失敗：\($0)" } ?? "配對失敗，請重試。")
+            fail(message.map { "Pairing failed: \($0)" } ?? "Pairing failed. Please try again.")
         }
     }
 
@@ -224,8 +224,8 @@ import UserNotifications
         guard active else { return }
         log("advertising failed error=\(error)")
         fail(error == DNSServiceErrorType(kDNSServiceErr_PolicyDenied)
-             ? "Henge 需要區域網路權限才能配對。請前往「設定 › App › Henge」允許區域網路後再試一次。"
-             : "Henge 無法在區域網路發佈配對服務，請確認已開啟 Wi-Fi 後再試一次。")
+             ? "iDream needs Local Network access to pair. Go to Settings › Apps › iDream, allow Local Network, and try again."
+             : "iDream could not advertise the pairing service on the local network. Make sure Wi-Fi is turned on and try again.")
     }
 
     private func stopAdvertising() {
@@ -243,11 +243,11 @@ import UserNotifications
     }
 
     private func beginBackground() {
-        grace = UIApplication.shared.beginBackgroundTask(withName: "Henge pairing") {
+        grace = UIApplication.shared.beginBackgroundTask(withName: "iDream pairing") {
             MainActor.assumeIsolated {
                 let pairing = OnDevicePairing.shared
                 if pairing.continued == nil && pairing.active {
-                    pairing.cancel(reason: "iOS 在配對完成前暫停了背景中的 Henge。請再試一次，並立即切換至「設定」進行配對。")
+                    pairing.cancel(reason: "iOS suspended iDream in the background before pairing finished. Try again and switch to Settings right away to pair.")
                 }
                 pairing.endGrace()
             }
@@ -271,8 +271,8 @@ import UserNotifications
             guard ok else { log("register refused"); backgroundLimited = true; return }
             registered = identifier
         }
-        let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: "正在與 Henge 配對",
-                                                       subtitle: "設定 › 隱私權與安全性 › 開發者模式")
+        let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: "Pairing with iDream",
+                                                       subtitle: "Settings › Privacy & Security › Developer Mode")
         request.strategy = .fail
         do {
             try BGTaskScheduler.shared.submit(request)
@@ -289,13 +289,13 @@ import UserNotifications
         continued = task
         task.progress.totalUnitCount = 2
         if case .pin(let pin) = phase {
-            task.updateTitle("配對碼 \(pin)", subtitle: "請在此 \(Self.deviceKind) 輸入此驗證碼以與 Henge 配對")
+            task.updateTitle("Pairing Code \(pin)", subtitle: "Enter this code on this \(Self.deviceKind) to pair with iDream")
             task.progress.completedUnitCount = 1
         }
         task.expirationHandler = {
             DispatchQueue.main.async {
                 OnDevicePairing.shared.continued = nil
-                OnDevicePairing.shared.cancel(reason: "iOS 在背景中止了配對作業，請再試一次。")
+                OnDevicePairing.shared.cancel(reason: "iOS stopped the pairing task in the background. Please try again.")
             }
         }
         log("continued-processing running")

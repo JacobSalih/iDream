@@ -48,11 +48,11 @@ final class SillTouchEngine {
     static let sensorH: Int32 = 5206
     static let holdDelay: TimeInterval = 0.42
     static let fourFingerHoldDelay: TimeInterval = 0.45
-    static let tapMaxDuration: TimeInterval = 0.34
+    static let tapMaxDuration: TimeInterval = 0.36
     static let doubleTapMaxInterval: TimeInterval = 0.40
-    static let doubleTapRadius: CGFloat = 28.0
-    static let oneFingerTapTravel: CGFloat = 22.0
-    static let twoFingerTapTravel: CGFloat = 26.0
+    static let doubleTapRadius: CGFloat = 32.0
+    static let oneFingerTapTravel: CGFloat = 28.0
+    static let twoFingerTapTravel: CGFloat = 34.0
     static let fourFingerMaxDuration: TimeInterval = 0.75
     static let fourFingerMaxTravel: CGFloat = 64.0
     static let threeFingerDragSlop: CGFloat = 5.0
@@ -63,6 +63,7 @@ final class SillTouchEngine {
         let id: Int32
         var downPoint: CGPoint
         var lastPoint: CGPoint
+        var anchorSensor: (x: Double, y: Double)
         var hidDown: Bool
     }
 
@@ -106,15 +107,35 @@ final class SillTouchEngine {
     var activeFingerCount: Int { fingers.count }
 
     /// Uniformly maps view points onto the Magic Trackpad 2 sensor centered in bounds.
-    static func sensorPoint(location p: CGPoint, in size: CGSize) -> (x: Int32, y: Int32) {
+    static func rawSensorPoint(location p: CGPoint, in size: CGSize) -> (x: Double, y: Double) {
         let w = max(Double(size.width), 1.0)
         let h = max(Double(size.height), 1.0)
         let scale = min(Double(sensorW) / w, Double(sensorH) / h)
         let x = (Double(p.x) - w / 2.0) * scale + Double(sensorW) / 2.0
         let y = (Double(p.y) - h / 2.0) * scale + Double(sensorH) / 2.0
         return (
-            Int32(min(max(x, 0.0), Double(sensorW))),
-            Int32(min(max(y, 0.0), Double(sensorH)))
+            min(max(x, 0.0), Double(sensorW)),
+            min(max(y, 0.0), Double(sensorH))
+        )
+    }
+
+    static func sensorPoint(location p: CGPoint, in size: CGSize) -> (x: Int32, y: Int32) {
+        let raw = rawSensorPoint(location: p, in: size)
+        return (Int32(raw.x.rounded()), Int32(raw.y.rounded()))
+    }
+
+    private static func scaledSensorPoint(
+        location p: CGPoint,
+        anchor: (x: Double, y: Double),
+        gain: Double,
+        in size: CGSize
+    ) -> (x: Int32, y: Int32) {
+        let raw = rawSensorPoint(location: p, in: size)
+        let sx = anchor.x + (raw.x - anchor.x) * gain
+        let sy = anchor.y + (raw.y - anchor.y) * gain
+        return (
+            Int32(min(max(sx, 0.0), Double(sensorW)).rounded()),
+            Int32(min(max(sy, 0.0), Double(sensorH)).rounded())
         )
     }
 
@@ -177,11 +198,11 @@ final class SillTouchEngine {
         for sample in uniqueNew {
             guard let id = freeIds.min() else { break }
             freeIds.remove(id)
-            fingers.append(Finger(token: sample.token, id: id, downPoint: sample.location, lastPoint: sample.location, hidDown: emitHidDown))
+            let anchor = Self.rawSensorPoint(location: sample.location, in: viewSize)
+            fingers.append(Finger(token: sample.token, id: id, downPoint: sample.location, lastPoint: sample.location, anchorSensor: anchor, hidDown: emitHidDown))
             if emitHidDown {
                 trackpadHidCommitted = true
-                let pt = Self.sensorPoint(location: sample.location, in: viewSize)
-                actions.append(.hidTouch(id: id, phase: 0, x: pt.x, y: pt.y, tsMs: Self.ms(sample.timestamp)))
+                actions.append(.hidTouch(id: id, phase: 0, x: Int32(anchor.x.rounded()), y: Int32(anchor.y.rounded()), tsMs: Self.ms(sample.timestamp)))
             }
         }
         mostFingers = max(mostFingers, fingers.count)
@@ -309,16 +330,24 @@ final class SillTouchEngine {
                 trackpadHidCommitted = true
                 for idx in fingers.indices where !fingers[idx].hidDown {
                     fingers[idx].hidDown = true
-                    let pt = Self.sensorPoint(location: fingers[idx].lastPoint, in: viewSize)
-                    actions.append(.hidTouch(id: fingers[idx].id, phase: 0, x: pt.x, y: pt.y, tsMs: tsMs))
+                    let anchor = Self.rawSensorPoint(location: fingers[idx].lastPoint, in: viewSize)
+                    fingers[idx].anchorSensor = anchor
+                    actions.append(.hidTouch(id: fingers[idx].id, phase: 0, x: Int32(anchor.x.rounded()), y: Int32(anchor.y.rounded()), tsMs: tsMs))
                     hidMoved = true
                 }
             }
 
             if !threeFingerTracking && trackpadHidCommitted {
+                // Boost single-finger cursor travel on the touchscreen while keeping 2-finger scroll scale untouched.
+                let singleFingerGain = (fingers.count == 1) ? min(max(pointerSpeed, 0.4), 3.0) * 1.85 : 1.0
                 for sample in samples {
                     guard let idx = fingers.firstIndex(where: { $0.token == sample.token }), fingers[idx].hidDown else { continue }
-                    let pt = Self.sensorPoint(location: fingers[idx].lastPoint, in: viewSize)
+                    let pt = Self.scaledSensorPoint(
+                        location: fingers[idx].lastPoint,
+                        anchor: fingers[idx].anchorSensor,
+                        gain: singleFingerGain,
+                        in: viewSize
+                    )
                     actions.append(.hidTouch(id: fingers[idx].id, phase: 1, x: pt.x, y: pt.y, tsMs: tsMs))
                     hidMoved = true
                 }
@@ -430,6 +459,7 @@ final class SillTouchEngine {
             trackpadHidCommitted = true
             fingers[idx].hidDown = true
             let pt = (x: Int32(Self.sensorW / 2), y: Int32(Self.sensorH / 2))
+            fingers[idx].anchorSensor = (Double(pt.x), Double(pt.y))
             let tsMs = Self.ms(ProcessInfo.processInfo.systemUptime)
             actions.append(.hidTouch(id: fingers[idx].id, phase: 0, x: pt.x, y: pt.y, tsMs: tsMs))
             actions.append(.hidTouchFrame(tsMs: tsMs))

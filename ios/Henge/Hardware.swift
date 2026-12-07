@@ -211,40 +211,23 @@ final class HardwareMouse {
     static let reverseKey = "henge.mouse.reverse"
     static let scrollSpeedKey = "henge.mouse.scrollSpeed"
 
-    private struct PendingMove {
-        let time: CFTimeInterval
-        let dx: Float
-        let dy: Float
-    }
-
-    private struct SentMove {
-        let time: CFTimeInterval
-        let dx: Int32
-        let dy: Int32
-    }
-
     private var session = PhysicalMouseSession()
     private var observers: [NSObjectProtocol] = []
     private var mice: [GCMouse] = []
     private var buttons = PhysicalMouseButtons(swapsRightAndMiddle: false)
+    private var movesLogged = 0
     private var buttonsLogged = 0
     private var restX: Float = 0, restY: Float = 0
-    private var smoothX: Float = 0, smoothY: Float = 0
     private var speed: Float = 1
-    private var scrollsLogged = 0 // the first few, to see what a device's raw values look like
+    private var scrollsLogged = 0
     private var lastScrollX: Float = 0, lastScrollY: Float = 0
     private var scrollRestX: Float = 0, scrollRestY: Float = 0
     private var lastScrollTime: CFTimeInterval = 0
     private var lastMoveTime: CFTimeInterval = 0
     private var lastButtonDownTime: CFTimeInterval = 0
     private var lastButtonUpTime: CFTimeInterval = 0
-    private var activeButtons: Set<Int32> = []
-    private var dragTravelWhilePressed: Float = 0
     private var postClickTravel: Float = 0
     private var suppressedDuplicateLeft = false
-    private var pendingMoves: [PendingMove] = []
-    private var recentSentMoves: [SentMove] = []
-    private var drainTimer: Timer?
     private var pendingReleaseTimers: [Int32: Timer] = [:]
 
     func start(scrollSpeed: Double) {
@@ -254,6 +237,7 @@ final class HardwareMouse {
         releaseButtons()
         let swapButtons = defaults.bool(forKey: PhysicalMouseButtons.swapKey)
         buttons = PhysicalMouseButtons(swapsRightAndMiddle: swapButtons)
+        movesLogged = 0
         buttonsLogged = 0
         HengeLog.log("input", "physical mouse: swap right/middle \(swapButtons ? "on" : "off")")
         lastScrollX = 0
@@ -264,8 +248,6 @@ final class HardwareMouse {
         lastMoveTime = 0
         lastButtonDownTime = 0
         lastButtonUpTime = 0
-        activeButtons.removeAll()
-        dragTravelWhilePressed = 0
         postClickTravel = 0
         suppressedDuplicateLeft = false
         discardPendingMoves()
@@ -279,7 +261,6 @@ final class HardwareMouse {
             self.mice.removeAll { $0 === mouse }
         })
         observers.append(NotificationCenter.default.addObserver(forName: UIPointerLockState.didChangeNotification, object: nil, queue: .main) { note in
-            // The scene comes in the user info: the notification's object isn't it.
             let scene = note.userInfo?[UIPointerLockState.sceneUserInfoKey] as? UIScene
             let locked = scene?.pointerLockState?.isLocked ?? false
             HengeLog.log("input", "pointer lock: \(locked ? "on" : "off")")
@@ -314,91 +295,18 @@ final class HardwareMouse {
     func releaseButtons() {
         for timer in pendingReleaseTimers.values { timer.invalidate() }
         pendingReleaseTimers.removeAll()
-        activeButtons.removeAll()
-        dragTravelWhilePressed = 0
         suppressedDuplicateLeft = false
         for button in buttons.releaseAll() { henge_vm_mouse_button(button, 0) }
     }
 
     func discardPendingMoves() {
-        drainTimer?.invalidate()
-        drainTimer = nil
-        pendingMoves.removeAll(keepingCapacity: true)
         restX = 0
         restY = 0
-        smoothX = 0
-        smoothY = 0
-    }
-
-    private func commitDelta(_ dx: Float, _ dy: Float, now: CFTimeInterval) {
-        // Velocity-adaptive EMA + perpendicular micro-wobble damping so straight swipes
-        // stay straight without waves while fast sweeps stop immediately without float.
-        let mag = hypot(dx, dy)
-        let alpha: Float = mag >= 10.0 ? 0.72 : 0.42
-        smoothX = smoothX * (1.0 - alpha) + dx * alpha
-        smoothY = smoothY * (1.0 - alpha) + dy * alpha
-
-        var fx = smoothX
-        var fy = smoothY
-        if abs(fy) > 2.8 * abs(fx) && abs(fx) < 1.25 {
-            fx *= 0.18
-        } else if abs(fx) > 2.8 * abs(fy) && abs(fy) < 1.25 {
-            fy *= 0.18
-        }
-
-        let effectiveSpeed = speed * 0.84
-        restX += fx * effectiveSpeed
-        restY -= fy * effectiveSpeed
-        let x = restX.rounded(), y = restY.rounded()
-        guard x != 0 || y != 0 else { return }
-        restX -= x
-        restY -= y
-        let ix = Int32(x)
-        let iy = Int32(y)
-        recentSentMoves.append(SentMove(time: now, dx: ix, dy: iy))
-        recentSentMoves.removeAll { (now - $0.time) > 0.11 }
-        henge_vm_mouse_move(ix, iy)
-    }
-
-    private func drainPendingMoves(flushAll: Bool, now: CFTimeInterval = CACurrentMediaTime()) {
-        drainTimer?.invalidate()
-        drainTimer = nil
-
-        guard !pendingMoves.isEmpty else { return }
-        let holdWindow: CFTimeInterval = 0.045
-        var sumX: Float = 0
-        var sumY: Float = 0
-        var consumed = 0
-
-        for item in pendingMoves {
-            if flushAll || (now - item.time) >= holdWindow {
-                sumX += item.dx
-                sumY += item.dy
-                consumed += 1
-            } else {
-                break
-            }
-        }
-
-        if consumed > 0 {
-            pendingMoves.removeFirst(consumed)
-            commitDelta(sumX, sumY, now: now)
-        }
-
-        if let next = pendingMoves.first {
-            let delay = max(0.002, holdWindow - (now - next.time))
-            let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
-                self?.drainPendingMoves(flushAll: false)
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            drainTimer = timer
-        }
     }
 
     private func attach(_ mouse: GCMouse) {
         guard let input = mouse.mouseInput, !mice.contains(where: { $0 === mouse }) else { return }
         mice.append(mouse)
-        // Serialize GameController callbacks with session and SwiftUI settings changes.
         mouse.handlerQueue = .main
         HengeLog.log("input", "mouse: \(mouse.vendorName ?? "?"), right button \(input.rightButton != nil), middle \(input.middleButton != nil)")
         input.mouseMovedHandler = { [weak self] _, dx, dy in self?.moved(dx, dy) }
@@ -408,57 +316,38 @@ final class HardwareMouse {
         input.scroll.valueChangedHandler = { [weak self] _, xValue, yValue in self?.scrolled(xValue, yValue) }
     }
 
-    /// GameController's Y runs upward. What doesn't make a whole step yet waits for the next move.
+    /// GameController's Y runs upward. Deliver deltas directly without buffering or smoothing lag.
     private func moved(_ dx: Float, _ dy: Float) {
         let now = CACurrentMediaTime()
-        let dist = hypot(dx, dy)
-
-        if now - lastMoveTime > 0.085 {
-            smoothX = dx
-            smoothY = dy
-        }
+        let dtMs = lastMoveTime > 0 ? Int(((now - lastMoveTime) * 1000.0).rounded()) : -1
         lastMoveTime = now
+        postClickTravel += hypot(dx, dy)
 
-        // Suppress press-down roll during the first 190ms of a click unless clearly dragging.
-        if !activeButtons.isEmpty {
-            discardPendingMoves()
-            dragTravelWhilePressed += dist
-            if dragTravelWhilePressed < 16.0 && (now - lastButtonDownTime) < 0.19 {
-                return
-            }
-            commitDelta(dx, dy, now: now)
-            return
+        if Self.traceInput && movesLogged < 300 {
+            movesLogged += 1
+            HengeLog.log("input", String(format: "gcmouse move: dx=%.3f dy=%.3f dt=%dms", dx, dy, dtMs))
         }
 
-        postClickTravel += dist
-
-        // Freeze cursor for 140ms after button up against small finger lift/re-tap jitter (double-clicks).
-        if now - lastButtonUpTime < 0.14 && dist < 14.0 {
-            return
-        }
-
-        // Unconditional 45ms FIFO delay line for aiming/clicking; fast swipes (>=22 units) flush immediately.
-        pendingMoves.append(PendingMove(time: now, dx: dx, dy: dy))
-        var queuedX: Float = 0
-        var queuedY: Float = 0
-        for m in pendingMoves {
-            queuedX += m.dx
-            queuedY += m.dy
-        }
-        if hypot(queuedX, queuedY) >= 22.0 {
-            drainPendingMoves(flushAll: true, now: now)
-        } else {
-            drainPendingMoves(flushAll: false, now: now)
-        }
+        let effectiveSpeed = speed * 0.85
+        restX += dx * effectiveSpeed
+        restY -= dy * effectiveSpeed
+        let x = restX.rounded(), y = restY.rounded()
+        guard x != 0 || y != 0 else { return }
+        restX -= x
+        restY -= y
+        henge_vm_mouse_move(Int32(x), Int32(y))
     }
 
     private func button(_ physicalButton: Int32, _ pressed: Bool) {
         guard let guestButton = buttons.event(physicalButton, pressed: pressed) else { return }
         let now = CACurrentMediaTime()
-        if Self.traceInput && buttonsLogged < 32 {
+        let sinceMoveMs = lastMoveTime > 0 ? Int(((now - lastMoveTime) * 1000.0).rounded()) : -1
+
+        if Self.traceInput && buttonsLogged < 120 {
             buttonsLogged += 1
-            HengeLog.log("input", "physical mouse button: raw=\(physicalButton) guest=\(guestButton) \(pressed ? "down" : "up")")
+            HengeLog.log("input", "gcmouse button: raw=\(physicalButton) guest=\(guestButton) \(pressed ? "down" : "up") sinceMove=\(sinceMoveMs)ms")
         }
+
         if pressed {
             // Suppress duplicate tap-click emitted by iPadOS within 95ms of a physical Magic Keyboard trackpad click.
             if guestButton == 0 && (pendingReleaseTimers[0] != nil || ((now - lastButtonUpTime) < 0.095 && postClickTravel < 10.0)) {
@@ -466,25 +355,10 @@ final class HardwareMouse {
                 return
             }
             discardPendingMoves()
-
-            // Snap back small pre-click finger squish (<= 14px in last 95ms) right before clicking.
-            var undoX: Int32 = 0
-            var undoY: Int32 = 0
-            for item in recentSentMoves where (now - item.time) <= 0.095 {
-                undoX += item.dx
-                undoY += item.dy
-            }
-            recentSentMoves.removeAll(keepingCapacity: true)
-            if (undoX != 0 || undoY != 0) && hypot(Float(undoX), Float(undoY)) <= 14.0 {
-                henge_vm_mouse_move(-undoX, -undoY)
-            }
-
             if let timer = pendingReleaseTimers.removeValue(forKey: guestButton) {
                 timer.invalidate()
                 henge_vm_mouse_button(guestButton, 0)
             }
-            activeButtons.insert(guestButton)
-            dragTravelWhilePressed = 0
             lastButtonDownTime = now
             henge_vm_mouse_button(guestButton, 1)
         } else {
@@ -492,11 +366,9 @@ final class HardwareMouse {
                 suppressedDuplicateLeft = false
                 return
             }
-            activeButtons.remove(guestButton)
             lastButtonUpTime = now
             postClickTravel = 0
             discardPendingMoves()
-            recentSentMoves.removeAll(keepingCapacity: true)
             let elapsed = now - lastButtonDownTime
             let minPulse: CFTimeInterval = 0.018
             if elapsed < minPulse {

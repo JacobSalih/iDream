@@ -223,13 +223,13 @@ final class HardwareMouse {
     private var buttons = PhysicalMouseButtons(swapsRightAndMiddle: false)
     private var buttonsLogged = 0
     private var restX: Float = 0, restY: Float = 0
-    private var smoothX: Float = 0, smoothY: Float = 0
     private var speed: Float = 1
     private var scrollsLogged = 0 // the first few, to see what a device's raw values look like
     private var lastScrollX: Float = 0, lastScrollY: Float = 0
     private var scrollRestX: Float = 0, scrollRestY: Float = 0
     private var lastScrollTime: CFTimeInterval = 0
     private var lastMoveTime: CFTimeInterval = 0
+    private var strokeStartTime: CFTimeInterval = 0
     private var lastButtonDownTime: CFTimeInterval = 0
     private var lastButtonUpTime: CFTimeInterval = 0
     private var activeButtons: Set<Int32> = []
@@ -255,6 +255,7 @@ final class HardwareMouse {
         scrollRestY = 0
         lastScrollTime = 0
         lastMoveTime = 0
+        strokeStartTime = 0
         lastButtonDownTime = 0
         lastButtonUpTime = 0
         activeButtons.removeAll()
@@ -319,8 +320,6 @@ final class HardwareMouse {
         pendingMoves.removeAll(keepingCapacity: true)
         restX = 0
         restY = 0
-        smoothX = 0
-        smoothY = 0
     }
 
     private func attach(_ mouse: GCMouse) {
@@ -337,21 +336,11 @@ final class HardwareMouse {
     }
 
     private func commitDelta(_ dx: Float, _ dy: Float) {
-        // Gentle 2-frame EMA + perpendicular micro-wobble damping so straight swipes stay straight
-        // without adding a second non-linear acceleration curve on top of iPadOS GCMouse.
-        smoothX = smoothX * 0.35 + dx * 0.65
-        smoothY = smoothY * 0.35 + dy * 0.65
-
-        var fx = smoothX
-        var fy = smoothY
-        if abs(fy) > 3.5 * abs(fx) && abs(fx) < 0.65 {
-            fx *= 0.25
-        } else if abs(fx) > 3.5 * abs(fy) && abs(fy) < 0.65 {
-            fy *= 0.25
-        }
-
-        restX += fx * speed
-        restY -= fy * speed
+        // Direct 1:1 forwarding without EMA lag so the cursor stops immediately with zero float,
+        // scaled slightly (0.78) to offset double acceleration between iPadOS GCMouse and macOS virtio-mouse.
+        let effectiveSpeed = speed * 0.78
+        restX += dx * effectiveSpeed
+        restY -= dy * effectiveSpeed
         let x = restX.rounded(), y = restY.rounded()
         guard x != 0 || y != 0 else { return }
         restX -= x
@@ -364,7 +353,7 @@ final class HardwareMouse {
         drainTimer = nil
 
         guard !pendingMoves.isEmpty else { return }
-        let holdWindow: CFTimeInterval = 0.024
+        let holdWindow: CFTimeInterval = 0.058
         var sumX: Float = 0
         var sumY: Float = 0
         var consumed = 0
@@ -399,18 +388,16 @@ final class HardwareMouse {
         let now = CACurrentMediaTime()
         let dist = hypot(dx, dy)
 
-        // Reset EMA when starting a fresh stroke after a pause.
-        if now - lastMoveTime > 0.08 {
-            smoothX = dx
-            smoothY = dy
+        if now - lastMoveTime > 0.095 {
+            strokeStartTime = now
         }
         lastMoveTime = now
 
-        // Suppress tiny press-down roll during the first 140ms of a click unless clearly dragging.
+        // Suppress press-down roll during the first 180ms of a click unless clearly dragging.
         if !activeButtons.isEmpty {
             discardPendingMoves()
             dragTravelWhilePressed += dist
-            if dragTravelWhilePressed < 8.5 && (now - lastButtonDownTime) < 0.14 {
+            if dragTravelWhilePressed < 14.0 && (now - lastButtonDownTime) < 0.18 {
                 return
             }
             commitDelta(dx, dy)
@@ -419,15 +406,18 @@ final class HardwareMouse {
 
         postClickTravel += dist
 
-        // Filter finger lift-off twitch right after a click finishes.
-        if now - lastButtonUpTime < 0.055 && dist < 6.0 {
+        // Filter finger lift-off centroid shift right after a click so double-clicks stay on target.
+        if now - lastButtonUpTime < 0.085 && dist < 18.0 {
             return
         }
 
-        // Route movement through an unconditional 24ms FIFO delay line:
-        // - Fast/sustained swipes flush immediately once cumulative displacement exceeds 14 units.
-        // - Capacitive touchdown/press roll right before any click sits in the buffer and is
-        //   discarded completely when the click fires, eliminating pre-click cursor drift.
+        // Buffer initial finger touchdown/tap roll for 58ms (matching iPadOS tap-click recognition latency).
+        // Once a stroke is actively moving (>65ms or >26 units), bypass delay so pointer tracking stays crisp.
+        if now - strokeStartTime >= 0.065 && pendingMoves.isEmpty {
+            commitDelta(dx, dy)
+            return
+        }
+
         pendingMoves.append(PendingMove(time: now, dx: dx, dy: dy))
         var queuedX: Float = 0
         var queuedY: Float = 0
@@ -435,7 +425,7 @@ final class HardwareMouse {
             queuedX += m.dx
             queuedY += m.dy
         }
-        if hypot(queuedX, queuedY) >= 14.0 {
+        if hypot(queuedX, queuedY) >= 26.0 {
             drainPendingMoves(flushAll: true, now: now)
         } else {
             drainPendingMoves(flushAll: false, now: now)
@@ -450,12 +440,13 @@ final class HardwareMouse {
             HengeLog.log("input", "physical mouse button: raw=\(physicalButton) guest=\(guestButton) \(pressed ? "down" : "up")")
         }
         if pressed {
-            // Suppress duplicate tap-click emitted by iPadOS within 85ms of a physical Magic Keyboard trackpad click.
-            if guestButton == 0 && (pendingReleaseTimers[0] != nil || ((now - lastButtonUpTime) < 0.085 && postClickTravel < 5.0)) {
+            // Suppress duplicate tap-click emitted by iPadOS within 90ms of a physical Magic Keyboard trackpad click.
+            if guestButton == 0 && (pendingReleaseTimers[0] != nil || ((now - lastButtonUpTime) < 0.090 && postClickTravel < 8.0)) {
                 suppressedDuplicateLeft = true
                 return
             }
             discardPendingMoves()
+            strokeStartTime = now
             if let timer = pendingReleaseTimers.removeValue(forKey: guestButton) {
                 timer.invalidate()
                 henge_vm_mouse_button(guestButton, 0)
@@ -473,6 +464,7 @@ final class HardwareMouse {
             lastButtonUpTime = now
             postClickTravel = 0
             discardPendingMoves()
+            strokeStartTime = now
             let elapsed = now - lastButtonDownTime
             let minPulse: CFTimeInterval = 0.018
             if elapsed < minPulse {

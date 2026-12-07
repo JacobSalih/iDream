@@ -51,8 +51,8 @@ final class SillTouchEngine {
     static let tapMaxDuration: TimeInterval = 0.34
     static let doubleTapMaxInterval: TimeInterval = 0.40
     static let doubleTapRadius: CGFloat = 28.0
-    static let oneFingerTapTravel: CGFloat = 15.0
-    static let twoFingerTapTravel: CGFloat = 22.0
+    static let oneFingerTapTravel: CGFloat = 12.0
+    static let twoFingerTapTravel: CGFloat = 16.0
     static let fourFingerMaxDuration: TimeInterval = 0.75
     static let fourFingerMaxTravel: CGFloat = 64.0
     static let threeFingerDragSlop: CGFloat = 5.0
@@ -61,6 +61,7 @@ final class SillTouchEngine {
     struct Finger {
         let token: Int
         let id: Int32
+        var downPoint: CGPoint
         var lastPoint: CGPoint
         var hidDown: Bool
     }
@@ -78,6 +79,7 @@ final class SillTouchEngine {
     private var threeFingerTravel: CGFloat = 0
     private var fourFingerSuppressed = false
     private(set) var fourFingerHoldFired = false
+    private var trackpadHidCommitted = false
 
     private var directAnchorAbs: (x: Int32, y: Int32) = (0, 0)
     private var directLastAbs: (x: Int32, y: Int32) = (0, 0)
@@ -167,13 +169,17 @@ final class SillTouchEngine {
         let projectedCount = min(fingers.count + uniqueNew.count, 5)
         let enteringFour = projectedCount >= 4
         let enteringThreeTrackpad = (mode == .trackpad && projectedCount == 3 && !fourFingerSuppressed)
-        let emitHidDown = (mode == .trackpad && !enteringFour && !enteringThreeTrackpad && !fourFingerSuppressed && !threeFingerTracking)
+        // When tap-to-click is enabled in trackpad mode, defer Magic Trackpad 2 HID contact until
+        // finger travel exceeds the tap slop so finger touchdown/liftoff roll never shifts the cursor.
+        let deferTrackpadHid = (mode == .trackpad && tapsClick && !trackpadHidCommitted && projectedCount <= 2)
+        let emitHidDown = (mode == .trackpad && !enteringFour && !enteringThreeTrackpad && !fourFingerSuppressed && !threeFingerTracking && !deferTrackpadHid)
 
         for sample in uniqueNew {
             guard let id = freeIds.min() else { break }
             freeIds.remove(id)
-            fingers.append(Finger(token: sample.token, id: id, lastPoint: sample.location, hidDown: emitHidDown))
+            fingers.append(Finger(token: sample.token, id: id, downPoint: sample.location, lastPoint: sample.location, hidDown: emitHidDown))
             if emitHidDown {
+                trackpadHidCommitted = true
                 let pt = Self.sensorPoint(location: sample.location, in: viewSize)
                 actions.append(.hidTouch(id: id, phase: 0, x: pt.x, y: pt.y, tsMs: Self.ms(sample.timestamp)))
             }
@@ -228,7 +234,6 @@ final class SillTouchEngine {
         } else if !fourFingerSuppressed {
             if fingers.count == 1 {
                 let rawAbs = Self.absolutePoint(location: fingers[0].lastPoint, in: screenRect, fallbackSize: viewSize)
-                // Snap a rapid second tap onto the first tap's coordinates so macOS registers a double-click.
                 let absPt = doubleTapArmed ? lastTapAbs : rawAbs
                 directAnchorAbs = absPt
                 directLastAbs = absPt
@@ -283,28 +288,11 @@ final class SillTouchEngine {
             let dx = sample.location.x - sample.previousLocation.x
             let dy = sample.location.y - sample.previousLocation.y
             fingers[idx].lastPoint = sample.location
-            let driftFromStart = hypot(sample.location.x - startPoint.x, sample.location.y - startPoint.y)
-            travelled = max(travelled, driftFromStart)
+            let driftFromFingerDown = hypot(sample.location.x - fingers[idx].downPoint.x, sample.location.y - fingers[idx].downPoint.y)
+            travelled = max(travelled, driftFromFingerDown)
             moveDxSum += dx
             moveDySum += dy
             matchedCount += 1
-
-            // Suppress tiny pointer drift during a potential double-tap so click 2 lands on the same pixel.
-            let freezeMicroDrift = doubleTapArmed
-                && fingers.count == 1
-                && mostFingers == 1
-                && !holdingDrag
-                && travelled < Self.oneFingerTapTravel
-
-            if mode == .trackpad && fingers[idx].hidDown && !fourFingerSuppressed && !threeFingerTracking && !freezeMicroDrift {
-                let pt = Self.sensorPoint(location: sample.location, in: viewSize)
-                actions.append(.hidTouch(id: fingers[idx].id, phase: 1, x: pt.x, y: pt.y, tsMs: tsMs))
-                hidMoved = true
-            }
-        }
-
-        if hidMoved {
-            actions.append(.hidTouchFrame(tsMs: tsMs))
         }
 
         let cancelFourHold = fourFingerSuppressed && !fourFingerHoldFired && travelled >= Self.fourFingerMaxTravel
@@ -314,13 +302,38 @@ final class SillTouchEngine {
         }
 
         if mode == .trackpad {
-            // Double-tap-and-hold drag: start dragging immediately once the second tap moves past slop.
-            if tapsClick && doubleTapArmed && !holdingDrag && fingers.count == 1 && mostFingers == 1 && travelled >= Self.oneFingerTapTravel {
-                holdingDrag = true
-                doubleTapArmed = false
-                actions.append(.mouseButton(button: 0, down: true))
-                actions.append(.hapticLight)
+            let commitThreshold = (fingers.count >= 2 || mostFingers >= 2) ? Self.twoFingerTapTravel : Self.oneFingerTapTravel
+
+            // Commit deferred Magic Trackpad 2 contacts once the gesture clearly exceeds tap slop.
+            if tapsClick && !threeFingerTracking && !trackpadHidCommitted && travelled >= commitThreshold {
+                if doubleTapArmed && !holdingDrag && fingers.count == 1 && mostFingers == 1 {
+                    holdingDrag = true
+                    doubleTapArmed = false
+                    actions.append(.mouseButton(button: 0, down: true))
+                    actions.append(.hapticLight)
+                }
+                trackpadHidCommitted = true
+                for idx in fingers.indices where !fingers[idx].hidDown {
+                    fingers[idx].hidDown = true
+                    let pt = Self.sensorPoint(location: fingers[idx].lastPoint, in: viewSize)
+                    actions.append(.hidTouch(id: fingers[idx].id, phase: 0, x: pt.x, y: pt.y, tsMs: tsMs))
+                    hidMoved = true
+                }
             }
+
+            if !threeFingerTracking && trackpadHidCommitted {
+                for sample in samples {
+                    guard let idx = fingers.firstIndex(where: { $0.token == sample.token }), fingers[idx].hidDown else { continue }
+                    let pt = Self.sensorPoint(location: fingers[idx].lastPoint, in: viewSize)
+                    actions.append(.hidTouch(id: fingers[idx].id, phase: 1, x: pt.x, y: pt.y, tsMs: tsMs))
+                    hidMoved = true
+                }
+            }
+
+            if hidMoved {
+                actions.append(.hidTouchFrame(tsMs: tsMs))
+            }
+
             let cancelHold = tapsClick && travelled >= Self.oneFingerTapTravel && !holdingDrag
             if threeFingerTracking && matchedCount > 0 {
                 let avgDx = moveDxSum / CGFloat(matchedCount)
@@ -351,7 +364,6 @@ final class SillTouchEngine {
         if !directMovedPastSlop && travelled >= Self.directScrollSlop {
             directMovedPastSlop = true
             if doubleTapArmed && !directHeld && fingers.count == 1 && mostFingers == 1 {
-                // Double-tap-and-drag in direct touch mode.
                 directHeld = true
                 doubleTapArmed = false
                 actions.append(.hapticLight)
@@ -419,7 +431,18 @@ final class SillTouchEngine {
         }
         holdingDrag = true
         doubleTapArmed = false
-        return [.mouseButton(button: 0, down: true), .hapticMedium]
+        var actions: [SillTouchAction] = []
+        if !trackpadHidCommitted, let idx = fingers.indices.first {
+            trackpadHidCommitted = true
+            fingers[idx].hidDown = true
+            let pt = (x: Int32(Self.sensorW / 2), y: Int32(Self.sensorH / 2))
+            let tsMs = Self.ms(ProcessInfo.processInfo.systemUptime)
+            actions.append(.hidTouch(id: fingers[idx].id, phase: 0, x: pt.x, y: pt.y, tsMs: tsMs))
+            actions.append(.hidTouchFrame(tsMs: tsMs))
+        }
+        actions.append(.mouseButton(button: 0, down: true))
+        actions.append(.hapticMedium)
+        return actions
     }
 
     func fireFourFingerHoldTimer() -> [SillTouchAction] {
@@ -486,7 +509,7 @@ final class SillTouchEngine {
                     holdingDrag = false
                     clearTapHistory()
                     actions.append(.mouseButton(button: 0, down: false))
-                } else if duration < Self.tapMaxDuration {
+                } else if !trackpadHidCommitted && duration < Self.tapMaxDuration {
                     if mostFingers == 1 && travelled < Self.oneFingerTapTravel {
                         actions.append(.mouseButton(button: 0, down: true))
                         actions.append(.mouseButton(button: 0, down: false))
@@ -580,7 +603,6 @@ final class SillTouchEngine {
 
     private func recordTap(at point: CGPoint, absPt: (x: Int32, y: Int32), button: Int32, now: TimeInterval) {
         if doubleTapArmed {
-            // Reset chain after completing a double-click so a 3rd tap starts fresh cleanly.
             clearTapHistory()
         } else {
             lastTapTime = now
@@ -606,6 +628,7 @@ final class SillTouchEngine {
         threeFingerTravel = 0
         fourFingerSuppressed = false
         fourFingerHoldFired = false
+        trackpadHidCommitted = false
         directHeld = false
         directDragging = false
         directMovedPastSlop = false

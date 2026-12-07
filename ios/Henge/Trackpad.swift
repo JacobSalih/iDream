@@ -165,8 +165,10 @@ struct Trackpad: UIViewRepresentable {
                    case let .mouseButton(nextButton, false) = actions[idx + 1],
                    button == nextButton {
                     flushPendingClickRelease()
+                    HardwareMouse.shared.discardPendingMoves()
                     henge_vm_mouse_button(button, 1)
                     scheduleClickRelease {
+                        HardwareMouse.shared.discardPendingMoves()
                         henge_vm_mouse_button(button, 0)
                     }
                     idx += 2
@@ -200,6 +202,7 @@ struct Trackpad: UIViewRepresentable {
                     henge_vm_mouse_move(dx, dy)
                 case let .mouseButton(button, down):
                     if !down { flushPendingClickRelease() }
+                    HardwareMouse.shared.discardPendingMoves()
                     henge_vm_mouse_button(button, down ? 1 : 0)
                 case let .mouseScroll(dx, dy):
                     henge_vm_mouse_scroll(dx, dy)

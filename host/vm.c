@@ -713,10 +713,11 @@ void hv_vm_key_hid(uint8_t usage, int down) {
     else hv_xhci_key(board.usb, usage, down);
 }
 
-static void flush_pending_move(void) {
+static void flush_pending_move(int drop_micro_jitter) {
     int32_t dx = atomic_exchange(&pending_move_dx, 0);
     int32_t dy = atomic_exchange(&pending_move_dy, 0);
     if (!dx && !dy) return;
+    if (drop_micro_jitter && abs(dx) <= 2 && abs(dy) <= 2) return;
     HvInputEvent axes[2];
     unsigned count = 0;
     if (dx) axes[count++] = (HvInputEvent){HV_EV_REL, HV_REL_X, dx};
@@ -728,7 +729,7 @@ static void move_now(void *ctx) {
     (void)ctx;
     atomic_store(&move_scheduled, 0);
     if (atomic_load(&input_stopping)) return;
-    flush_pending_move();
+    flush_pending_move(0);
 }
 
 void hv_vm_mouse_move(int dx, int dy) {
@@ -749,9 +750,9 @@ static void left_update(void) {
 
 static void button_now(void *ctx) {
     if (atomic_load(&input_stopping)) return;
-    flush_pending_move();
     intptr_t v = (intptr_t)ctx;
     int button = (int)(v >> 1), down = (int)(v & 1);
+    flush_pending_move(down);
     if (button == 0) {
         left_user = down;
         left_update();

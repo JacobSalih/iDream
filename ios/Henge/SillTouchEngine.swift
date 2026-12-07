@@ -53,6 +53,8 @@ final class SillTouchEngine {
     static let doubleTapRadius: CGFloat = 32.0
     static let oneFingerTapTravel: CGFloat = 14.0
     static let twoFingerTapTravel: CGFloat = 20.0
+    static let oneFingerHidEngageSlop: CGFloat = 8.0
+    static let twoFingerHidEngageSlop: CGFloat = 10.0
     static let fourFingerMaxDuration: TimeInterval = 0.75
     static let fourFingerMaxTravel: CGFloat = 64.0
     static let threeFingerDragSlop: CGFloat = 5.0
@@ -61,6 +63,9 @@ final class SillTouchEngine {
     struct Finger {
         let token: Int
         let id: Int32
+        let initialPoint: CGPoint
+        let initialSensor: (x: Int32, y: Int32)
+        let initialTimestamp: TimeInterval
         var lastPoint: CGPoint
         var lastSensor: (x: Int32, y: Int32)
         var hidDown: Bool
@@ -73,6 +78,7 @@ final class SillTouchEngine {
     private var startPoint: CGPoint = .zero
     private var travelled: CGFloat = 0
     private var mostFingers = 0
+    private var trackpadHidEngaged = false
     private(set) var holdingDrag = false
     private(set) var threeFingerTracking = false
     private(set) var threeFingerDragActive = false
@@ -169,13 +175,28 @@ final class SillTouchEngine {
         let projectedCount = min(fingers.count + uniqueNew.count, 5)
         let enteringFour = projectedCount >= 4
         let enteringThreeTrackpad = (mode == .trackpad && projectedCount == 3 && !fourFingerSuppressed)
-        let emitHidDown = (mode == .trackpad && !enteringFour && !enteringThreeTrackpad && !fourFingerSuppressed && !threeFingerTracking)
+
+        if mode == .trackpad && !enteringFour && !enteringThreeTrackpad && !fourFingerSuppressed && !threeFingerTracking && !tapsClick {
+            trackpadHidEngaged = true
+        }
+        let emitHidDown = (mode == .trackpad && trackpadHidEngaged && !enteringFour && !enteringThreeTrackpad && !fourFingerSuppressed && !threeFingerTracking)
 
         for sample in uniqueNew {
             guard let id = freeIds.min() else { break }
             freeIds.remove(id)
             let pt = Self.sensorPoint(location: sample.location, in: viewSize)
-            fingers.append(Finger(token: sample.token, id: id, lastPoint: sample.location, lastSensor: pt, hidDown: emitHidDown))
+            fingers.append(
+                Finger(
+                    token: sample.token,
+                    id: id,
+                    initialPoint: sample.location,
+                    initialSensor: pt,
+                    initialTimestamp: sample.timestamp,
+                    lastPoint: sample.location,
+                    lastSensor: pt,
+                    hidDown: emitHidDown
+                )
+            )
             if emitHidDown {
                 actions.append(.hidTouch(id: id, phase: 0, x: pt.x, y: pt.y, tsMs: Self.ms(sample.timestamp)))
             }
@@ -288,13 +309,6 @@ final class SillTouchEngine {
             moveDxSum += dx
             moveDySum += dy
             matchedCount += 1
-
-            if mode == .trackpad && fingers[idx].hidDown && !fourFingerSuppressed && !threeFingerTracking {
-                let pt = Self.sensorPoint(location: sample.location, in: viewSize)
-                fingers[idx].lastSensor = pt
-                actions.append(.hidTouch(id: fingers[idx].id, phase: 1, x: pt.x, y: pt.y, tsMs: tsMs))
-                hidMoved = true
-            }
         }
 
         let cancelFourHold = fourFingerSuppressed && !fourFingerHoldFired && travelled >= Self.fourFingerMaxTravel
@@ -304,6 +318,26 @@ final class SillTouchEngine {
         }
 
         if mode == .trackpad {
+            let engageSlop = fingers.count >= 2 ? Self.twoFingerHidEngageSlop : Self.oneFingerHidEngageSlop
+            if !trackpadHidEngaged && !threeFingerTracking && !holdingDrag && travelled >= engageSlop {
+                trackpadHidEngaged = true
+                for idx in fingers.indices where !fingers[idx].hidDown {
+                    fingers[idx].hidDown = true
+                    let initPt = fingers[idx].initialSensor
+                    actions.append(.hidTouch(id: fingers[idx].id, phase: 0, x: initPt.x, y: initPt.y, tsMs: Self.ms(fingers[idx].initialTimestamp)))
+                }
+            }
+
+            if trackpadHidEngaged && !threeFingerTracking {
+                for sample in samples {
+                    guard let idx = fingers.firstIndex(where: { $0.token == sample.token }), fingers[idx].hidDown else { continue }
+                    let pt = Self.sensorPoint(location: sample.location, in: viewSize)
+                    fingers[idx].lastSensor = pt
+                    actions.append(.hidTouch(id: fingers[idx].id, phase: 1, x: pt.x, y: pt.y, tsMs: tsMs))
+                    hidMoved = true
+                }
+            }
+
             if hidMoved {
                 actions.append(.hidTouchFrame(tsMs: tsMs))
             }
@@ -404,7 +438,19 @@ final class SillTouchEngine {
         }
         holdingDrag = true
         doubleTapArmed = false
-        return [.mouseButton(button: 0, down: true), .hapticMedium]
+        var actions: [SillTouchAction] = []
+        if !trackpadHidEngaged {
+            trackpadHidEngaged = true
+            let nowMs = Self.ms(ProcessInfo.processInfo.systemUptime)
+            for idx in fingers.indices where !fingers[idx].hidDown {
+                fingers[idx].hidDown = true
+                let curPt = fingers[idx].lastSensor
+                actions.append(.hidTouch(id: fingers[idx].id, phase: 0, x: curPt.x, y: curPt.y, tsMs: nowMs))
+            }
+        }
+        actions.append(.mouseButton(button: 0, down: true))
+        actions.append(.hapticMedium)
+        return actions
     }
 
     func fireFourFingerHoldTimer() -> [SillTouchAction] {
@@ -590,6 +636,7 @@ final class SillTouchEngine {
         gestureStart = now
         travelled = 0
         mostFingers = 0
+        trackpadHidEngaged = false
         holdingDrag = false
         threeFingerTracking = false
         threeFingerDragActive = false

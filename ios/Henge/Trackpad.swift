@@ -160,20 +160,6 @@ struct Trackpad: UIViewRepresentable {
             while idx < actions.count {
                 let action = actions[idx]
 
-                if case .touchButton(true) = action,
-                   idx + 1 < actions.count,
-                   case .touchButton(false) = actions[idx + 1] {
-                    flushPendingClickRelease()
-                    HardwareMouse.shared.discardPendingMoves()
-                    henge_vm_touch_button(1)
-                    scheduleClickRelease {
-                        HardwareMouse.shared.discardPendingMoves()
-                        henge_vm_touch_button(0)
-                    }
-                    idx += 2
-                    continue
-                }
-
                 if case let .mouseButton(button, true) = action,
                    idx + 1 < actions.count,
                    case let .mouseButton(nextButton, false) = actions[idx + 1],
@@ -212,24 +198,6 @@ struct Trackpad: UIViewRepresentable {
                     }
                 case let .hidTouchFrame(tsMs):
                     henge_vm_touch_frame(tsMs)
-                case let .touchButton(down):
-                    if !down { flushPendingClickRelease() }
-                    HardwareMouse.shared.discardPendingMoves()
-                    henge_vm_touch_button(down ? 1 : 0)
-                case .touchSecondaryClick:
-                    flushPendingClickRelease()
-                    HardwareMouse.shared.discardPendingMoves()
-                    henge_vm_key_hid(0xe4, 1)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) {
-                        henge_vm_touch_button(1)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) {
-                            henge_vm_touch_button(0)
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) {
-                                henge_vm_key_hid(0xe4, 0)
-                                StickyKeys.shared.releaseAll()
-                            }
-                        }
-                    }
                 case let .mouseMove(dx, dy):
                     henge_vm_mouse_move(dx, dy)
                 case let .mouseButton(button, down):

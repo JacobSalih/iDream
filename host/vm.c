@@ -672,6 +672,7 @@ void hv_vm_stop(void) {
 static os_unfair_lock rctrl_lock = OS_UNFAIR_LOCK_INIT;
 static int rctrl_user, rctrl_click;
 static int left_user, left_click, left_sent; /* only the pointer queue touches these */
+static _Atomic int pending_move_dx, pending_move_dy, move_scheduled;
 
 static dispatch_queue_t pointer_queue(void) {
     static dispatch_queue_t q;
@@ -682,6 +683,9 @@ static dispatch_queue_t pointer_queue(void) {
 
 static void stop_pointer(void) {
     atomic_store(&input_stopping, 1);
+    atomic_store(&pending_move_dx, 0);
+    atomic_store(&pending_move_dy, 0);
+    atomic_store(&move_scheduled, 0);
     /* The bridge excludes new input. Finish a click already in progress and
        discard queued input before releasing the keyboard and mouse. */
     dispatch_sync(pointer_queue(), ^{
@@ -709,10 +713,10 @@ void hv_vm_key_hid(uint8_t usage, int down) {
     else hv_xhci_key(board.usb, usage, down);
 }
 
-static void move_now(void *ctx) {
-    if (atomic_load(&input_stopping)) return;
-    int64_t packed = (int64_t)(intptr_t)ctx;
-    int32_t dx = (int32_t)(packed >> 32), dy = (int32_t)packed;
+static void flush_pending_move(void) {
+    int32_t dx = atomic_exchange(&pending_move_dx, 0);
+    int32_t dy = atomic_exchange(&pending_move_dy, 0);
+    if (!dx && !dy) return;
     HvInputEvent axes[2];
     unsigned count = 0;
     if (dx) axes[count++] = (HvInputEvent){HV_EV_REL, HV_REL_X, dx};
@@ -720,9 +724,20 @@ static void move_now(void *ctx) {
     hv_virtio_input_report(board.mouse, axes, count);
 }
 
+static void move_now(void *ctx) {
+    (void)ctx;
+    atomic_store(&move_scheduled, 0);
+    if (atomic_load(&input_stopping)) return;
+    flush_pending_move();
+}
+
 void hv_vm_mouse_move(int dx, int dy) {
-    int64_t packed = (int64_t)((uint64_t)(uint32_t)dx << 32 | (uint32_t)dy);
-    dispatch_async_f(pointer_queue(), (void *)(intptr_t)packed, move_now);
+    if (!dx && !dy) return;
+    atomic_fetch_add(&pending_move_dx, dx);
+    atomic_fetch_add(&pending_move_dy, dy);
+    if (!atomic_exchange(&move_scheduled, 1)) {
+        dispatch_async_f(pointer_queue(), NULL, move_now);
+    }
 }
 
 static void left_update(void) {
@@ -734,6 +749,7 @@ static void left_update(void) {
 
 static void button_now(void *ctx) {
     if (atomic_load(&input_stopping)) return;
+    flush_pending_move();
     intptr_t v = (intptr_t)ctx;
     int button = (int)(v >> 1), down = (int)(v & 1);
     if (button == 0) {

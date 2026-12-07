@@ -211,12 +211,6 @@ final class HardwareMouse {
     static let reverseKey = "henge.mouse.reverse"
     static let scrollSpeedKey = "henge.mouse.scrollSpeed"
 
-    private struct CommittedMove {
-        let time: CFTimeInterval
-        let dx: Int32
-        let dy: Int32
-    }
-
     private var session = PhysicalMouseSession()
     private var observers: [NSObjectProtocol] = []
     private var mice: [GCMouse] = []
@@ -233,11 +227,12 @@ final class HardwareMouse {
     private var lastButtonUpTime: CFTimeInterval = 0
     private var activeButtons: Set<Int32> = []
     private var dragTravelWhilePressed: Float = 0
+    private var postClickTravel: Float = 0
+    private var suppressedDuplicateLeft = false
     private var pendingMicroX: Float = 0
     private var pendingMicroY: Float = 0
     private var microMoveTimer: Timer?
     private var pendingReleaseTimers: [Int32: Timer] = [:]
-    private var recentMoves: [CommittedMove] = []
 
     func start(scrollSpeed: Double) {
         guard session.start(scrollSpeed: scrollSpeed) else { return }
@@ -258,7 +253,8 @@ final class HardwareMouse {
         lastButtonUpTime = 0
         activeButtons.removeAll()
         dragTravelWhilePressed = 0
-        recentMoves.removeAll(keepingCapacity: true)
+        postClickTravel = 0
+        suppressedDuplicateLeft = false
         discardPendingMicroMove()
         GCMouse.mice().forEach(attach)
         observers.append(NotificationCenter.default.addObserver(forName: .GCMouseDidConnect, object: nil, queue: .main) { [weak self] note in
@@ -282,7 +278,6 @@ final class HardwareMouse {
         guard session.stop() else { return }
         PointerLock.set(false)
         discardPendingMicroMove()
-        recentMoves.removeAll(keepingCapacity: true)
         releaseButtons()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
@@ -308,6 +303,7 @@ final class HardwareMouse {
         pendingReleaseTimers.removeAll()
         activeButtons.removeAll()
         dragTravelWhilePressed = 0
+        suppressedDuplicateLeft = false
         for button in buttons.releaseAll() { henge_vm_mouse_button(button, 0) }
     }
 
@@ -331,20 +327,14 @@ final class HardwareMouse {
         pendingMicroY = 0
     }
 
-    private func commitDelta(_ dx: Float, _ dy: Float, at now: CFTimeInterval = CACurrentMediaTime()) {
+    private func commitDelta(_ dx: Float, _ dy: Float) {
         restX += dx * speed
         restY -= dy * speed
         let x = restX.rounded(), y = restY.rounded()
         guard x != 0 || y != 0 else { return }
         restX -= x
         restY -= y
-        let ix = Int32(x), iy = Int32(y)
-        recentMoves.append(CommittedMove(time: now, dx: ix, dy: iy))
-        let cutoff = now - 0.15
-        if let firstValid = recentMoves.firstIndex(where: { $0.time >= cutoff }), firstValid > 0 {
-            recentMoves.removeFirst(firstValid)
-        }
-        henge_vm_mouse_move(ix, iy)
+        henge_vm_mouse_move(Int32(x), Int32(y))
     }
 
     /// GameController's Y runs upward. What doesn't make a whole step yet waits for the next move.
@@ -352,42 +342,36 @@ final class HardwareMouse {
         let now = CACurrentMediaTime()
         let dist = hypot(dx, dy)
 
-        if now - lastScrollTime < 0.06 && dist < 1.5 {
+        if now - lastScrollTime < 0.05 && dist < 1.5 {
             return
         }
 
-        // Block pointer movement while any button is physically held OR while a synthetic
-        // tap-to-click pulse is still releasing, unless the user is deliberately dragging.
-        if !activeButtons.isEmpty || !pendingReleaseTimers.isEmpty {
+        // Suppress tiny press-down roll during the first 120ms of a click unless clearly dragging.
+        if !activeButtons.isEmpty {
             discardPendingMicroMove()
-            recentMoves.removeAll(keepingCapacity: true)
             dragTravelWhilePressed += dist
-            if dragTravelWhilePressed < 12.0 || (now - lastButtonDownTime) < 0.16 {
+            if dragTravelWhilePressed < 8.0 && (now - lastButtonDownTime) < 0.12 {
                 return
             }
             lastMoveTime = now
-            commitDelta(dx, dy, at: now)
+            commitDelta(dx, dy)
             return
         }
 
-        // Suppress finger lift-off drift right after a 1-finger or 2-finger tap finishes.
-        if now - lastButtonUpTime < 0.075 && dist < 10.0 {
+        postClickTravel += dist
+
+        // Brief 40ms filter right after button up to absorb finger lift-off twitch without lagging aiming.
+        if now - lastButtonUpTime < 0.040 && dist < 3.5 {
             return
         }
 
-        // Stabilize between click 1 and click 2 of a double-tap so micro-tremor never shifts click 2.
-        if now - lastButtonUpTime < 0.38 && dist < 5.0 {
-            return
-        }
-
-        // Hold tiny initial touchdown deltas for 16ms: if a tap immediately follows, discard them
-        // so finger touchdown never nudges the pointer before the click lands.
-        let wasIdle = (now - lastMoveTime) > 0.075
+        // Hold 1-2px initial contact tremor for 8ms when starting from rest; discarded if a click lands immediately.
+        let wasIdle = (now - lastMoveTime) > 0.12
         lastMoveTime = now
-        if wasIdle && dist < 3.5 && microMoveTimer == nil {
+        if wasIdle && dist < 2.2 && microMoveTimer == nil {
             pendingMicroX = dx
             pendingMicroY = dy
-            let timer = Timer(timeInterval: 0.016, repeats: false) { [weak self] _ in
+            let timer = Timer(timeInterval: 0.008, repeats: false) { [weak self] _ in
                 guard let self else { return }
                 self.microMoveTimer = nil
                 let mx = self.pendingMicroX
@@ -395,7 +379,7 @@ final class HardwareMouse {
                 self.pendingMicroX = 0
                 self.pendingMicroY = 0
                 if mx != 0 || my != 0 {
-                    self.commitDelta(mx, my, at: CACurrentMediaTime())
+                    self.commitDelta(mx, my)
                 }
             }
             RunLoop.main.add(timer, forMode: .common)
@@ -410,7 +394,7 @@ final class HardwareMouse {
             totalDy += pendingMicroY
             discardPendingMicroMove()
         }
-        commitDelta(totalDx, totalDy, at: now)
+        commitDelta(totalDx, totalDy)
     }
 
     private func button(_ physicalButton: Int32, _ pressed: Bool) {
@@ -421,25 +405,14 @@ final class HardwareMouse {
             HengeLog.log("input", "physical mouse button: raw=\(physicalButton) guest=\(guestButton) \(pressed ? "down" : "up")")
         }
         if pressed {
+            // Suppress duplicate tap-click emitted by iPadOS within 85ms of a physical Magic Keyboard trackpad click.
+            if guestButton == 0 && (pendingReleaseTimers[0] != nil || ((now - lastButtonUpTime) < 0.085 && postClickTravel < 4.0)) {
+                suppressedDuplicateLeft = true
+                return
+            }
             discardPendingMicroMove()
             restX = 0
             restY = 0
-
-            // Retroactively undo small capacitive finger-roll drift from the last 95ms
-            // right before iPadOS recognized the tap-to-click.
-            let windowStart = now - 0.095
-            var rollX: Int32 = 0
-            var rollY: Int32 = 0
-            for move in recentMoves where move.time >= windowStart {
-                rollX &+= move.dx
-                rollY &+= move.dy
-            }
-            recentMoves.removeAll(keepingCapacity: true)
-            let rollDist = hypot(Float(rollX), Float(rollY))
-            if rollDist > 0 && rollDist < 24.0 {
-                henge_vm_mouse_move(-rollX, -rollY)
-            }
-
             if let timer = pendingReleaseTimers.removeValue(forKey: guestButton) {
                 timer.invalidate()
                 henge_vm_mouse_button(guestButton, 0)
@@ -449,14 +422,17 @@ final class HardwareMouse {
             lastButtonDownTime = now
             henge_vm_mouse_button(guestButton, 1)
         } else {
+            if guestButton == 0 && suppressedDuplicateLeft {
+                suppressedDuplicateLeft = false
+                return
+            }
             activeButtons.remove(guestButton)
             lastButtonUpTime = now
+            postClickTravel = 0
             restX = 0
             restY = 0
-            recentMoves.removeAll(keepingCapacity: true)
-            // Ensure trackpad tap-to-click pulses stay down at least 20ms for USB HID polling.
             let elapsed = now - lastButtonDownTime
-            let minPulse: CFTimeInterval = 0.020
+            let minPulse: CFTimeInterval = 0.018
             if elapsed < minPulse {
                 pendingReleaseTimers[guestButton]?.invalidate()
                 let timer = Timer(timeInterval: minPulse - elapsed, repeats: false) { [weak self] _ in
@@ -495,8 +471,8 @@ final class HardwareMouse {
         let mostlyVertical = abs(yValue) > 2.0 * abs(xValue)
         let mostlyHorizontal = abs(xValue) > 2.0 * abs(yValue)
 
-        let rawX = xChanged && !mostlyVertical ? -xValue : 0
-        let rawY = yChanged && !mostlyHorizontal ? -yValue : 0
+        let rawX = xChanged && !mostlyVertical ? xValue : 0
+        let rawY = yChanged && !mostlyHorizontal ? yValue : 0
 
         let natural = UserDefaults.standard.bool(forKey: Self.reverseKey)
         let way: Float = natural ? -1 : 1

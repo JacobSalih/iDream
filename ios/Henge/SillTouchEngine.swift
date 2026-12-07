@@ -46,13 +46,13 @@ struct SillTouchSample {
 final class SillTouchEngine {
     static let sensorW: Int32 = 8134
     static let sensorH: Int32 = 5206
-    static let holdDelay: TimeInterval = 0.38
+    static let holdDelay: TimeInterval = 0.42
     static let fourFingerHoldDelay: TimeInterval = 0.45
     static let tapMaxDuration: TimeInterval = 0.34
     static let doubleTapMaxInterval: TimeInterval = 0.40
     static let doubleTapRadius: CGFloat = 28.0
-    static let oneFingerTapTravel: CGFloat = 12.0
-    static let twoFingerTapTravel: CGFloat = 16.0
+    static let oneFingerTapTravel: CGFloat = 16.0
+    static let twoFingerTapTravel: CGFloat = 22.0
     static let fourFingerMaxDuration: TimeInterval = 0.75
     static let fourFingerMaxTravel: CGFloat = 64.0
     static let threeFingerDragSlop: CGFloat = 5.0
@@ -160,7 +160,8 @@ final class SillTouchEngine {
             resetGestureState(now: now)
             startPoint = samples[0].location
             let distToLastTap = hypot(startPoint.x - lastTapLocation.x, startPoint.y - lastTapLocation.y)
-            doubleTapArmed = (lastTapButton == 0)
+            doubleTapArmed = (mode == .directPointer)
+                && (lastTapButton == 0)
                 && (now - lastTapTime <= Self.doubleTapMaxInterval)
                 && (distToLastTap <= Self.doubleTapRadius)
         }
@@ -169,8 +170,7 @@ final class SillTouchEngine {
         let projectedCount = min(fingers.count + uniqueNew.count, 5)
         let enteringFour = projectedCount >= 4
         let enteringThreeTrackpad = (mode == .trackpad && projectedCount == 3 && !fourFingerSuppressed)
-        // When tap-to-click is enabled in trackpad mode, defer Magic Trackpad 2 HID contact until
-        // finger travel exceeds the tap slop so finger touchdown/liftoff roll never shifts the cursor.
+        // Defer Magic Trackpad 2 HID contact until finger travel exceeds tap slop so taps never shift the cursor.
         let deferTrackpadHid = (mode == .trackpad && tapsClick && !trackpadHidCommitted && projectedCount <= 2)
         let emitHidDown = (mode == .trackpad && !enteringFour && !enteringThreeTrackpad && !fourFingerSuppressed && !threeFingerTracking && !deferTrackpadHid)
 
@@ -306,12 +306,6 @@ final class SillTouchEngine {
 
             // Commit deferred Magic Trackpad 2 contacts once the gesture clearly exceeds tap slop.
             if tapsClick && !threeFingerTracking && !trackpadHidCommitted && travelled >= commitThreshold {
-                if doubleTapArmed && !holdingDrag && fingers.count == 1 && mostFingers == 1 {
-                    holdingDrag = true
-                    doubleTapArmed = false
-                    actions.append(.mouseButton(button: 0, down: true))
-                    actions.append(.hapticLight)
-                }
                 trackpadHidCommitted = true
                 for idx in fingers.indices where !fingers[idx].hidDown {
                     fingers[idx].hidDown = true

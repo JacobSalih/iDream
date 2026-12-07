@@ -51,8 +51,8 @@ final class SillTouchEngine {
     static let tapMaxDuration: TimeInterval = 0.34
     static let doubleTapMaxInterval: TimeInterval = 0.40
     static let doubleTapRadius: CGFloat = 28.0
-    static let oneFingerTapTravel: CGFloat = 16.0
-    static let twoFingerTapTravel: CGFloat = 22.0
+    static let oneFingerTapTravel: CGFloat = 22.0
+    static let twoFingerTapTravel: CGFloat = 26.0
     static let fourFingerMaxDuration: TimeInterval = 0.75
     static let fourFingerMaxTravel: CGFloat = 64.0
     static let threeFingerDragSlop: CGFloat = 5.0
@@ -170,8 +170,8 @@ final class SillTouchEngine {
         let projectedCount = min(fingers.count + uniqueNew.count, 5)
         let enteringFour = projectedCount >= 4
         let enteringThreeTrackpad = (mode == .trackpad && projectedCount == 3 && !fourFingerSuppressed)
-        // Defer Magic Trackpad 2 HID contact until finger travel exceeds tap slop so taps never shift the cursor.
-        let deferTrackpadHid = (mode == .trackpad && tapsClick && !trackpadHidCommitted && projectedCount <= 2)
+        // Always defer Magic Trackpad 2 HID contact until finger travel exceeds tap slop so screen taps never shift the cursor.
+        let deferTrackpadHid = (mode == .trackpad && !trackpadHidCommitted && projectedCount <= 2)
         let emitHidDown = (mode == .trackpad && !enteringFour && !enteringThreeTrackpad && !fourFingerSuppressed && !threeFingerTracking && !deferTrackpadHid)
 
         for sample in uniqueNew {
@@ -305,7 +305,7 @@ final class SillTouchEngine {
             let commitThreshold = (fingers.count >= 2 || mostFingers >= 2) ? Self.twoFingerTapTravel : Self.oneFingerTapTravel
 
             // Commit deferred Magic Trackpad 2 contacts once the gesture clearly exceeds tap slop.
-            if tapsClick && !threeFingerTracking && !trackpadHidCommitted && travelled >= commitThreshold {
+            if !threeFingerTracking && !trackpadHidCommitted && travelled >= commitThreshold {
                 trackpadHidCommitted = true
                 for idx in fingers.indices where !fingers[idx].hidDown {
                     fingers[idx].hidDown = true
@@ -498,28 +498,26 @@ final class SillTouchEngine {
                     threeFingerDragActive = false
                     actions.append(.mouseButton(button: 0, down: false))
                 }
-            } else if tapsClick {
-                if holdingDrag {
-                    holdingDrag = false
-                    clearTapHistory()
+            } else if holdingDrag {
+                holdingDrag = false
+                clearTapHistory()
+                actions.append(.mouseButton(button: 0, down: false))
+            } else if tapsClick && !trackpadHidCommitted && duration < Self.tapMaxDuration {
+                if mostFingers == 1 && travelled < Self.oneFingerTapTravel {
+                    actions.append(.mouseButton(button: 0, down: true))
                     actions.append(.mouseButton(button: 0, down: false))
-                } else if !trackpadHidCommitted && duration < Self.tapMaxDuration {
-                    if mostFingers == 1 && travelled < Self.oneFingerTapTravel {
-                        actions.append(.mouseButton(button: 0, down: true))
-                        actions.append(.mouseButton(button: 0, down: false))
-                        actions.append(.hapticLight)
-                        recordTap(at: startPoint, absPt: directAnchorAbs, button: 0, now: now)
-                    } else if mostFingers == 2 && travelled < Self.twoFingerTapTravel {
-                        actions.append(.mouseButton(button: 1, down: true))
-                        actions.append(.mouseButton(button: 1, down: false))
-                        actions.append(.hapticLight)
-                        clearTapHistory()
-                    } else {
-                        clearTapHistory()
-                    }
+                    actions.append(.hapticLight)
+                    recordTap(at: startPoint, absPt: directAnchorAbs, button: 0, now: now)
+                } else if mostFingers == 2 && travelled < Self.twoFingerTapTravel {
+                    actions.append(.mouseButton(button: 1, down: true))
+                    actions.append(.mouseButton(button: 1, down: false))
+                    actions.append(.hapticLight)
+                    clearTapHistory()
                 } else {
                     clearTapHistory()
                 }
+            } else {
+                clearTapHistory()
             }
         } else {
             // Direct Touch Pointer completion.

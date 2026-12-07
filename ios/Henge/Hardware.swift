@@ -229,9 +229,10 @@ final class HardwareMouse {
     private var dragTravelWhilePressed: Float = 0
     private var postClickTravel: Float = 0
     private var suppressedDuplicateLeft = false
-    private var pendingMicroX: Float = 0
-    private var pendingMicroY: Float = 0
-    private var microMoveTimer: Timer?
+    private var pendingRollX: Float = 0
+    private var pendingRollY: Float = 0
+    private var rollStartTime: CFTimeInterval = 0
+    private var rollTimer: Timer?
     private var pendingReleaseTimers: [Int32: Timer] = [:]
 
     func start(scrollSpeed: Double) {
@@ -255,7 +256,7 @@ final class HardwareMouse {
         dragTravelWhilePressed = 0
         postClickTravel = 0
         suppressedDuplicateLeft = false
-        discardPendingMicroMove()
+        discardPendingRoll()
         GCMouse.mice().forEach(attach)
         observers.append(NotificationCenter.default.addObserver(forName: .GCMouseDidConnect, object: nil, queue: .main) { [weak self] note in
             if let mouse = note.object as? GCMouse { self?.attach(mouse) }
@@ -277,7 +278,7 @@ final class HardwareMouse {
     func stop() {
         guard session.stop() else { return }
         PointerLock.set(false)
-        discardPendingMicroMove()
+        discardPendingRoll()
         releaseButtons()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
@@ -320,16 +321,29 @@ final class HardwareMouse {
         input.scroll.valueChangedHandler = { [weak self] _, xValue, yValue in self?.scrolled(xValue, yValue) }
     }
 
-    private func discardPendingMicroMove() {
-        microMoveTimer?.invalidate()
-        microMoveTimer = nil
-        pendingMicroX = 0
-        pendingMicroY = 0
+    private func discardPendingRoll() {
+        rollTimer?.invalidate()
+        rollTimer = nil
+        pendingRollX = 0
+        pendingRollY = 0
+        rollStartTime = 0
     }
 
     private func commitDelta(_ dx: Float, _ dy: Float) {
-        restX += dx * speed
-        restY -= dy * speed
+        let mag = hypot(dx, dy)
+        // Compensate macOS's generic USB mouse deceleration at low velocities so micro-aiming
+        // onto small UI buttons (like tab close icons) feels crisp and 1:1 instead of sticky.
+        let precisionGain: Float
+        if mag < 2.5 {
+            precisionGain = 1.25
+        } else if mag < 12.0 {
+            precisionGain = 1.25 + ((mag - 2.5) / 9.5) * 0.35
+        } else {
+            precisionGain = 1.60
+        }
+        let effectiveSpeed = speed * precisionGain
+        restX += dx * effectiveSpeed
+        restY -= dy * effectiveSpeed
         let x = restX.rounded(), y = restY.rounded()
         guard x != 0 || y != 0 else { return }
         restX -= x
@@ -342,15 +356,11 @@ final class HardwareMouse {
         let now = CACurrentMediaTime()
         let dist = hypot(dx, dy)
 
-        if now - lastScrollTime < 0.05 && dist < 1.5 {
-            return
-        }
-
-        // Suppress tiny press-down roll during the first 120ms of a click unless clearly dragging.
+        // Suppress tiny press-down roll during the first 135ms of a click unless clearly dragging.
         if !activeButtons.isEmpty {
-            discardPendingMicroMove()
+            discardPendingRoll()
             dragTravelWhilePressed += dist
-            if dragTravelWhilePressed < 8.0 && (now - lastButtonDownTime) < 0.12 {
+            if dragTravelWhilePressed < 7.5 && (now - lastButtonDownTime) < 0.135 {
                 return
             }
             lastMoveTime = now
@@ -360,41 +370,53 @@ final class HardwareMouse {
 
         postClickTravel += dist
 
-        // Brief 40ms filter right after button up to absorb finger lift-off twitch without lagging aiming.
-        if now - lastButtonUpTime < 0.040 && dist < 3.5 {
+        // Brief 40ms filter right after button up to absorb finger lift-off twitch without blocking aiming.
+        if now - lastButtonUpTime < 0.040 && dist < 4.5 {
             return
         }
 
-        // Hold 1-2px initial contact tremor for 8ms when starting from rest; discarded if a click lands immediately.
-        let wasIdle = (now - lastMoveTime) > 0.12
+        let wasIdle = (now - lastMoveTime) > 0.085
         lastMoveTime = now
-        if wasIdle && dist < 2.2 && microMoveTimer == nil {
-            pendingMicroX = dx
-            pendingMicroY = dy
-            let timer = Timer(timeInterval: 0.008, repeats: false) { [weak self] _ in
+
+        // Buffer initial capacitive finger-touchdown roll for up to 18ms (up to 9.0 raw units).
+        // If a tap or physical click lands within that window, discard the roll so the cursor stays
+        // completely still; if the user keeps moving, flush immediately with zero lost motion.
+        if wasIdle && dist < 9.0 && rollTimer == nil {
+            pendingRollX = dx
+            pendingRollY = dy
+            rollStartTime = now
+            let timer = Timer(timeInterval: 0.018, repeats: false) { [weak self] _ in
                 guard let self else { return }
-                self.microMoveTimer = nil
-                let mx = self.pendingMicroX
-                let my = self.pendingMicroY
-                self.pendingMicroX = 0
-                self.pendingMicroY = 0
+                self.rollTimer = nil
+                let mx = self.pendingRollX
+                let my = self.pendingRollY
+                self.pendingRollX = 0
+                self.pendingRollY = 0
+                self.rollStartTime = 0
                 if mx != 0 || my != 0 {
                     self.commitDelta(mx, my)
                 }
             }
             RunLoop.main.add(timer, forMode: .common)
-            microMoveTimer = timer
+            rollTimer = timer
             return
         }
 
-        var totalDx = dx
-        var totalDy = dy
-        if microMoveTimer != nil {
-            totalDx += pendingMicroX
-            totalDy += pendingMicroY
-            discardPendingMicroMove()
+        if rollTimer != nil {
+            let totalX = pendingRollX + dx
+            let totalY = pendingRollY + dy
+            let totalDist = hypot(totalX, totalY)
+            if totalDist < 9.0 && (now - rollStartTime) < 0.018 {
+                pendingRollX = totalX
+                pendingRollY = totalY
+                return
+            }
+            discardPendingRoll()
+            commitDelta(totalX, totalY)
+            return
         }
-        commitDelta(totalDx, totalDy)
+
+        commitDelta(dx, dy)
     }
 
     private func button(_ physicalButton: Int32, _ pressed: Bool) {
@@ -406,11 +428,11 @@ final class HardwareMouse {
         }
         if pressed {
             // Suppress duplicate tap-click emitted by iPadOS within 85ms of a physical Magic Keyboard trackpad click.
-            if guestButton == 0 && (pendingReleaseTimers[0] != nil || ((now - lastButtonUpTime) < 0.085 && postClickTravel < 4.0)) {
+            if guestButton == 0 && (pendingReleaseTimers[0] != nil || ((now - lastButtonUpTime) < 0.085 && postClickTravel < 5.0)) {
                 suppressedDuplicateLeft = true
                 return
             }
-            discardPendingMicroMove()
+            discardPendingRoll()
             restX = 0
             restY = 0
             if let timer = pendingReleaseTimers.removeValue(forKey: guestButton) {

@@ -91,7 +91,6 @@ struct Trackpad: UIViewRepresentable {
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
             let samples = makeSamples(touches)
             guard !samples.isEmpty else { return }
-            // Ensure any previous synthetic click pulse finishes before the next tap starts.
             flushPendingClickRelease()
             if engine.activeFingerCount == 0 {
                 lightBuzz.prepare()
@@ -161,7 +160,6 @@ struct Trackpad: UIViewRepresentable {
             while idx < actions.count {
                 let action = actions[idx]
 
-                // Separate zero-duration synthetic click pulses by ~20ms so USB HID polling never drops them.
                 if case let .mouseButton(button, true) = action,
                    idx + 1 < actions.count,
                    case let .mouseButton(nextButton, false) = actions[idx + 1],

@@ -37,13 +37,36 @@ static int lock_running(void);
 /* A Mac app ran through the translation layer in this launch (henge-tl.c): it may have remapped part of the JIT region. */
 _Atomic int henge_tl_ran;
 
-/* What About This Mac reports (DeviceIdentity.swift): the device Henge runs on, as the guest sees it. */
+/* What About This Mac and hardware identifiers report to the guest. */
 static char identity_soc[32], identity_name[32], identity_model[32];
+static char identity_board[32], identity_serial[32];
+static uint8_t identity_mac[6];
+static int identity_has_mac;
 
 void henge_vm_set_identity(const char *soc_name, const char *product_name, const char *model_id) {
     snprintf(identity_soc, sizeof identity_soc, "%s", soc_name ? soc_name : "");
     snprintf(identity_name, sizeof identity_name, "%s", product_name ? product_name : "");
     snprintf(identity_model, sizeof identity_model, "%s", model_id ? model_id : "");
+    identity_board[0] = 0;
+    identity_serial[0] = 0;
+    identity_has_mac = 0;
+}
+
+void henge_vm_set_hardware_identity(const char *soc_name, const char *product_name, const char *model_id,
+                                    const char *board_id, const char *serial, const char *mac_en0) {
+    snprintf(identity_soc, sizeof identity_soc, "%s", soc_name ? soc_name : "");
+    snprintf(identity_name, sizeof identity_name, "%s", product_name ? product_name : "");
+    snprintf(identity_model, sizeof identity_model, "%s", model_id ? model_id : "");
+    snprintf(identity_board, sizeof identity_board, "%s", board_id ? board_id : "");
+    snprintf(identity_serial, sizeof identity_serial, "%s", serial ? serial : "");
+    identity_has_mac = 0;
+    if (mac_en0 && *mac_en0) {
+        unsigned int b[6] = {0};
+        if (sscanf(mac_en0, "%2x:%2x:%2x:%2x:%2x:%2x", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) == 6) {
+            for (int i = 0; i < 6; i++) identity_mac[i] = (uint8_t)b[i];
+            identity_has_mac = 1;
+        }
+    }
 }
 
 static void on_exit(int reason, int sync_failed) {

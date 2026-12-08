@@ -109,6 +109,7 @@ uint8_t *hv_cfg_create(HvMachine *m, uint64_t pa, const HvCfgParams *p) {
     put_str(c->serial, p->serial ? p->serial : "1234");
     put_str(c->unk8, "D/A");
     put_str(c->model, p->model ? p->model : "VM0001");
+    if (p->mlb && *p->mlb) put_str(c->mlb, p->mlb);
     c->unk10 = 1;
     put_str(c->soc_name, p->soc_name ? p->soc_name : "Apple M1 (Virtual)");
     /* Experiment (HV_CFG_POKE="0x8=0,0x2c=0"): override 32-bit words, to find

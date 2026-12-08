@@ -296,6 +296,25 @@ static void patch_name_in_place(uint64_t off) {
     fprintf(stderr, "hengevm: device tree: patched product-name in place at RAM +%llx\n", (unsigned long long)off);
 }
 
+static void patch_mlb_near(uint64_t off) {
+    if (!want_mlb[0]) return;
+    char mlb_key[32] = "mlb-serial-number";
+    uint64_t start = off > 65536 ? ((off - 65536) & ~3ull) : 0;
+    uint64_t end = off + 65536 <= ram_size ? off + 65536 : ram_size;
+    uint32_t need = (uint32_t)strlen(want_mlb) + 1;
+    for (uint64_t pos = start; pos + 36 <= end; pos += 4) {
+        if (memcmp(ram + pos, mlb_key, 32) != 0) continue;
+        uint32_t sz = le32(ram + pos + 32) & 0x7fffffff;
+        if (sz < need || sz > 64 || pos + 36 + sz > ram_size) continue;
+        if (replace_zeroed(ram + pos + 36, sz, want_mlb)) {
+            total_changed++;
+            fprintf(stderr, "hengevm: device tree: patched mlb-serial-number in place at RAM +%llx\n",
+                    (unsigned long long)(pos + 36));
+            return;
+        }
+    }
+}
+
 static void find_by_string(void) {
     if (have_final) return;
     size_t nlen = strlen(STOCK_NAME) + 1;
@@ -326,6 +345,7 @@ static void find_by_string(void) {
             fprintf(stderr, "hengevm: device tree: no tree magic before the string at +%llx; patching the string\n",
                     (unsigned long long)hoff);
         patch_name_in_place(hoff);
+        patch_mlb_near(hoff);
         pos = hoff + nlen;
     }
 }

@@ -299,8 +299,8 @@ static void patch_name_in_place(uint64_t off) {
 static void patch_mlb_near(uint64_t off) {
     if (!want_mlb[0]) return;
     char mlb_key[32] = "mlb-serial-number";
-    uint64_t start = off > 65536 ? ((off - 65536) & ~3ull) : 0;
-    uint64_t end = off + 65536 <= ram_size ? off + 65536 : ram_size;
+    uint64_t start = off > 524288 ? ((off - 524288) & ~3ull) : 0;
+    uint64_t end = off + 4096 <= ram_size ? off + 4096 : ram_size;
     uint32_t need = (uint32_t)strlen(want_mlb) + 1;
     for (uint64_t pos = start; pos + 36 <= end; pos += 4) {
         if (memcmp(ram + pos, mlb_key, 32) != 0) continue;

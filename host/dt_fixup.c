@@ -296,6 +296,28 @@ static void patch_name_in_place(uint64_t off) {
     fprintf(stderr, "hengevm: device tree: patched product-name in place at RAM +%llx\n", (unsigned long long)off);
 }
 
+static void patch_model_in_place(void) {
+    static int model_patched = 0;
+    if (model_patched || !want_model[0]) return;
+    size_t mlen = strlen(STOCK_MODEL) + 1;
+    uint32_t need = (uint32_t)strlen(want_model) + 1;
+    if (need > mlen) return;
+    uint64_t pos = 0;
+    int patched = 0;
+    while (pos + mlen <= ram_size) {
+        const uint8_t *hit = memmem(ram + pos, ram_size - pos, STOCK_MODEL, mlen);
+        if (!hit) break;
+        uint64_t off = (uint64_t)(hit - ram);
+        memcpy(ram + off, want_model, need);
+        memset(ram + off + need, 0, mlen - need);
+        total_changed++;
+        patched++;
+        fprintf(stderr, "hengevm: device tree: patched model in place at RAM +%llx\n", (unsigned long long)off);
+        pos = off + mlen;
+    }
+    if (patched) model_patched = 1;
+}
+
 static void patch_mlb_near(uint64_t off) {
     if (!want_mlb[0]) return;
     static const char mlb_key[32] = "mlb-serial-number";

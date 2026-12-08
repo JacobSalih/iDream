@@ -42,6 +42,11 @@ static char identity_soc[32], identity_name[32], identity_model[32];
 static char identity_board[32], identity_serial[32], identity_mlb[32];
 static uint8_t identity_mac[6];
 static int identity_has_mac;
+static int recovery_boot;
+
+void henge_vm_set_recovery(int enabled) {
+    recovery_boot = enabled ? 1 : 0;
+}
 
 void henge_vm_set_identity(const char *soc_name, const char *product_name, const char *model_id) {
     snprintf(identity_soc, sizeof identity_soc, "%s", soc_name ? soc_name : "");

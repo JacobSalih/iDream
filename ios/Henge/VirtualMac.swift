@@ -1,5 +1,84 @@
 import Foundation
 
+enum MacHardwareIdentity {
+    struct Preset: Identifiable, Hashable {
+        let id: String
+        let title: String
+        let productName: String
+        let modelID: String
+        let boardID: String
+        let chipName: String
+    }
+
+    static let defaultProductName = "MacBook Air 13\" (M5)"
+    static let defaultModelID = "Mac17,3"
+    static let defaultBoardID = "J813AP"
+    static let defaultChipName = "Apple M5"
+
+    static let presets: [Preset] = [
+        Preset(id: "air13m5", title: "Air 13\" M5", productName: "MacBook Air 13\" (M5)", modelID: "Mac17,3", boardID: "J813AP", chipName: "Apple M5"),
+        Preset(id: "air15m5", title: "Air 15\" M5", productName: "MacBook Air 15\" (M5)", modelID: "Mac17,4", boardID: "J815AP", chipName: "Apple M5"),
+        Preset(id: "pro14m5", title: "Pro 14\" M5", productName: "MacBook Pro 14\" (M5)", modelID: "Mac17,5", boardID: "J714AP", chipName: "Apple M5")
+    ]
+
+    private static let appleChars = Array("0123456789ABCDEFGHJKLMNPQRTUVWXY")
+    private static let serialPrefixes = ["C02", "FVF", "G8W", "H0Y", "W80", "Y02"]
+    private static let appleOUIs: [[UInt8]] = [
+        [0x3C, 0x22, 0xFB],
+        [0xA4, 0x83, 0xE7],
+        [0xF0, 0x18, 0x98],
+        [0x88, 0x66, 0x5A],
+        [0x14, 0x7D, 0xDA],
+        [0xAC, 0xBC, 0x32]
+    ]
+
+    static func generateSerial() -> String {
+        let prefix = serialPrefixes.randomElement() ?? "C02"
+        var result = prefix
+        for _ in 0..<7 {
+            result.append(appleChars.randomElement() ?? "X")
+        }
+        return result
+    }
+
+    static func generateMLB(boardID: String = defaultBoardID) -> String {
+        let prefix = serialPrefixes.randomElement() ?? "C02"
+        let cleanBoard = boardID.uppercased().filter { appleChars.contains($0) }
+        let boardTag = String((cleanBoard + "J813").prefix(4))
+        var tail = ""
+        for _ in 0..<10 {
+            tail.append(appleChars.randomElement() ?? "M")
+        }
+        return prefix + String(tail.prefix(4)) + boardTag + String(tail.suffix(6))
+    }
+
+    static func generateMacAddress() -> String {
+        let oui = appleOUIs.randomElement() ?? [0x3C, 0x22, 0xFB]
+        let b3 = UInt8.random(in: 0x01...0xFE)
+        let b4 = UInt8.random(in: 0x01...0xFE)
+        let b5 = UInt8.random(in: 0x01...0xF8)
+        return String(format: "%02X:%02X:%02X:%02X:%02X:%02X", oui[0], oui[1], oui[2], b3, b4, b5)
+    }
+
+    static func generateECID() -> UInt64 {
+        UInt64.random(in: 0x0001_0000_0000_0001...0x001F_FFFF_FFFF_FFFE)
+    }
+
+    static func normalizeMacAddress(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let hex = raw.uppercased().filter { ("0"..."9").contains($0) || ("A"..."F").contains($0) }
+        guard hex.count == 12 else { return nil }
+        var pairs: [String] = []
+        var idx = hex.startIndex
+        for _ in 0..<6 {
+            let next = hex.index(idx, offsetBy: 2)
+            pairs.append(String(hex[idx..<next]))
+            idx = next
+        }
+        return pairs.joined(separator: ":")
+    }
+}
+
 /// A Mac's portable identity and saved hardware configuration.
 struct VirtualMac: Identifiable, Codable, Hashable {
     var id = UUID()
@@ -22,6 +101,15 @@ struct VirtualMac: Identifiable, Codable, Hashable {
     var externalRelativePath: String?
     var cpuCount: Int?
 
+    // Persistent Mac hardware identity for Apple ID / Apple Music / iCloud
+    var hardwareProductName: String?
+    var hardwareModelID: String?
+    var hardwareBoardID: String?
+    var hardwareChipName: String?
+    var hardwareSerial: String?
+    var hardwareMLB: String?
+    var hardwareMacAddress: String?
+
     var isExternal: Bool { externalFolderBookmark != nil }
     var adaptsToHost: Bool { autoAdaptToHost ?? isExternal }
     var effectiveRAMMB: Int { adaptsToHost ? Device.adaptiveGuestRAMMB : ramMB }
@@ -36,6 +124,106 @@ struct VirtualMac: Identifiable, Codable, Hashable {
         let cap = adaptsToHost ? Device.maxSafeCPUs : Device.maxCPUCount
         return max(1, min(configuredCPUs, cap))
     }
+
+    var resolvedProductName: String {
+        let trimmed = hardwareProductName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty { return String(trimmed.prefix(23)) }
+        if reportHostIdentity == true { return String(Device.marketingName.prefix(23)) }
+        return MacHardwareIdentity.defaultProductName
+    }
+
+    var resolvedModelID: String {
+        let trimmed = hardwareModelID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty { return String(trimmed.prefix(13)) }
+        if reportHostIdentity == true, reportHostModelID == true {
+            return String(Device.snappedModelIdentifier(forOS: osName).prefix(13))
+        }
+        return MacHardwareIdentity.defaultModelID
+    }
+
+    var resolvedBoardID: String {
+        let trimmed = hardwareBoardID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? MacHardwareIdentity.defaultBoardID : String(trimmed.prefix(16))
+    }
+
+    var resolvedChipName: String {
+        let trimmed = hardwareChipName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty { return String(trimmed.prefix(31)) }
+        if reportHostIdentity == true, let hostChip = Device.chipName, !hostChip.isEmpty {
+            return String(hostChip.prefix(31))
+        }
+        return MacHardwareIdentity.defaultChipName
+    }
+
+    var resolvedSerial: String {
+        let trimmed = hardwareSerial?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
+        return trimmed.isEmpty ? MacHardwareIdentity.generateSerial() : String(trimmed.prefix(20))
+    }
+
+    var resolvedMLB: String {
+        let trimmed = hardwareMLB?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
+        return trimmed.isEmpty ? MacHardwareIdentity.generateMLB(boardID: resolvedBoardID) : String(trimmed.prefix(24))
+    }
+
+    var resolvedMacAddress: String {
+        MacHardwareIdentity.normalizeMacAddress(hardwareMacAddress) ?? MacHardwareIdentity.generateMacAddress()
+    }
+
+    var formattedECID: String {
+        String(format: "0x%016llX", ecid)
+    }
+
+    @discardableResult
+    mutating func ensureHardwareIdentity() -> Bool {
+        var changed = false
+        if hardwareProductName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+            hardwareProductName = (reportHostIdentity == true)
+                ? String(Device.marketingName.prefix(23))
+                : MacHardwareIdentity.defaultProductName
+            changed = true
+        }
+        if hardwareModelID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+            hardwareModelID = (reportHostIdentity == true && reportHostModelID == true)
+                ? String(Device.snappedModelIdentifier(forOS: osName).prefix(13))
+                : MacHardwareIdentity.defaultModelID
+            changed = true
+        }
+        if hardwareBoardID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+            hardwareBoardID = MacHardwareIdentity.defaultBoardID
+            changed = true
+        }
+        if hardwareChipName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+            hardwareChipName = (reportHostIdentity == true ? Device.chipName : nil) ?? MacHardwareIdentity.defaultChipName
+            changed = true
+        }
+        if hardwareSerial?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+            hardwareSerial = MacHardwareIdentity.generateSerial()
+            changed = true
+        }
+        if hardwareMLB?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+            hardwareMLB = MacHardwareIdentity.generateMLB(boardID: resolvedBoardID)
+            changed = true
+        }
+        if MacHardwareIdentity.normalizeMacAddress(hardwareMacAddress) == nil {
+            hardwareMacAddress = MacHardwareIdentity.generateMacAddress()
+            changed = true
+        }
+        return changed
+    }
+
+    mutating func regenerateHardwareIdentity(resetECID: Bool = false) {
+        if (hardwareProductName ?? "").isEmpty { hardwareProductName = MacHardwareIdentity.defaultProductName }
+        if (hardwareModelID ?? "").isEmpty { hardwareModelID = MacHardwareIdentity.defaultModelID }
+        if (hardwareBoardID ?? "").isEmpty { hardwareBoardID = MacHardwareIdentity.defaultBoardID }
+        if (hardwareChipName ?? "").isEmpty { hardwareChipName = MacHardwareIdentity.defaultChipName }
+        hardwareSerial = MacHardwareIdentity.generateSerial()
+        hardwareMLB = MacHardwareIdentity.generateMLB(boardID: resolvedBoardID)
+        hardwareMacAddress = MacHardwareIdentity.generateMacAddress()
+        if resetECID {
+            ecid = MacHardwareIdentity.generateECID()
+        }
+    }
+
     mutating func overrideRAMMB(_ value: Int) {
         guard GuestRAMBudget.isValidPortableRAMMB(value) else { return }
         freezeEffectiveHardware()

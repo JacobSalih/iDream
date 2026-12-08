@@ -13,6 +13,7 @@ struct SessionView: View {
     @State private var error: String?
     @State private var state: Int32 = 0
     @State private var bootAttempt = 0
+    @State private var bootInRecovery = false
     @State private var retainedSnapshot = false
     @State private var confirmDiscard = false
     @State private var cpusOn: Int32 = 0

@@ -7,31 +7,23 @@
 #include <time.h>
 #include <unistd.h>
 
-/* See dt_fixup.h. A background thread (hv_dt_fixup_run) scans guest RAM while
-   iBoot runs, so a pass over even 8 GB never stalls the guest's CPU. It looks
-   two ways: the tree's magic (page-aligned anywhere, 16-byte aligned in the low
-   heap), and the exact address boot_args names (DeviceTreeP) — the final blob
-   the kernel takes, wherever iBoot put it. Once boot_args names it, that one
-   blob is re-patched every millisecond until the caller stops us at the first
-   GPU frame, by which point the kernel has the tree in its registry. */
-
 #define STOCK_NAME "Apple Virtual Machine 1"
 #define STOCK_MODEL "VirtualMac2,1"
 #define SCAN_WINDOW (256ull << 20)
-#define SCAN_EVERY 0.05
+#define SCAN_EVERY 0.001
 #define GIVE_UP 120.0
 
 static uint8_t *ram;
 static uint64_t ram_size, ram_base;
 static char want_name[32], want_model[32];
-static _Atomic int active; /* the scan thread reads it; stop() clears it from the guest thread */
+static _Atomic int active;
 static int total_changed, diag;
 static double started, last_pass;
 static uint64_t tracked[8];
 static int ntracked;
-static uint64_t final_off, final_len; /* the tree boot_args names, once known */
-static int have_final, final_adt; /* final_adt: Apple's magic-less ADT, not an FDT blob */
-static uint64_t passes, magic_seen, magic_valid, string_hits; /* what the scan saw, for the stop summary */
+static uint64_t final_off, final_len;
+static int have_final, final_adt;
+static uint64_t passes, magic_seen, magic_valid, string_hits;
 static int magic_logged, ba_logged;
 
 static double now(void) {
@@ -48,7 +40,6 @@ static uint32_t le32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-/* A flattened device tree (v17 header), whole within avail. */
 static int is_dtb(const uint8_t *b, uint64_t avail) {
     if (avail < 40 || be32(b) != 0xd00dfeed) return 0;
     uint32_t total = be32(b + 4), off_struct = be32(b + 8), off_strings = be32(b + 12);
@@ -58,23 +49,15 @@ static int is_dtb(const uint8_t *b, uint64_t avail) {
            size_strings <= total - off_strings;
 }
 
-/* A shorter string is NUL-padded to the property's length: the tree is edited
-   in place, and device-tree strings are read as C strings. The slot may be
-   larger than the stock string (a fixed-size field), so only its prefix needs
-   to match. Only the stock value is replaced, so another pass changes nothing,
-   and a value iBoot put back is replaced again. */
 static int replace(uint8_t *data, uint32_t len, const char *stock, const char *want) {
     uint32_t sl = (uint32_t)strlen(stock), n = (uint32_t)strlen(want) + 1;
     if (n > len || len < sl || memcmp(data, stock, sl)) return 0;
-    if (len > sl && data[sl] != 0) return 0; /* the stock string must end here */
+    if (len > sl && data[sl] != 0) return 0;
     memcpy(data, want, n);
     memset(data + n, 0, len - n);
     return 1;
 }
 
-/* One mismatch is worth the whole story: the slot's real size and value say
-   whether the firmware differs from what this expects. A value already rewritten
-   is not a mismatch. */
 static void mismatch(const char *prop, const uint8_t *data, uint32_t len, const char *stock, const char *want) {
     if (diag) return;
     uint32_t wl = (uint32_t)strlen(want) + 1;
@@ -84,11 +67,6 @@ static void mismatch(const char *prop, const uint8_t *data, uint32_t len, const 
             prop, len, (int)(len < 60 ? len : 60), (const char *)data, stock, want);
 }
 
-/* Apple's ADT (m1n1 proxyclient/m1n1/adt.py): no magic. A node is {u32 prop_count,
-   u32 child_count, prop_count properties, child_count child nodes}; a property is
-   {char name[32], u32 size, u8 value[size & 0x7fffffff]}, each property 4-aligned.
-   Patch identity properties by name and stock value — "model" by name leaves the
-   "compatible" array (driver matching) alone. Returns bytes consumed, 0 on error. */
 static uint64_t adt_walk(uint8_t *p, uint64_t avail, int depth, int *changed) {
     if (depth > 64 || avail < 8) return 0;
     uint32_t nprop = le32(p), nchild = le32(p + 4);
@@ -127,9 +105,9 @@ int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
     while (p + 4 <= stop) {
         uint32_t tok = be32(p);
         p += 4;
-        if (tok == 9) break;    /* FDT_END */
-        if (tok == 4) continue; /* FDT_NOP */
-        if (tok == 1) {         /* FDT_BEGIN_NODE: name, NUL-terminated, padded to 4 */
+        if (tok == 9) break;
+        if (tok == 4) continue;
+        if (tok == 1) {
             const uint8_t *name = p;
             while (p < stop && *p) p++;
             if (p >= stop) break;
@@ -140,12 +118,12 @@ int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
             if (depth == 2) in_product = !strcmp((const char *)name, "product");
             continue;
         }
-        if (tok == 2) { /* FDT_END_NODE */
+        if (tok == 2) {
             if (depth == 2) in_product = 0;
             depth--;
             continue;
         }
-        if (tok != 3 || p + 8 > stop) break; /* FDT_PROP: {len, nameoff, data} */
+        if (tok != 3 || p + 8 > stop) break;
         uint32_t len = be32(p), nameoff = be32(p + 4);
         p += 8;
         if (len > (uint64_t)(stop - p) || nameoff >= size_strings ||
@@ -197,7 +175,6 @@ int hv_dt_fixup_start(uint8_t *r, uint64_t size, uint64_t base, const char *prod
     return active;
 }
 
-/* Rewrite the held final tree in its own format. */
 static int patch_final(void) {
     if (final_adt) {
         int ch = 0;
@@ -216,7 +193,7 @@ int hv_dt_fixup_tree(uint64_t offset, uint64_t len) {
         n = hv_dt_fixup_blob(b, len);
     } else {
         int ch = 0;
-        if (!adt_walk(b, len, 0, &ch)) return 0; /* neither an FDT blob nor an ADT */
+        if (!adt_walk(b, len, 0, &ch)) return 0;
         adt = 1;
         n = ch;
     }
@@ -234,8 +211,6 @@ int hv_dt_fixup_tree(uint64_t offset, uint64_t len) {
     return 1;
 }
 
-/* Patch a tree found by the scan, remembering it so a value iBoot puts back is
-   replaced again. */
 static void consider(uint64_t off, uint64_t avail) {
     if (!is_dtb(ram + off, avail)) return;
     int known = 0;
@@ -249,18 +224,11 @@ static void consider(uint64_t off, uint64_t avail) {
     }
 }
 
-/* boot_args names the final tree's exact address: DeviceTreeP at +96 (q[12]),
-   length at +104 (q[13]); try +88 (q[11]) too in case this revision has no
-   machineType. DeviceTreeP is a kASLR-slid VIRTUAL address (0xfffffe…): physical
-   is vaddr - virt_base + phys_base, as m1n1's boot protocol documents. The magic
-   check decides which candidate is right. */
 static uint64_t dt_phys(uint64_t v, uint64_t virt_base, uint64_t phys_base) {
     if (v >> 40 == 0xfffffe && virt_base) return v - virt_base + phys_base;
-    return v; /* already physical */
+    return v;
 }
 
-/* A quick gate before the full parse: an FDT magic, or an ADT root with sane
-   nonzero counts. Keeps the walker off obvious garbage. */
 static int looks_like_tree(const uint8_t *b, uint64_t avail) {
     if (avail < 40) return 0;
     if (be32(b) == 0xd00dfeed) return 1;
@@ -273,7 +241,7 @@ static void find_boot_args_tree(void) {
     for (uint64_t off = 0; off + 0x1000 <= ram_size; off += 0x4000) {
         const uint64_t *q = (const uint64_t *)(ram + off);
         const uint16_t *h = (const uint16_t *)(ram + off);
-        if (h[0] < 2 || h[0] > 3 || h[1] < 1 || h[1] > 3) continue; /* revision, version */
+        if (h[0] < 2 || h[0] > 3 || h[1] < 1 || h[1] > 3) continue;
         if (q[1] >> 40 != 0xfffffe || q[2] < ram_base || q[2] >= ram_base + ram_size || q[3] == 0 || q[3] > ram_size)
             continue;
         if (ba_logged < 3) {
@@ -301,11 +269,6 @@ static void find_boot_args_tree(void) {
     }
 }
 
-/* The surest anchor: the product-name string the kernel displays. boot_args may
-   point at a wrapped tree, and the magic may sit at any alignment, so find the
-   string itself, then the tree header before it. If the tree parses, both strings
-   are rewritten through it; if its format is opaque, the display string is patched
-   in place (safe for product-name; the model identifier is left to a real tree). */
 static void patch_name_in_place(uint64_t off) {
     uint32_t sl = (uint32_t)strlen(STOCK_NAME) + 1, n = (uint32_t)strlen(want_name) + 1;
     if (!want_name[0] || n > sl || memcmp(ram + off, STOCK_NAME, sl)) return;
@@ -317,7 +280,7 @@ static void patch_name_in_place(uint64_t off) {
 
 static void find_by_string(void) {
     if (have_final) return;
-    size_t nlen = strlen(STOCK_NAME) + 1; /* the property value, NUL included */
+    size_t nlen = strlen(STOCK_NAME) + 1;
     uint64_t pos = 0;
     int hits = 0;
     while (pos + nlen <= ram_size) {
@@ -328,8 +291,6 @@ static void find_by_string(void) {
         if (hits < 3)
             fprintf(stderr, "hengevm: device tree: product-name string at RAM +%llx\n", (unsigned long long)hoff);
         hits++;
-        /* The tree's magic precedes the string; walk back to the nearest valid
-           header whose span reaches the string. */
         uint64_t floor = hoff > (1u << 20) ? hoff - (1u << 20) : 0;
         int found = 0;
         for (uint64_t b = hoff & ~3ull; b > floor; b -= 4) {
@@ -351,10 +312,11 @@ static void find_by_string(void) {
     }
 }
 
-/* One scan pass. Runs on the background thread (or, in tests, inline). */
 static void scan_pass(void) {
     passes++;
-    /* Trees already found may have had a value put back. */
+    find_boot_args_tree();
+    if (have_final) return;
+
     for (int i = 0; i < ntracked; i++) {
         if (tracked[i] + 40 > ram_size || !is_dtb(ram + tracked[i], ram_size - tracked[i])) continue;
         int n = hv_dt_fixup_blob(ram + tracked[i], ram_size - tracked[i]);
@@ -364,7 +326,6 @@ static void scan_pass(void) {
             total_changed += n;
         }
     }
-    /* Page-aligned trees anywhere in RAM: iBoot may load the tree high. */
     for (uint64_t off = 0; off + 40 <= ram_size; off += 0x1000) {
         const uint8_t *b = ram + off;
         if (b[0] != 0xd0 || b[1] != 0x0d || b[2] != 0xfe || b[3] != 0xed) continue;
@@ -380,13 +341,6 @@ static void scan_pass(void) {
         magic_valid++;
         consider(off, ram_size - off);
     }
-    /* Finer: iBoot's heap allocations are 16-byte aligned, not always page-aligned. */
-    uint64_t limit = ram_size < SCAN_WINDOW ? ram_size : SCAN_WINDOW;
-    for (uint64_t off = 0; off + 40 <= limit; off += 16) {
-        const uint8_t *b = ram + off;
-        if (b[0] == 0xd0 && b[1] == 0x0d && b[2] == 0xfe && b[3] == 0xed) consider(off, limit - off);
-    }
-    find_boot_args_tree();
     find_by_string();
 }
 
@@ -398,7 +352,6 @@ void hv_dt_fixup_poll(void) {
         active = 0;
         return;
     }
-    /* The final tree, once boot_args has named it: re-patch at once, no throttle. */
     if (have_final) {
         int n = patch_final();
         if (n) {
@@ -417,7 +370,7 @@ static void *scan_thread(void *arg) {
     (void)arg;
     while (active) {
         hv_dt_fixup_poll();
-        usleep(1000);
+        usleep(500);
     }
     return NULL;
 }

@@ -687,6 +687,14 @@ struct SessionView: View {
                     LabeledContent(L10n.text("Translation Rate"), value: String(format: "%.1f M/s", blocksPerSecond / 1e6))
                     LabeledContent(L10n.text("Network Packets"), value: L10n.format("TX %@, RX %@", String(describing: framesOut), String(describing: framesIn)))
                     LabeledContent(L10n.text("Uptime"), value: L10n.format("%@ s", String(describing: Int(Date().timeIntervalSince(started)))))
+                    if state == 1 {
+                        Button(L10n.text("Reboot to Recovery"), role: .destructive) {
+                            showDetails = false
+                            bootInRecovery = true
+                            let currentMac = runningMac ?? mac
+                            InstantResume.forceStop(currentMac)
+                        }
+                    }
                 }
                 Section(L10n.text("Memory Status")) {
                     MemoryStatusView(ramMB: requestedRAMMB)
@@ -857,8 +865,11 @@ struct SessionView: View {
             self.error = L10n.format("Could not verify snapshot, VM not started: %@", error.localizedDescription)
             return
         }
+        let wantRecovery = bootInRecovery
+        bootInRecovery = false
+        henge_vm_set_recovery(wantRecovery ? 1 : 0)
         let rc: Int32
-        if hasSnapshot {
+        if hasSnapshot && !wantRecovery {
             guard InstantResume.enabled else {
                 retainedSnapshot = true
                 error = L10n.text("\"Auto-Save State on Background\" is disabled. Your snapshot is preserved; re-enable it in Settings to resume.")
@@ -903,7 +914,7 @@ struct SessionView: View {
             return
         }
         bootRAM = ram
-        if hasSnapshot { bootCPUs = activeCPUs }
+        if hasSnapshot && !wantRecovery { bootCPUs = activeCPUs }
         ramMode = henge_vm_ram_mode()
         henge_vm_set_cursor_style(Int32(cursorScale), sharpCursor ? 1 : 0)
         HengeLog.log("session", "active RAM \(ram) MB, CPUs \(bootCPUs), backing mode \(ramMode)")
@@ -938,7 +949,7 @@ struct SessionView: View {
                 henge_vm_absolute_cancel()
                 UIApplication.shared.isIdleTimerDisabled = false
                 HengeLog.log("session", "showing stopped Mac: \(String(cString: henge_vm_exit_reason()))")
-                if henge_vm_exit_outcome() == Int32(HENGE_VM_OUTCOME_RESTART.rawValue) && henge_vm_can_start() != 0 {
+                if (henge_vm_exit_outcome() == Int32(HENGE_VM_OUTCOME_RESTART.rawValue) || bootInRecovery) && henge_vm_can_start() != 0 {
                     bootAttempt += 1
                 }
                 break

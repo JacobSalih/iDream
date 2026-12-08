@@ -431,9 +431,11 @@ final class Machines: ObservableObject {
     }
 
     func add(_ mac: VirtualMac) {
-        clearEjectedFlag(for: mac.id)
-        all.removeAll { $0.id == mac.id }
-        all.append(mac)
+        var prepared = mac
+        _ = prepared.ensureHardwareIdentity()
+        clearEjectedFlag(for: prepared.id)
+        all.removeAll { $0.id == prepared.id }
+        all.append(prepared)
         save()
     }
 

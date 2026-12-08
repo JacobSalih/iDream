@@ -133,7 +133,14 @@ final class Machines: ObservableObject {
             osName: mac.osName,
             lastUsed: mac.lastUsed,
             reportHostIdentity: mac.reportHostIdentity,
-            portableAutoAdapt: mac.autoAdaptToHost
+            portableAutoAdapt: mac.autoAdaptToHost,
+            hardwareProductName: mac.hardwareProductName,
+            hardwareModelID: mac.hardwareModelID,
+            hardwareBoardID: mac.hardwareBoardID,
+            hardwareChipName: mac.hardwareChipName,
+            hardwareSerial: mac.hardwareSerial,
+            hardwareMLB: mac.hardwareMLB,
+            hardwareMacAddress: mac.hardwareMacAddress
         )
         if let data = try? JSONEncoder().encode(info) {
             try? data.write(to: dir.appendingPathComponent("machine.json"), options: .atomic)
@@ -179,7 +186,15 @@ final class Machines: ObservableObject {
                     ?? (64 << 30)
                 var mac = VirtualMac(id: id, name: info.name ?? "Mac", ecid: info.ecid, seed: info.seed ?? 0,
                                      ramMB: info.ramMB ?? Device.adaptiveGuestRAMMB, diskBytes: actualDisk,
-                                     cpuCount: info.cpuCount)
+                                     cpuCount: info.cpuCount,
+                                     hardwareProductName: info.hardwareProductName,
+                                     hardwareModelID: info.hardwareModelID,
+                                     hardwareBoardID: info.hardwareBoardID,
+                                     hardwareChipName: info.hardwareChipName,
+                                     hardwareSerial: info.hardwareSerial,
+                                     hardwareMLB: info.hardwareMLB,
+                                     hardwareMacAddress: info.hardwareMacAddress)
+                _ = mac.ensureHardwareIdentity()
                 let os = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 mac.osName = os.isEmpty ? nil : os
                 (mac.screenWidth, mac.screenHeight) = Device.fittingScreen
@@ -264,7 +279,15 @@ final class Machines: ObservableObject {
             let info = try JSONDecoder().decode(MachineFile.self, from: data)
             guard info.hasValidRAM else { throw message("Invalid RAM configuration in machine.json; must be between 1024 and 16384 MB.") }
             var mac = VirtualMac(name: info.name ?? folder.lastPathComponent, ecid: info.ecid, seed: info.seed ?? 0,
-                                 ramMB: info.ramMB ?? 2048, diskBytes: 0, cpuCount: info.cpuCount)
+                                 ramMB: info.ramMB ?? 2048, diskBytes: 0, cpuCount: info.cpuCount,
+                                 hardwareProductName: info.hardwareProductName,
+                                 hardwareModelID: info.hardwareModelID,
+                                 hardwareBoardID: info.hardwareBoardID,
+                                 hardwareChipName: info.hardwareChipName,
+                                 hardwareSerial: info.hardwareSerial,
+                                 hardwareMLB: info.hardwareMLB,
+                                 hardwareMacAddress: info.hardwareMacAddress)
+            _ = mac.ensureHardwareIdentity()
             importing = mac.name
             unpacked = 0
             let dest = mac.directory
@@ -1095,7 +1118,7 @@ final class Machines: ObservableObject {
             Self.writePortableManifest(for: updated, in: targetDir)
             update(updated)
             if fm.fileExists(atPath: targetDir.appendingPathComponent("disk.img").path) {
-                _ = try? Self.safelyDeleteMachineFiles(in: sourceDir, allowRemovingDirectory: true, approvedRoot: Self.root)
+                _ = try? Self.safelyDeleteMachineFiles(sourceDir, allowRemovingDirectory: true, approvedRoot: Self.root)
             }
             statusNotice = "Moved \"\(mac.name)\" to external SSD \"\(driveName)\"."
             HengeLog.log("machines", "moved \(mac.name) to external drive \(driveName)")
@@ -1314,6 +1337,14 @@ final class Machines: ObservableObject {
             if let name = info.name, !name.isEmpty { all[idx].name = name }
             if let resolvedOS { all[idx].osName = resolvedOS }
             all[idx].diskBytes = diskSize
+            if let v = info.hardwareProductName { all[idx].hardwareProductName = v }
+            if let v = info.hardwareModelID { all[idx].hardwareModelID = v }
+            if let v = info.hardwareBoardID { all[idx].hardwareBoardID = v }
+            if let v = info.hardwareChipName { all[idx].hardwareChipName = v }
+            if let v = info.hardwareSerial { all[idx].hardwareSerial = v }
+            if let v = info.hardwareMLB { all[idx].hardwareMLB = v }
+            if let v = info.hardwareMacAddress { all[idx].hardwareMacAddress = v }
+            _ = all[idx].ensureHardwareIdentity()
             if let remoteUsed = info.lastUsed {
                 if let localUsed = all[idx].lastUsed {
                     all[idx].lastUsed = max(localUsed, remoteUsed)
@@ -1339,8 +1370,16 @@ final class Machines: ObservableObject {
             externalDriveName: driveName,
             autoAdaptToHost: info.portableAutoAdapt ?? true,
             externalRelativePath: storedRelPath,
-            cpuCount: info.cpuCount
+            cpuCount: info.cpuCount,
+            hardwareProductName: info.hardwareProductName,
+            hardwareModelID: info.hardwareModelID,
+            hardwareBoardID: info.hardwareBoardID,
+            hardwareChipName: info.hardwareChipName,
+            hardwareSerial: info.hardwareSerial,
+            hardwareMLB: info.hardwareMLB,
+            hardwareMacAddress: info.hardwareMacAddress
         )
+        _ = mac.ensureHardwareIdentity()
         (mac.screenWidth, mac.screenHeight) = Device.fittingScreen
         ExternalDriveRegistry.shared.register(id: mac.id, folderURL: baseURL, relativePath: storedRelPath)
         all.append(mac)
@@ -1514,6 +1553,9 @@ final class Machines: ObservableObject {
         var kept: [VirtualMac] = []
         var refreshedAny = false
         for var mac in list {
+            if mac.ensureHardwareIdentity() {
+                refreshedAny = true
+            }
             if let bookmark = mac.externalFolderBookmark {
                 if let resolved = ExternalDriveRegistry.shared.resolveAndRegister(
                     id: mac.id,

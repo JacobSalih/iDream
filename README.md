@@ -114,7 +114,7 @@ To keep personal files on your external SSD completely safe, iDream provides two
 
 ### Interface, Sill Controls, Standalone Mac Apps & Engine Tuning
 
-- **Full English & Traditional Chinese Localization**: Covers the home screen, installation flow, hardware/storage settings, VM details, Instant Resume, standalone Mac app launching (experimental), the built-in JIT wizard & on-device pairing (iOS / iPadOS 27), and system permission prompts.
+- **Full English Localization**: Covers the home screen, installation flow, hardware/storage settings, VM details, Instant Resume, standalone Mac app launching (experimental), the built-in JIT wizard & on-device pairing (iOS / iPadOS 27), and system permission prompts.
 - **Sill Touch Gestures & Floating Adjustable Keyboard**:
   - Top capsule toolbar: **four-finger tap** or **four-finger long-press** toggles toolbar visibility.
   - Built-in dual-mode toggle inside the capsule bar:

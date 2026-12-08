@@ -285,7 +285,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     uint8_t mac[6] = {0x02, 0x48, 0x56, 0x4d, 0x00, 0x01};
     if (c->has_mac_en0) memcpy(mac, c->mac_en0, 6);
     HvCfgParams cfg = {.nr_cpus = (uint32_t)ncpus, .ecid = c->ecid, .seed = c->seed,
-                       .serial = c->serial, .model = c->model, .soc_name = c->soc_name};
+                       .serial = c->serial, .model = c->model, .soc_name = c->soc_name, .mlb = c->mlb};
     memcpy(cfg.mac_en0, mac, 6);
     if (c->has_mac_en0) {
         memcpy(cfg.mac_en1, mac, 6);

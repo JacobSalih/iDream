@@ -4,7 +4,7 @@ Default local output directory for packaged builds is `~/Downloads/iDream-Releas
 
 | Version | Notes | Status |
 | --- | --- | --- |
-| [0.0.1 / Build 1](v0.0.1-build1.md) | Initial iDream release: full rebrand preserving `com.henge.app` bundle ID, fixed Apple Developer Services authentication headers with live overrides, arm64-to-arm64 JIT engine, Metal GPU acceleration, built-in StikJIT & GetMoreRam, and standalone IPSW macOS installer | Active Release |
+| [0.0.1](v0.0.1.md) | Initial public iDream release: full rebrand preserving `com.henge.app`, Apple Silicon M5 hardware identity spoofing, 512 GB virtual SSD expansion, fixed Apple Developer auth & live Anisette overrides, built-in StikJIT & GetMoreRam (`No-Footprint` RAM), 120 Hz Metal GPU tuning, portable USB-C SSD support, Sill trackpad/direct touch & standalone Mac app mode | Active Release |
 
 ## Packaging
 
@@ -12,9 +12,9 @@ Default local output directory for packaged builds is `~/Downloads/iDream-Releas
 zsh ios/scripts/package_ipa.sh
 ```
 
-The packaging script names the output artifact using the app's `CFBundleShortVersionString` and `CFBundleVersion`, and copies `docs/releases/v<version>-build<build>.md` into the release folder if present (otherwise generating a default summary).
+The packaging script names the output artifact using the app's `CFBundleShortVersionString` and `CFBundleVersion`, and copies `docs/releases/v<version>.md` into the release folder if present (otherwise generating a default summary).
 
-- Use `HENGE_RELEASE_ROOT` to override the output directory or `HENGE_IPA_OUT` to specify a single output path.
+- Use `HENGE_RELEASE_ROOT` to override the output directory or `HENGE_IPA_OUT` to specify a single output path (e.g., `HENGE_IPA_OUT=./iDream-v0.0.1.ipa`).
 
 ## Installation & Data
 

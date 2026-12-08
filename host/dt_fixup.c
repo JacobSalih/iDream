@@ -373,6 +373,7 @@ static void find_by_string(void) {
                     (unsigned long long)hoff);
         patch_name_in_place(hoff);
         patch_mlb_near(hoff);
+        patch_model_in_place();
         pos = hoff + nlen;
     }
 }

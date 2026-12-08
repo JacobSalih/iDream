@@ -85,7 +85,8 @@ void henge_vm_set_display(uint32_t width, uint32_t height);
    are fixed up in the guest's device tree while iBoot runs (host/dt_fixup.c). */
 void henge_vm_set_identity(const char *soc_name, const char *product_name, const char *model_id);
 void henge_vm_set_hardware_identity(const char *soc_name, const char *product_name, const char *model_id,
-                                    const char *board_id, const char *serial, const char *mac_en0);
+                                    const char *board_id, const char *serial, const char *mac_en0,
+                                    const char *mlb);
 /* The panel's physical size; 0, 0 for the default (a ~122 ppi, 1x screen). Before boot. */
 void henge_vm_set_display_mm(uint32_t width_mm, uint32_t height_mm);
 void henge_vm_key(uint16_t code, int down);

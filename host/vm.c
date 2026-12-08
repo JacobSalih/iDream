@@ -718,11 +718,11 @@ static void flush_pending_move(int drop_micro_jitter) {
     int32_t dy = atomic_exchange(&pending_move_dy, 0);
     if (!dx && !dy) return;
     if (drop_micro_jitter && abs(dx) <= 2 && abs(dy) <= 2) return;
-    HvInputEvent axes[2];
-    unsigned count = 0;
-    if (dx) axes[count++] = (HvInputEvent){HV_EV_REL, HV_REL_X, dx};
-    if (dy) axes[count++] = (HvInputEvent){HV_EV_REL, HV_REL_Y, dy};
-    hv_virtio_input_report(board.mouse, axes, count);
+    HvInputEvent axes[2] = {
+        {HV_EV_REL, HV_REL_X, dx},
+        {HV_EV_REL, HV_REL_Y, dy},
+    };
+    hv_virtio_input_report(board.mouse, axes, 2);
 }
 
 static void move_now(void *ctx) {
@@ -745,14 +745,19 @@ static void left_update(void) {
     int down = left_user || left_click;
     if (down == left_sent) return;
     left_sent = down;
-    hv_virtio_input_report(board.mouse, &(HvInputEvent){HV_EV_KEY, HV_BTN_LEFT, down}, 1);
+    HvInputEvent evs[3] = {
+        {HV_EV_REL, HV_REL_X, 0},
+        {HV_EV_REL, HV_REL_Y, 0},
+        {HV_EV_KEY, HV_BTN_LEFT, down},
+    };
+    hv_virtio_input_report(board.mouse, evs, 3);
 }
 
 static void button_now(void *ctx) {
     if (atomic_load(&input_stopping)) return;
     intptr_t v = (intptr_t)ctx;
     int button = (int)(v >> 1), down = (int)(v & 1);
-    flush_pending_move(down);
+    flush_pending_move(1);
     if (button == 0) {
         left_user = down;
         left_update();
@@ -768,7 +773,12 @@ static void button_now(void *ctx) {
             rctrl_hold(&rctrl_click, 0);
         }
     } else if (button == 2) {
-        hv_virtio_input_report(board.mouse, &(HvInputEvent){HV_EV_KEY, HV_BTN_MIDDLE, down}, 1);
+        HvInputEvent evs[3] = {
+            {HV_EV_REL, HV_REL_X, 0},
+            {HV_EV_REL, HV_REL_Y, 0},
+            {HV_EV_KEY, HV_BTN_MIDDLE, down},
+        };
+        hv_virtio_input_report(board.mouse, evs, 3);
     }
 }
 

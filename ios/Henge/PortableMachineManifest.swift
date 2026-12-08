@@ -13,6 +13,13 @@ struct PortableMachineManifest: Codable {
     var lastUsed: Date?
     var reportHostIdentity: Bool?
     var portableAutoAdapt: Bool?
+    var hardwareProductName: String?
+    var hardwareModelID: String?
+    var hardwareBoardID: String?
+    var hardwareChipName: String?
+    var hardwareSerial: String?
+    var hardwareMLB: String?
+    var hardwareMacAddress: String?
 
     var hasValidRAM: Bool { ramMB.map(GuestRAMBudget.isValidPortableRAMMB) ?? true }
 }

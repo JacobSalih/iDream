@@ -28,11 +28,39 @@
 
 **iDream** is built to run 3D macOS applications and games on iOS and iPadOS without the heavy overhead of emulating an entire operating system. Through direct **Metal GPU translation**, userland ABI and syscall bridging, native macOS system libraries (`dylibs` and frameworks), and lightweight background service shims, it unlocks desktop-class graphics and software execution right on your iPad or iPhone.
 
-When a full desktop workspace is needed, iDream also includes computer-free macOS installation directly from Apple's CDN, **portable external USB-C SSD plug-and-play**, **cross-device hardware auto-adaptation**, **safe eject with whitelist-only SSD cleanup**, and **Sill multi-touch trackpad and gesture controls**.
+When a full desktop workspace is needed, iDream also includes computer-free macOS installation directly from Apple's CDN, **Mac hardware identity spoofing**, **dynamic virtual SSD expansion**, **portable external USB-C SSD plug-and-play**, **cross-device hardware auto-adaptation**, and **Sill multi-touch trackpad and gesture controls**.
+
+---
+
+## Screenshots
+
+| macOS 27 Running on iPad (M5 Spoof) | RAM, CPU & Hardware Identity Config |
+| :---: | :---: |
+| ![macOS 27 Running](Screenshots/IMG_0939.png) | ![VM Hardware Config](Screenshots/IMG_0941.png) |
+
+| Serial / MLB Generator & SSD Expansion | Max Memory & GetMoreRam Unlock |
+| :---: | :---: |
+| ![SSD Resize & Serial](Screenshots/IMG_0942.png) | ![Max Memory Unlock](Screenshots/IMG_0943.png) |
+
+| Built-in StikJIT & Trackpad Modes | 120Hz & Engine Performance Tuning |
+| :---: | :---: |
+| ![JIT & Trackpad](Screenshots/IMG_0945.png) | ![Engine Tuning](Screenshots/IMG_0946.png) |
+
+| Standalone Mac App Mode (Experimental) | |
+| :---: | :---: |
+| ![Standalone Mac App](Screenshots/IMG_0947.png) | |
 
 ---
 
 ## Core Features
+
+### Mac Hardware Identity Spoofing & Virtual SSD Expansion
+
+- **Apple Silicon Hardware Identity Spoofing**:
+  - Choose from built-in presets (**MacBook Air 13" M5**, **MacBook Air 15" M5**, **MacBook Pro 14" M5**) or customize `Model ID`, `Board ID`, `Processor / Chip`, `Serial Number`, `Board Serial (MLB)`, and `Ethernet MAC (en0)` while keeping your `ECID` boot signature intact.
+  - Identifiers are injected into the guest Device Tree and configuration region at boot, reporting authentic Apple Silicon hardware details in **About This Mac** and **System Information**.
+- **Dynamic Virtual SSD Expansion (Up to 512 GB)**:
+  - Expand your VM's `disk.img` up to **512 GB** directly from the VM settings screen while powered off, complete with a one-tap copy button for `sudo diskutil apfs resizeContainer disk0s2 0` to claim the new space inside macOS.
 
 ### Automatic Max Memory Unlock (GetMoreRam / iRAM+ Integration) & Per-VM RAM / CPU Tuning
 
@@ -40,9 +68,9 @@ When a full desktop workspace is needed, iDream also includes computer-free macO
   - Integrates Apple Developer Services capability provisioning inspired by `StosSign`, `GetMoreRam`, and `iRAM+`: if signed with a full-entitlement or high-memory certificate, **iDream launches with maximum available memory immediately** without popping up any login or setup dialogs.
   - When sideloaded via SideStore / AltStore with a free Apple ID where `INCREASED_MEMORY_LIMIT` is not yet registered on your account: simply sign in with your Apple ID or import your SideStore `.json` account file once from the home prompt (or **Settings › Memory Quota**). iDream **automatically detects your current Bundle ID and enables the entitlement** (paid developer teams also request `EXTENDED_VIRTUAL_ADDRESSING`, falling back automatically to `INCREASED_MEMORY_LIMIT` if unsupported), then lets you jump straight to **SideStore / AltStore** for a single Refresh to make it permanent. Subsequent launches and reinstalls verify and maintain it automatically in the background.
 - **No-Footprint Kernel Allocation Optimization**:
-  - Once the JIT debugger attaches, virtual Mac memory uses iOS kernel `mach_memory_entry_ownership(..., LEDGER_NO_FOOTPRINT)` to bypass per-app memory quota accounting, fixing duplicate JIT cache deductions and removing local free-storage bottlenecks on no-footprint virtual RAM.
+  - Once the JIT debugger attaches, virtual Mac memory uses iOS kernel `mach_memory_entry_ownership(..., LEDGER_NO_FOOTPRINT)` to bypass per-app memory quota accounting, fixing duplicate JIT cache deductions and removing local free-storage bottlenecks on no-footprint virtual RAM (allowing 12 GB+ guest RAM on 16 GB devices).
 - **Per-VM RAM & CPU Core Adjustment When Powered Off**:
-  - Inside any Mac's **Settings** page (including portable Macs stored on an external SSD), whenever the VM is powered off you can adjust **RAM capacity** (with quick preset buttons, e.g., 4 GB to 6 GB) and **dedicated CPU core count (up to 8 cores)**. Changes save immediately, clear stale Instant Resume snapshots, and apply cleanly on the next boot.
+  - Inside any Mac's **Settings** page (including portable Macs stored on an external SSD), whenever the VM is powered off you can adjust **RAM capacity** (from 4 GB up to 12 GB+ / `Allocate All Physical RAM`) and **dedicated CPU core count (up to 8 cores)**. Changes save immediately, clear stale Instant Resume snapshots, and apply cleanly on the next boot.
 
 ### Portable macOS on External USB-C SSD
 
@@ -84,16 +112,17 @@ To keep personal files on your external SSD completely safe, iDream provides two
    - Deletes **only** known VM files (`disk.img`, `disk.img.hvsparse`, `AVPBooter.vmapple2.bin`, `auxiliary.bin`, `machine.json`, `installed`, `.installing`, `preview.jpg`, `resume.hsnap`, `resume.hsnap.part`, `restore/`) and `HengeInstall/`.
    - **Never touches the volume root or any unrelated folders/personal files on the SSD**.
 
-### Interface, Sill Controls & Performance Highlights
+### Interface, Sill Controls, Standalone Mac Apps & Engine Tuning
 
 - **Full English & Traditional Chinese Localization**: Covers the home screen, installation flow, hardware/storage settings, VM details, Instant Resume, standalone Mac app launching (experimental), the built-in JIT wizard & on-device pairing (iOS / iPadOS 27), and system permission prompts.
 - **Sill Touch Gestures & Floating Adjustable Keyboard**:
-  - Keeps Henge's top frosted-glass capsule toolbar: **four-finger tap** or **four-finger long-press** toggles toolbar visibility.
+  - Top capsule toolbar: **four-finger tap** or **four-finger long-press** toggles toolbar visibility.
   - Built-in dual-mode toggle inside the capsule bar:
     - **Sill Multi-Touch Trackpad Mode**: Native Magic Trackpad 2 two-finger scroll/zoom, **macOS Three-Finger Drag**, single-finger tap to left-click, and two-finger tap to right-click.
     - **Sill Direct Gesture Touch Mode**: Uses a dedicated USB absolute-coordinate pointer device for 1:1 full-screen touch—tap directly where you touch, long-press for right-click, long-press and drag 1:1 under your finger, smooth one- or two-finger scrolling, and two-finger tap right-click.
   - **Floating Resizable Keyboard**: Opens without shrinking or reflowing the macOS display; drag the top handle to reposition (double-tap to reset), drag the bottom-right corner handle or tap `A-` / `A+` (or pinch) to resize, and collapse anytime, complete with full SF Symbols modifier keys and inverted-T arrow keys.
-- **High-Performance Engine & Low-Latency Tuning**: Defaults to a `1 GB` JIT cache + compact metadata on ≤ 8 GB M1 devices (saving ~161 MB), `6`-core safe concurrent scheduling, full host page cache with `F_RDAHEAD`, sparse branch cache invalidation, throttled unbuffered sync logging, smart `kicker` wakeups, `HV_HOIST_CHECK=1`, `HV_RANGE_DROP=128`, and `HV_WFI_SPIN=20`.
+- **120 Hz & Performance Engine Tuning**: Configure display refresh rate (**30 Hz / 60 Hz / 120 Hz**), JIT code cache size (up to **1.5 GB+**), **Boost Virtual CPU Scheduling Priority**, **Faster Virtual Disk Writes**, **Faster Idle Wakeup**, **Superblocks Translation Optimization**, and **Compact JIT Metadata** directly in **Settings**.
+- **Standalone Mac App Mode (Experimental)**: Import `.dmg` or `.app` bundles from the Files app to run supported macOS command-line tools and windowed applications directly via iDream's userland translation layer without booting a full VM.
 - **Clipboard & Shared Folder**: Run the auto-typed setup command (`curl -s http://10.0.2.4/.henge/install | sh`) in macOS Terminal and press Return to link **Files › iDream / Henge › Shared** to the `Henge` folder in your Mac home directory. Text copied in macOS syncs to the iPad clipboard automatically, and tapping the third button (Paste) in the top capsule toolbar types iPad clipboard text directly at the Mac cursor.
 - **External Display Support**: Connecting a USB-C / HDMI monitor automatically switches to dual-screen mode—rendering macOS on the external display while keeping trackpad and keyboard controls on the iPad.
 
@@ -166,7 +195,7 @@ Requires **Xcode (iOS 27 SDK / Xcode 27+ recommended)** and `xcodegen`. Third-pa
 ios/scripts/fetch_deps.sh
 tools/build_ios_restore.sh
 make ios-lib
-HENGE_IPA_OUT=./iDream-v0.6.1-build120.ipa ios/scripts/package_ipa.sh
+HENGE_IPA_OUT=./iDream.ipa ios/scripts/package_ipa.sh
 ```
 
 - When signing with a free personal Apple Team account, pass `HENGE_ENTITLEMENTS=Henge/Henge.personal.entitlements`.

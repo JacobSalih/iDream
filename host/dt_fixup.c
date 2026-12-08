@@ -81,15 +81,14 @@ static void mismatch(const char *prop, const uint8_t *data, uint32_t len, const 
 static uint64_t adt_walk(uint8_t *p, uint64_t avail, int depth, int *changed) {
     if (depth > 64 || avail < 8) return 0;
     uint32_t nprop = le32(p), nchild = le32(p + 4);
-    if (nprop > 4096 || nchild > 4096 || (depth == 0 && nprop == 0)) return 0;
+    if (nprop > 4096 || nchild > 4096) return 0;
     uint64_t off = 8;
     for (uint32_t i = 0; i < nprop; i++) {
         if (off + 36 > avail) return 0;
         const char *name = (const char *)(p + off);
         uint32_t size = le32(p + off + 32) & 0x7fffffff;
         off += 36;
-        uint64_t padded = ((uint64_t)size + 3) & ~3ull;
-        if (padded > avail - off) return 0;
+        if (size > avail - off) return 0;
         if (memchr(name, 0, 32)) {
             if (want_model[0] && !strcmp(name, "model"))
                 *changed += replace(p + off, size, STOCK_MODEL, want_model);
@@ -98,7 +97,7 @@ static uint64_t adt_walk(uint8_t *p, uint64_t avail, int depth, int *changed) {
             else if (want_mlb[0] && !strcmp(name, "mlb-serial-number"))
                 *changed += replace_zeroed(p + off, size, want_mlb);
         }
-        off += padded;
+        off += (size + 3) & ~3u;
     }
     for (uint32_t i = 0; i < nchild; i++) {
         if (off >= avail) return 0;
@@ -154,8 +153,6 @@ int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
             int r = replace(data, len, STOCK_NAME, want_name);
             if (r) changed += r;
             else mismatch("product-name", data, len, STOCK_NAME, want_name);
-        } else if (want_mlb[0] && !strcmp(pname, "mlb-serial-number")) {
-            changed += replace_zeroed(data, len, want_mlb);
         }
     }
     return changed;
@@ -206,30 +203,28 @@ static int patch_final(void) {
 }
 
 int hv_dt_fixup_tree(uint64_t offset, uint64_t len) {
-    if (!active || (have_final && final_adt)) return have_final && final_adt;
+    if (!active || have_final) return have_final;
     if (offset + 40 > ram_size || len < 40 || len > (1u << 20) || offset + len > ram_size) return 0;
     uint8_t *b = ram + offset;
+    int adt = 0, n = 0;
     if (is_dtb(b, len)) {
-        int n = hv_dt_fixup_blob(b, len);
-        if (n) {
-            fprintf(stderr, "hengevm: device tree (FDT) at RAM +%llx: rewrote %d string%s\n",
-                    (unsigned long long)offset, n, n == 1 ? "" : "s");
-            total_changed += n;
-        }
-        return 0;
+        n = hv_dt_fixup_blob(b, len);
+    } else {
+        int ch = 0;
+        if (!adt_walk(b, len, 0, &ch)) return 0;
+        adt = 1;
+        n = ch;
     }
-    int ch = 0;
-    if (!adt_walk(b, len, 0, &ch)) return 0;
     have_final = 1;
     final_off = offset;
     final_len = len;
-    final_adt = 1;
-    fprintf(stderr, "hengevm: device tree: holding the final tree at RAM +%llx (%llu bytes, Apple ADT)\n",
-            (unsigned long long)offset, (unsigned long long)len);
-    if (ch) {
+    final_adt = adt;
+    fprintf(stderr, "hengevm: device tree: holding the final tree at RAM +%llx (%llu bytes, %s)\n",
+            (unsigned long long)offset, (unsigned long long)len, adt ? "Apple ADT" : "FDT");
+    if (n) {
         fprintf(stderr, "hengevm: device tree (final) at RAM +%llx: rewrote %d string%s\n",
-                (unsigned long long)offset, ch, ch == 1 ? "" : "s");
-        total_changed += ch;
+                (unsigned long long)offset, n, n == 1 ? "" : "s");
+        total_changed += n;
     }
     return 1;
 }
@@ -260,7 +255,7 @@ static int looks_like_tree(const uint8_t *b, uint64_t avail) {
 }
 
 static void find_boot_args_tree(void) {
-    if (have_final && final_adt) return;
+    if (have_final) return;
     for (uint64_t off = 0; off + 0x1000 <= ram_size; off += 0x4000) {
         const uint64_t *q = (const uint64_t *)(ram + off);
         const uint16_t *h = (const uint16_t *)(ram + off);
@@ -338,7 +333,7 @@ static void find_by_string(void) {
 static void scan_pass(void) {
     passes++;
     find_boot_args_tree();
-    if (have_final && final_adt) return;
+    if (have_final) return;
 
     for (int i = 0; i < ntracked; i++) {
         if (tracked[i] + 40 > ram_size || !is_dtb(ram + tracked[i], ram_size - tracked[i])) continue;
@@ -375,7 +370,7 @@ void hv_dt_fixup_poll(void) {
         active = 0;
         return;
     }
-    if (have_final && final_adt) {
+    if (have_final) {
         int n = patch_final();
         if (n) {
             fprintf(stderr, "hengevm: device tree (final) at RAM +%llx: rewrote %d string%s\n",

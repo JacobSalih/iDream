@@ -839,11 +839,12 @@ struct SessionView: View {
             configuredMac.resolvedModelID,
             configuredMac.resolvedBoardID,
             configuredMac.resolvedSerial,
-            configuredMac.resolvedMacAddress
+            configuredMac.resolvedMacAddress,
+            configuredMac.resolvedMLB
         )
         HengeLog.log(
             "session",
-            "Hardware identity: \(configuredMac.resolvedProductName) (\(configuredMac.resolvedModelID), \(configuredMac.resolvedBoardID), \(configuredMac.resolvedChipName)), SN \(configuredMac.resolvedSerial), MAC \(configuredMac.resolvedMacAddress)"
+            "Hardware identity: \(configuredMac.resolvedProductName) (\(configuredMac.resolvedModelID), \(configuredMac.resolvedBoardID), \(configuredMac.resolvedChipName)), SN \(configuredMac.resolvedSerial), MLB \(configuredMac.resolvedMLB), MAC \(configuredMac.resolvedMacAddress)"
         )
         let activeCPUs = configuredMac.effectiveCPUs
         if activeCPUs != configuredMac.configuredCPUs {

@@ -828,20 +828,29 @@ struct SessionView: View {
             henge_vm_set_display_mm(0, 0)
         }
         HengeLog.log("session", "screen \(liveMac.screen.width)x\(liveMac.screen.height) retina \(liveMac.isRetina)")
-        if liveMac.reportHostIdentity == true {
-            let modelID = Device.snappedModelIdentifier(forOS: liveMac.osName)
-            henge_vm_set_identity(Device.chipName, Device.marketingName,
-                                  liveMac.reportHostModelID == true ? modelID : nil)
-            HengeLog.log("session", "About This Mac reports \(Device.marketingName) (model \(modelID))")
-        } else {
-            henge_vm_set_identity(nil, nil, nil)
+        var configuredMac = liveMac
+        if configuredMac.ensureHardwareIdentity() {
+            Machines.shared.update(configuredMac)
+            runningMac = configuredMac
         }
-        let activeCPUs = liveMac.effectiveCPUs
-        if activeCPUs != liveMac.configuredCPUs {
-            HengeLog.log("session", "adaptive CPU count: \(activeCPUs) of configured \(liveMac.configuredCPUs) for host")
+        henge_vm_set_hardware_identity(
+            configuredMac.resolvedChipName,
+            configuredMac.resolvedProductName,
+            configuredMac.resolvedModelID,
+            configuredMac.resolvedBoardID,
+            configuredMac.resolvedSerial,
+            configuredMac.resolvedMacAddress
+        )
+        HengeLog.log(
+            "session",
+            "Hardware identity: \(configuredMac.resolvedProductName) (\(configuredMac.resolvedModelID), \(configuredMac.resolvedBoardID), \(configuredMac.resolvedChipName)), SN \(configuredMac.resolvedSerial), MAC \(configuredMac.resolvedMacAddress)"
+        )
+        let activeCPUs = configuredMac.effectiveCPUs
+        if activeCPUs != configuredMac.configuredCPUs {
+            HengeLog.log("session", "adaptive CPU count: \(activeCPUs) of configured \(configuredMac.configuredCPUs) for host")
         }
         let hasSnapshot: Bool
-        do { hasSnapshot = try InstantResume.snapshotExists(for: liveMac) }
+        do { hasSnapshot = try InstantResume.snapshotExists(for: configuredMac) }
         catch {
             self.error = L10n.format("Could not verify snapshot, VM not started: %@", error.localizedDescription)
             return
@@ -853,15 +862,15 @@ struct SessionView: View {
                 error = L10n.text("\"Auto-Save State on Background\" is disabled. Your snapshot is preserved; re-enable it in Settings to resume.")
                 return
             }
-            guard let at = InstantResume.saved(for: liveMac, ramMB: ram, cpus: activeCPUs) else {
+            guard let at = InstantResume.saved(for: configuredMac, ramMB: ram, cpus: activeCPUs) else {
                 retainedSnapshot = true
                 error = L10n.text("Could not load snapshot due to a version or hardware mismatch. Your snapshot is preserved; verify your app version, RAM, and CPU settings.")
                 return
             }
             HengeLog.log("resume", "picking up the Mac saved \(Int(Date().timeIntervalSince(at))) s ago")
             let t0 = Date()
-            rc = henge_vm_resume(liveMac.rom.path, liveMac.disk.path, liveMac.aux.path, liveMac.ecid, liveMac.seed, ram, Int32(activeCPUs),
-                                 InstantResume.file(for: liveMac).path, InstantResume.ident(for: liveMac, ramMB: ram, cpus: activeCPUs), &buffer, buffer.count)
+            rc = henge_vm_resume(configuredMac.rom.path, configuredMac.disk.path, configuredMac.aux.path, configuredMac.ecid, configuredMac.seed, ram, Int32(activeCPUs),
+                                 InstantResume.file(for: configuredMac).path, InstantResume.ident(for: configuredMac, ramMB: ram, cpus: activeCPUs), &buffer, buffer.count)
             if rc == 0 {
                 HengeLog.log("resume", String(format: "resumed in %.1f s", Date().timeIntervalSince(t0)))
             } else {
@@ -882,7 +891,7 @@ struct SessionView: View {
             } else {
                 bootCPUCount = activeCPUs
             }
-            rc = henge_vm_boot(liveMac.rom.path, liveMac.disk.path, liveMac.aux.path, liveMac.ecid, liveMac.seed, ram, Int32(bootCPUCount), &buffer, buffer.count)
+            rc = henge_vm_boot(configuredMac.rom.path, configuredMac.disk.path, configuredMac.aux.path, configuredMac.ecid, configuredMac.seed, ram, Int32(bootCPUCount), &buffer, buffer.count)
             if rc == 0 {
                 bootCPUs = bootCPUCount
             }
@@ -897,7 +906,7 @@ struct SessionView: View {
         henge_vm_set_cursor_style(Int32(cursorScale), sharpCursor ? 1 : 0)
         HengeLog.log("session", "active RAM \(ram) MB, CPUs \(bootCPUs), backing mode \(ramMode)")
         started = Date()
-        var used = liveMac
+        var used = configuredMac
         used.lastUsed = started
         Machines.shared.update(used)
         var lastBlocks = henge_vm_blocks()

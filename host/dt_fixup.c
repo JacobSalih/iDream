@@ -298,20 +298,25 @@ static void patch_name_in_place(uint64_t off) {
 
 static void patch_mlb_near(uint64_t off) {
     if (!want_mlb[0]) return;
-    char mlb_key[32] = "mlb-serial-number";
-    uint64_t start = off > 524288 ? ((off - 524288) & ~3ull) : 0;
-    uint64_t end = off + 4096 <= ram_size ? off + 4096 : ram_size;
+    static const char mlb_key[32] = "mlb-serial-number";
+    uint64_t start = off > (2ull << 20) ? (off - (2ull << 20)) : 0;
+    uint64_t end = off + (2ull << 20) <= ram_size ? off + (2ull << 20) : ram_size;
     uint32_t need = (uint32_t)strlen(want_mlb) + 1;
-    for (uint64_t pos = start; pos + 36 <= end; pos += 4) {
-        if (memcmp(ram + pos, mlb_key, 32) != 0) continue;
+    uint64_t cur = start;
+    while (cur + 36 <= end) {
+        const uint8_t *hit = memmem(ram + cur, (size_t)(end - cur), mlb_key, 32);
+        if (!hit) break;
+        uint64_t pos = (uint64_t)(hit - ram);
+        if (pos + 36 > ram_size) break;
         uint32_t sz = le32(ram + pos + 32) & 0x7fffffff;
-        if (sz < need || sz > 64 || pos + 36 + sz > ram_size) continue;
-        if (replace_zeroed(ram + pos + 36, sz, want_mlb)) {
+        if (sz >= need && sz <= 64 && pos + 36 + sz <= ram_size &&
+            replace_zeroed(ram + pos + 36, sz, want_mlb)) {
             total_changed++;
             fprintf(stderr, "hengevm: device tree: patched mlb-serial-number in place at RAM +%llx\n",
                     (unsigned long long)(pos + 36));
             return;
         }
+        cur = pos + 4;
     }
 }
 

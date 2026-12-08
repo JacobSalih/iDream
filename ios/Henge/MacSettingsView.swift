@@ -24,7 +24,9 @@ struct MacSettingsView: View {
     @State private var copiedResizeCommand = false
 
     init(mac: VirtualMac) {
-        _mac = State(initialValue: mac)
+        var initialMac = mac
+        _ = initialMac.ensureHardwareIdentity()
+        _mac = State(initialValue: initialMac)
         let stepped = ((mac.diskGB / 16) + 1) * 16
         let minNext = min(512, max(64, stepped))
         let suggested = min(512, max(minNext, mac.diskGB + 64))
@@ -249,26 +251,134 @@ struct MacSettingsView: View {
                 .padding(17)
                 .deskCard()
 
-                DeskHeading(L10n.text("About This Mac"))
+                DeskHeading(L10n.text("Mac Hardware Identity"))
                 VStack(alignment: .leading, spacing: 12) {
-                    Toggle(isOn: Binding(get: { mac.reportHostIdentity ?? false }, set: {
-                        mac.reportHostIdentity = $0
-                        if !$0 { mac.reportHostModelID = false }
-                        save()
-                    })) {
-                        Text(L10n.format("Report this %@'s device name", String(describing: Device.name))).font(.system(size: 16))
-                    }
-                    .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
-                    Text(L10n.format("macOS will display %@%@. Applies on next boot.", String(describing: Device.marketingName), String(describing: Device.chipName.map { L10n.format(" (%@ chip)", String(describing: $0)) } ?? "")))
-                        .font(.system(size: 13)).foregroundStyle(Desk.dim)
-                    if mac.reportHostIdentity == true {
-                        Toggle(isOn: Binding(get: { mac.reportHostModelID ?? false }, set: { mac.reportHostModelID = $0; save() })) {
-                            Text(L10n.text("Also report model identifier")).font(.system(size: 16))
+                    HStack(spacing: 8) {
+                        ForEach(MacHardwareIdentity.presets) { preset in
+                            let selected = mac.resolvedModelID == preset.modelID && mac.resolvedProductName == preset.productName
+                            Button(preset.title) {
+                                mac.hardwareProductName = preset.productName
+                                mac.hardwareModelID = preset.modelID
+                                mac.hardwareBoardID = preset.boardID
+                                mac.hardwareChipName = preset.chipName
+                                if (mac.hardwareSerial ?? "").isEmpty || (mac.hardwareMLB ?? "").isEmpty || (mac.hardwareMacAddress ?? "").isEmpty {
+                                    mac.regenerateHardwareIdentity(resetECID: false)
+                                } else {
+                                    mac.hardwareMLB = MacHardwareIdentity.generateMLB(boardID: preset.boardID)
+                                }
+                                save()
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(selected ? Desk.accent : Desk.raised.opacity(0.6), in: Capsule())
+                            .foregroundStyle(selected ? Color.white : Desk.text)
+                            .disabled(hardwareLocked)
                         }
-                        .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
-                        Text(L10n.format("Passes %@ to show the matching device icon while keeping the name %@. Experimental: some system features depend on model ID.", String(describing: Device.snappedModelIdentifier(forOS: mac.osName)), String(describing: Device.marketingName)))
-                            .font(.system(size: 13)).foregroundStyle(Desk.dim)
                     }
+
+                    identityField(
+                        title: L10n.text("Model Name"),
+                        text: Binding(
+                            get: { mac.hardwareProductName ?? MacHardwareIdentity.defaultProductName },
+                            set: { mac.hardwareProductName = String($0.prefix(23)); save() }
+                        ),
+                        monospaced: false
+                    )
+
+                    HStack(spacing: 10) {
+                        identityField(
+                            title: L10n.text("Model ID"),
+                            text: Binding(
+                                get: { mac.hardwareModelID ?? MacHardwareIdentity.defaultModelID },
+                                set: { mac.hardwareModelID = String($0.prefix(13)); save() }
+                            ),
+                            monospaced: true
+                        )
+                        identityField(
+                            title: L10n.text("Board ID"),
+                            text: Binding(
+                                get: { mac.hardwareBoardID ?? MacHardwareIdentity.defaultBoardID },
+                                set: { mac.hardwareBoardID = String($0.prefix(16)); save() }
+                            ),
+                            monospaced: true
+                        )
+                    }
+
+                    identityField(
+                        title: L10n.text("Processor / Chip"),
+                        text: Binding(
+                            get: { mac.hardwareChipName ?? MacHardwareIdentity.defaultChipName },
+                            set: { mac.hardwareChipName = String($0.prefix(31)); save() }
+                        ),
+                        monospaced: false
+                    )
+
+                    identityField(
+                        title: L10n.text("Serial Number"),
+                        text: Binding(
+                            get: { mac.hardwareSerial ?? mac.resolvedSerial },
+                            set: { mac.hardwareSerial = String($0.uppercased().prefix(20)); save() }
+                        ),
+                        monospaced: true
+                    )
+
+                    identityField(
+                        title: L10n.text("Board Serial (MLB)"),
+                        text: Binding(
+                            get: { mac.hardwareMLB ?? mac.resolvedMLB },
+                            set: { mac.hardwareMLB = String($0.uppercased().prefix(24)); save() }
+                        ),
+                        monospaced: true
+                    )
+
+                    identityField(
+                        title: L10n.text("Ethernet MAC (en0)"),
+                        text: Binding(
+                            get: { mac.hardwareMacAddress ?? mac.resolvedMacAddress },
+                            set: { mac.hardwareMacAddress = String($0.uppercased().prefix(17)); save() }
+                        ),
+                        monospaced: true
+                    )
+
+                    HStack {
+                        Text(L10n.text("ECID (Boot Signature)"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(Desk.dim)
+                        Spacer()
+                        Text(mac.formattedECID)
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundStyle(Desk.text)
+                            .textSelection(.enabled)
+                    }
+                    .padding(.top, 2)
+
+                    divider.padding(.vertical, 2)
+
+                    Button {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        mac.regenerateHardwareIdentity(resetECID: false)
+                        save()
+                    } label: {
+                        Label(L10n.text("Regenerate Serial, MLB & MAC"), systemImage: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Desk.accentLight)
+                    }
+                    .disabled(hardwareLocked)
+
+                    Button {
+                        let cmd = "sudo nvram 4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14:MLB=\(mac.resolvedMLB)"
+                        UIPasteboard.general.string = cmd
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    } label: {
+                        Label(L10n.text("Copy NVRAM MLB Command"), systemImage: "doc.on.doc")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Desk.dim)
+                    }
+
+                    Text(L10n.text("Generates persistent Apple Silicon hardware identifiers (Model Name max 23 chars) and replaces virtual MAC addresses. ECID stays locked to your installed auxiliary storage so macOS continues booting normally."))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Desk.dim)
                 }
                 .padding(17)
                 .deskCard()
@@ -650,5 +760,24 @@ struct MacSettingsView: View {
         if mac.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { mac.name = "Mac" }
         guard let current = machines.all.first(where: { $0.id == mac.id }), current != mac else { return }
         machines.update(mac)
+    }
+
+    private func identityField(title: String, text: Binding<String>, monospaced: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Desk.dim)
+            TextField(title, text: text)
+                .font(monospaced ? .system(size: 14, design: .monospaced) : .system(size: 15))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.done)
+                .disabled(hardwareLocked)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Desk.raised.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Desk.hairline, lineWidth: 0.5))
+                .onSubmit(save)
+        }
     }
 }

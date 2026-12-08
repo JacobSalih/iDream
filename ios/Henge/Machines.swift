@@ -1118,7 +1118,7 @@ final class Machines: ObservableObject {
             Self.writePortableManifest(for: updated, in: targetDir)
             update(updated)
             if fm.fileExists(atPath: targetDir.appendingPathComponent("disk.img").path) {
-                _ = try? Self.safelyDeleteMachineFiles(sourceDir, allowRemovingDirectory: true, approvedRoot: Self.root)
+                _ = try? Self.safelyDeleteMachineFiles(in: sourceDir, allowRemovingDirectory: true, approvedRoot: Self.root)
             }
             statusNotice = "Moved \"\(mac.name)\" to external SSD \"\(driveName)\"."
             HengeLog.log("machines", "moved \(mac.name) to external drive \(driveName)")

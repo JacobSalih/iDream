@@ -39,7 +39,7 @@ _Atomic int henge_tl_ran;
 
 /* What About This Mac and hardware identifiers report to the guest. */
 static char identity_soc[32], identity_name[32], identity_model[32];
-static char identity_board[32], identity_serial[32];
+static char identity_board[32], identity_serial[32], identity_mlb[32];
 static uint8_t identity_mac[6];
 static int identity_has_mac;
 
@@ -49,16 +49,19 @@ void henge_vm_set_identity(const char *soc_name, const char *product_name, const
     snprintf(identity_model, sizeof identity_model, "%s", model_id ? model_id : "");
     identity_board[0] = 0;
     identity_serial[0] = 0;
+    identity_mlb[0] = 0;
     identity_has_mac = 0;
 }
 
 void henge_vm_set_hardware_identity(const char *soc_name, const char *product_name, const char *model_id,
-                                    const char *board_id, const char *serial, const char *mac_en0) {
+                                    const char *board_id, const char *serial, const char *mac_en0,
+                                    const char *mlb) {
     snprintf(identity_soc, sizeof identity_soc, "%s", soc_name ? soc_name : "");
     snprintf(identity_name, sizeof identity_name, "%s", product_name ? product_name : "");
     snprintf(identity_model, sizeof identity_model, "%s", model_id ? model_id : "");
     snprintf(identity_board, sizeof identity_board, "%s", board_id ? board_id : "");
     snprintf(identity_serial, sizeof identity_serial, "%s", serial ? serial : "");
+    snprintf(identity_mlb, sizeof identity_mlb, "%s", mlb ? mlb : "");
     identity_has_mac = 0;
     if (mac_en0 && *mac_en0) {
         unsigned int b[6] = {0};
@@ -230,6 +233,7 @@ static int boot_or_resume(const char *rom, const char *disk, const char *aux, ui
                     .soc_name = identity_soc[0] ? identity_soc : NULL,
                     .product_name = identity_name[0] ? identity_name : NULL,
                     .model_id = identity_model[0] ? identity_model : NULL,
+                    .mlb = identity_mlb[0] ? identity_mlb : NULL,
                     .has_mac_en0 = identity_has_mac,
                     .jit_rx = jit->rx_addr, .jit_rw = jit->rw_addr, .jit_bytes = jit->size};
     if (identity_has_mac) memcpy(c.mac_en0, identity_mac, 6);

@@ -35,7 +35,7 @@ typedef struct VMAppleCfg {
     char serial[32];          /* 0x500 */
     char unk8[32];            /* 0x520 */
     char model[32];           /* 0x540 */
-    uint8_t unk9[32];         /* 0x560 */
+    char mlb[32];             /* 0x560 */
     uint32_t unk10;           /* 0x580 */
     char soc_name[32];        /* 0x584 */
 } __attribute__((packed)) VMAppleCfg;

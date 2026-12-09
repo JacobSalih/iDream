@@ -171,10 +171,11 @@ struct SessionView: View {
                             }
                         )
                         .frame(width: full.width, height: full.height)
-                        .zIndex(5)
+                        .zIndex(15)
                     }
                     if !layout.fillsPhone {
                         uprightControls(layout)
+                            .allowsHitTesting(keyboard != .sill)
                             .zIndex(10)
                     } else {
                         floatingControls(layout)

@@ -81,25 +81,28 @@ struct SillVirtualKeyboardView: View {
     var body: some View {
         GeometryReader { geo in
             let container = geo.size
+            let insets = geo.safeAreaInsets
             let liveScale = clampedScale(savedScale * Double(pinchScale))
-            let baseDeckWidth: CGFloat = isPad ? 580 : min(max(container.width - 14, 300), 430)
-            let deckWidth = min(max(baseDeckWidth * CGFloat(liveScale), isPad ? 375 : 300), max(container.width - 12, 320))
+            let maxAllowedWidth = max(container.width - 8, 220)
+            let minAllowedWidth = isPad ? min(375, maxAllowedWidth) : min(250, maxAllowedWidth)
+            let baseDeckWidth: CGFloat = isPad ? 580 : min(max(container.width - 10, minAllowedWidth), 430)
+            let deckWidth = min(max(baseDeckWidth * CGFloat(liveScale), minAllowedWidth), maxAllowedWidth)
             let s = deckWidth / (isPad ? 580 : 420)
             let keyHeight: CGFloat = (isPad ? 40 : 34) * s
             let rowSpacing: CGFloat = max((isPad ? 5.5 : 4) * s, 3.5)
             let keySpacing: CGFloat = max((isPad ? 5 : 3.5) * s, 2.5)
             let keyRadius: CGFloat = max((isPad ? 7.5 : 6) * s, 5)
             let deckPaddingH: CGFloat = max((isPad ? 10 : 7) * s, 6)
-            let innerWidth = max(deckWidth - deckPaddingH * 2, 220)
+            let innerWidth = max(deckWidth - deckPaddingH * 2, 200)
             let deckRadius: CGFloat = isPad ? 22 : 18
 
             let estimatedDeckHeight: CGFloat = (showCompose ? 42 : 0) + 36 + keyHeight * 5 + rowSpacing * 4 + 34
             let halfW = deckWidth / 2
             let halfH = estimatedDeckHeight / 2
-            let minX = min(container.width / 2, halfW + 8)
-            let maxX = max(container.width / 2, container.width - halfW - 8)
-            let minY = min(container.height / 2, halfH + 56)
-            let maxY = max(container.height / 2, container.height - halfH - 10)
+            let minX = min(container.width / 2, halfW + 4)
+            let maxX = max(container.width / 2, container.width - halfW - 4)
+            let minY = min(container.height / 2, halfH + max(insets.top + 8, 12))
+            let maxY = max(container.height / 2, container.height - halfH - max(insets.bottom + 8, 10))
             let centerX = min(max(normX * container.width + dragDelta.width, minX), maxX)
             let centerY = min(max(normY * container.height + dragDelta.height, minY), maxY)
 

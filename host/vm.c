@@ -294,7 +294,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
         snprintf(id.product_name, sizeof id.product_name, "%s", c->product_name);
     if (c->soc_name && *c->soc_name)
         snprintf(id.soc_name, sizeof id.soc_name, "%s", c->soc_name);
-    if (c->mlb && hv_platform_mlb_valid(c->mlb))
+    if (c->mlb && hv_platform_mlb_valid(c->mlb) && strncmp(c->mlb, id.serial, 5) == 0)
         snprintf(id.mlb, sizeof id.mlb, "%s", c->mlb);
     HvCfgParams cfg = {.nr_cpus = (uint32_t)ncpus, .ecid = c->ecid, .seed = c->seed,
                        .serial = id.serial, .model = id.model, .soc_name = id.soc_name, .mlb = id.mlb};

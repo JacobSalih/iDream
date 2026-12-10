@@ -10,15 +10,16 @@ enum MacHardwareIdentity {
         let chipName: String
     }
 
-    static let defaultProductName = "MacBook Air 13\" (M5)"
-    static let defaultModelID = "Mac17,3"
-    static let defaultBoardID = "J813AP"
-    static let defaultChipName = "Apple M5"
+    static let defaultProductName = "MacBook Pro 14-inch"
+    static let defaultModelID = "Mac17,13"
+    static let defaultBoardID = "J714AP"
+    static let defaultChipName = "Apple M5 Pro"
 
     static let presets: [Preset] = [
-        Preset(id: "air13m5", title: "Air 13\" M5", productName: "MacBook Air 13\" (M5)", modelID: "Mac17,3", boardID: "J813AP", chipName: "Apple M5"),
-        Preset(id: "air15m5", title: "Air 15\" M5", productName: "MacBook Air 15\" (M5)", modelID: "Mac17,4", boardID: "J815AP", chipName: "Apple M5"),
-        Preset(id: "pro14m5", title: "Pro 14\" M5", productName: "MacBook Pro 14\" (M5)", modelID: "Mac17,5", boardID: "J714AP", chipName: "Apple M5")
+        Preset(id: "pro14m5p", title: "Pro 14\" M5 Pro", productName: "MacBook Pro 14-inch", modelID: "Mac17,13", boardID: "J714AP", chipName: "Apple M5 Pro"),
+        Preset(id: "studio", title: "Mac Studio", productName: "Mac Studio", modelID: "Mac13,1", boardID: "J375cAP", chipName: "Apple M1 Max"),
+        Preset(id: "mini", title: "Mac mini", productName: "Mac mini", modelID: "Macmini9,1", boardID: "J274AP", chipName: "Apple M1"),
+        Preset(id: "imac24", title: "iMac 24\"", productName: "iMac", modelID: "iMac21,1", boardID: "J456AP", chipName: "Apple M1")
     ]
 
     private static let appleChars = Array("0123456789ABCDEFGHJKLMNPQRSTUVWXYZ")
@@ -45,10 +46,16 @@ enum MacHardwareIdentity {
         appleChars.firstIndex(of: character)
     }
 
-    static func isValidMLB(_ value: String) -> Bool {
+    static func isValidMLB(_ value: String, serial: String? = nil) -> Bool {
         let mlb = value.uppercased()
         guard mlb.count == 17,
               mlb.allSatisfy({ appleValue($0) != nil }) else { return false }
+        if let serial {
+            let cleanSerial = serial.uppercased().filter { appleValue($0) != nil }
+            if cleanSerial.count >= 5 && !mlb.hasPrefix(String(cleanSerial.prefix(5))) {
+                return false
+            }
+        }
         var sum = 0
         for (index, character) in mlb.enumerated() {
             guard let value = appleValue(character) else { return false }
@@ -65,15 +72,18 @@ enum MacHardwareIdentity {
         return appleChars[(34 - sum % 34) % 34]
     }
 
-    static func generateMLB(boardID: String = defaultBoardID) -> String {
-        let prefix = serialPrefixes.randomElement() ?? "C02"
+    static func generateMLB(serial: String = "", boardID: String = defaultBoardID) -> String {
+        let cleanSerial = serial.uppercased().filter { appleValue($0) != nil }
+        let head5 = cleanSerial.count >= 5
+            ? String(cleanSerial.prefix(5))
+            : ((serialPrefixes.randomElement() ?? "C02") + "FE")
         let cleanBoard = boardID.uppercased().filter { appleValue($0) != nil }
-        let boardTag = String((cleanBoard + "J813").prefix(4))
-        var tail = ""
-        for _ in 0..<9 {
-            tail.append(appleChars.randomElement() ?? "M")
+        let boardTag = String((cleanBoard + "J714").prefix(4))
+        var mid = ""
+        for _ in 0..<7 {
+            mid.append(appleChars.randomElement() ?? "M")
         }
-        let base16 = prefix + String(tail.prefix(4)) + boardTag + String(tail.suffix(5))
+        let base16 = head5 + String(mid.prefix(2)) + boardTag + String(mid.suffix(5))
         return base16 + String(mlbCheckCharacter(base16))
     }
 
@@ -187,9 +197,9 @@ struct VirtualMac: Identifiable, Codable, Hashable {
 
     var resolvedMLB: String {
         let trimmed = hardwareMLB?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
-        return MacHardwareIdentity.isValidMLB(trimmed)
+        return MacHardwareIdentity.isValidMLB(trimmed, serial: resolvedSerial)
             ? trimmed
-            : MacHardwareIdentity.generateMLB(boardID: resolvedBoardID)
+            : MacHardwareIdentity.generateMLB(serial: resolvedSerial, boardID: resolvedBoardID)
     }
 
     var resolvedMacAddress: String {
@@ -227,8 +237,8 @@ struct VirtualMac: Identifiable, Codable, Hashable {
             hardwareSerial = MacHardwareIdentity.generateSerial()
             changed = true
         }
-        if !MacHardwareIdentity.isValidMLB(hardwareMLB ?? "") {
-            hardwareMLB = MacHardwareIdentity.generateMLB(boardID: resolvedBoardID)
+        if !MacHardwareIdentity.isValidMLB(hardwareMLB ?? "", serial: resolvedSerial) {
+            hardwareMLB = MacHardwareIdentity.generateMLB(serial: resolvedSerial, boardID: resolvedBoardID)
             changed = true
         }
         if MacHardwareIdentity.normalizeMacAddress(hardwareMacAddress) == nil {
@@ -243,8 +253,9 @@ struct VirtualMac: Identifiable, Codable, Hashable {
         if (hardwareModelID ?? "").isEmpty { hardwareModelID = MacHardwareIdentity.defaultModelID }
         if (hardwareBoardID ?? "").isEmpty { hardwareBoardID = MacHardwareIdentity.defaultBoardID }
         if (hardwareChipName ?? "").isEmpty { hardwareChipName = MacHardwareIdentity.defaultChipName }
-        hardwareSerial = MacHardwareIdentity.generateSerial()
-        hardwareMLB = MacHardwareIdentity.generateMLB(boardID: resolvedBoardID)
+        let newSerial = MacHardwareIdentity.generateSerial()
+        hardwareSerial = newSerial
+        hardwareMLB = MacHardwareIdentity.generateMLB(serial: newSerial, boardID: resolvedBoardID)
         hardwareMacAddress = MacHardwareIdentity.generateMacAddress()
         if resetECID {
             ecid = MacHardwareIdentity.generateECID()

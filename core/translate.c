@@ -1570,6 +1570,11 @@ static int is_fp_insn(uint32_t insn) {
 
 /* Returns 1 if the instruction ends the block. */
 static int translate_one(Emit *e, uint32_t insn, uint64_t pc) {
+    if (insn == 0x1a9f07e8 && (e->flags & HV_BLOCK_EL1) && e->cpu &&
+        e->m->compat_match && e->m->compat_match(e->cpu, pc)) {
+        put_helper(e, pc, insn, HV_OP_COMPAT);
+        return 0;
+    }
     HvInsnKind kind = hv_classify(insn);
     if ((e->flags & HV_BLOCK_FPOFF) && kind != HV_INSN_UNDEFINED && is_fp_insn(insn)) {
         put_helper(e, pc, insn, HV_OP_FPTRAP);

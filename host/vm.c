@@ -24,6 +24,8 @@
 #include "audio_mac.h"
 #include "dispatch.h"
 #include "dt_fixup.h"
+#include "legacy_vmm.h"
+#include "platform.h"
 #include "net_slirp.h"
 #include "sysreg.h"
 
@@ -282,10 +284,20 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     if (getenv("HV_SLOW_MEM")) m.slow_mem = 1; /* debugging: every load and store through the helper */
     ncpus = c->ncpus < 1 ? 1 : c->ncpus > HV_MAX_CPUS ? HV_MAX_CPUS : c->ncpus;
     m.big_lock_on = ncpus > 1 && getenv("HV_BIG_LOCK"); /* debugging: one CPU in guest code at a time */
-    uint8_t mac[6] = {0x02, 0x48, 0x56, 0x4d, 0x00, 0x01};
+    uint8_t mac[6];
     if (c->has_mac_en0) memcpy(mac, c->mac_en0, 6);
+    else hv_platform_mac_from_ecid(c->ecid, mac);
+    HvPlatformId id;
+    hv_platform_from_ecid(&id, c->ecid, mac, c->serial);
+    if (c->model && *c->model) hv_platform_model(&id, c->model);
+    if (c->product_name && *c->product_name)
+        snprintf(id.product_name, sizeof id.product_name, "%s", c->product_name);
+    if (c->soc_name && *c->soc_name)
+        snprintf(id.soc_name, sizeof id.soc_name, "%s", c->soc_name);
+    if (c->mlb && hv_platform_mlb_valid(c->mlb))
+        snprintf(id.mlb, sizeof id.mlb, "%s", c->mlb);
     HvCfgParams cfg = {.nr_cpus = (uint32_t)ncpus, .ecid = c->ecid, .seed = c->seed,
-                       .serial = c->serial, .model = c->model, .soc_name = c->soc_name, .mlb = c->mlb};
+                       .serial = id.serial, .model = id.model, .soc_name = id.soc_name, .mlb = id.mlb};
     memcpy(cfg.mac_en0, mac, 6);
     if (c->has_mac_en0) {
         memcpy(cfg.mac_en1, mac, 6);
@@ -305,7 +317,11 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
         return fail(err, errlen, "Cannot build the machine (not enough memory for the guest's RAM?).");
     if (hv_vmapple_load_rom(&board, c->rom) != 0) return fail(err, errlen, "Cannot read the ROM (AVPBooter.vmapple2.bin).");
     hv_vmapple_reset_cpu(&board);
-    dt_fixup_on = !c->installer && hv_dt_fixup_start(board.ram, board.ram_size, VMAPPLE_MEM, c->product_name, c->model_id, c->mlb);
+    hv_legacy_vmm_configure(&m);
+    hv_dt_fixup_set_identity(c->installer ? NULL : &id);
+    dt_fixup_on = !c->installer && hv_dt_fixup_start(board.ram, board.ram_size, VMAPPLE_MEM,
+                                                     c->product_name && *c->product_name ? c->product_name : id.product_name,
+                                                     c->model_id && *c->model_id ? c->model_id : id.model);
     if (dt_fixup_on) hv_dt_fixup_run();
     if (board.net && !c->no_net) {
         if (hv_net_attach(&m, board.net) != 0) fprintf(stderr, "hengevm: user-mode network unavailable\n");
@@ -341,6 +357,10 @@ void hv_vm_destroy(void) {
     hv_net_detach();
     net_on = 0;
     hv_audio_detach();
+    if (dt_fixup_on) {
+        hv_dt_fixup_stop();
+        dt_fixup_on = 0;
+    }
     hv_vmapple_destroy(&board);
     hv_disk_close(&disk);
     hv_disk_close(&aux);

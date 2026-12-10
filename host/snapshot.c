@@ -99,7 +99,7 @@ static int fail(char *err, size_t n, const char *fmt, ...) {
 }
 
 /* The layouts this build saves: a file from a build where any of them differs is refused. */
-static uint64_t fingerprint(void) {
+static uint64_t fingerprint(const char *ident) {
     uint64_t f = 0xcbf29ce484222325ull ^ SNAP_VERSION;
 #define MIX(v) (f = (f ^ (uint64_t)(v)) * 0x100000001b3ull)
     MIX(sizeof(HvCpu)), MIX(sizeof(CpuState)), MIX(sizeof(HvGic)), MIX(sizeof(HvGicCpu)), MIX(offsetof(HvGic, ctlr));
@@ -108,6 +108,7 @@ static uint64_t fingerprint(void) {
     MIX(sizeof(HvVirtioBalloon)), MIX(sizeof(HvPciDev)), MIX(sizeof(HvPcie)), MIX(sizeof(HvAes)), MIX(sizeof(HvBdif));
     MIX(sizeof(HvPl011)), MIX(sizeof(HvPl031)), MIX(sizeof(HvPl061)), MIX(sizeof(HvVmapple));
     MIX(hv_pvg_lite_state(NULL, NULL, 0)), MIX(CHUNK_PAGES), MIX(PAGE);
+    for (const unsigned char *p = (const unsigned char *)(ident ? ident : ""); *p; p++) MIX(*p);
 #undef MIX
     return f;
 }
@@ -625,7 +626,7 @@ int hv_snapshot_save(const char *path, const char *ident, char *err, size_t errl
         unlink(tmp);
         return fail(err, errlen, "Out of memory.");
     }
-    SnapHeader h = {.version = SNAP_VERSION, .header_bytes = sizeof h, .fingerprint = fingerprint(),
+    SnapHeader h = {.version = SNAP_VERSION, .header_bytes = sizeof h, .fingerprint = fingerprint(ident),
                     .guest_counter = hv_vm_paused_counter(), .saved_at = (int64_t)time(NULL), .paused_wall_ns = hv_vm_paused_wall_ns(),
                     .ncpus = (uint32_t)ncpus,
                     .nram = (uint32_t)m->nram, .ram_size = b->ram_size};
@@ -673,7 +674,7 @@ static int read_header(int fd, SnapHeader *h, const char *ident, uint64_t *bytes
     Trailer t;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < (off_t)(sizeof *h + sizeof t)) return -1;
     if (pread(fd, h, sizeof *h, 0) != (ssize_t)sizeof *h || memcmp(h->magic, SNAP_MAGIC, 8) || h->version != SNAP_VERSION ||
-        h->header_bytes != sizeof *h || h->fingerprint != fingerprint())
+        h->header_bytes != sizeof *h || h->fingerprint != fingerprint(ident))
         return -1;
     h->ident[sizeof h->ident - 1] = 0;
     if (strcmp(h->ident, ident ? ident : "")) return -2;

@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 /* host/dt_fixup.c: the identity rewrite, on crafted device trees. The blob
    builder lays out a v17 tree the way the firmware's comes: root `model`,
    /product/product-name, and neighbours that must not move. */
@@ -9,6 +10,19 @@
 
 static int failures;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
+
+static int occurrences(const uint8_t *haystack, size_t length, const char *needle) {
+    size_t needle_len = strlen(needle), count = 0;
+    while (length >= needle_len) {
+        const uint8_t *hit = memmem(haystack, length, needle, needle_len);
+        if (!hit) break;
+        count++;
+        size_t consumed = (size_t)(hit - haystack) + needle_len;
+        haystack += consumed;
+        length -= consumed;
+    }
+    return (int)count;
+}
 
 static uint8_t blob[8192];
 static uint32_t spos, stroff, strpos, last_len_off;
@@ -93,7 +107,7 @@ static void b_vmapple(const char *product_name, uint32_t *name_len_off) {
 static void test_both(void) {
     uint32_t len_off = 0;
     b_vmapple("Apple Virtual Machine 1", &len_off);
-    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "iPhone 17 Pro", "iPhone18,1") == 1);
+    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "iPhone 17 Pro", "iPhone18,1", NULL, NULL) == 1);
     CHECK(hv_dt_fixup_blob(blob, sizeof blob) == 2);
     CHECK(memcmp(blob + len_off + 8, "iPhone 17 Pro\0", 14) == 0);
     CHECK(get32(blob + len_off) == 24);                    /* the property keeps its length */
@@ -107,7 +121,7 @@ static void test_both(void) {
 
 static void test_name_only(void) {
     b_vmapple("Apple Virtual Machine 1", NULL);
-    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "iPhone 17 Pro", NULL) == 1);
+    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "iPhone 17 Pro", NULL, NULL, NULL) == 1);
     CHECK(hv_dt_fixup_blob(blob, sizeof blob) == 1);
     CHECK(memmem(blob, get32(blob + 4), "VirtualMac2,1", 12));
 }
@@ -115,20 +129,20 @@ static void test_name_only(void) {
 static void test_too_long(void) {
     uint32_t len_off = 0;
     b_vmapple("Apple Virtual Machine 1", &len_off);
-    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "A name far too long for the slot", NULL) == 0); /* nothing fits: nothing to do */
+    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "A name far too long for the slot", NULL, NULL, NULL) == 0); /* nothing fits: nothing to do */
     CHECK(hv_dt_fixup_blob(blob, sizeof blob) == 0);
     CHECK(memcmp(blob + len_off + 8, "Apple Virtual Machine 1", 24) == 0);
 }
 
 static void test_other_tree(void) {
     b_vmapple("Some Other Machine", NULL);
-    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "iPhone 17 Pro", "iPhone18,1") == 1);
+    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "iPhone 17 Pro", "iPhone18,1", NULL, NULL) == 1);
     CHECK(hv_dt_fixup_blob(blob, sizeof blob) == 1); /* the model is stock; the name is not ours to touch */
     CHECK(memmem(blob, get32(blob + 4), "Some Other Machine", 19));
 }
 
 static void test_garbage(void) {
-    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "iPhone 17 Pro", "iPhone18,1") == 1);
+    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "iPhone 17 Pro", "iPhone18,1", NULL, NULL) == 1);
     b_reset();
     CHECK(hv_dt_fixup_blob(blob, sizeof blob) == 0);       /* all zero */
     CHECK(hv_dt_fixup_blob(blob, 10) == 0);                /* truncated header */
@@ -151,12 +165,12 @@ static void test_scan(void) {
     if (!ram) return;
     b_vmapple("Apple Virtual Machine 1", NULL);
     memcpy(ram + 0x10000, blob, get32(blob + 4));
-    CHECK(hv_dt_fixup_start(ram, size, 0, "iPhone 17 Pro", "iPhone18,1") == 1);
+    CHECK(hv_dt_fixup_start(ram, size, 0, "iPhone 17 Pro", "iPhone18,1", NULL, NULL) == 1);
     hv_dt_fixup_poll(); /* the first pass scans at once */
     CHECK(memmem(ram, size, "iPhone 17 Pro", 13));
     CHECK(memmem(ram, size, "iPhone18,1", 10));
     hv_dt_fixup_poll(); /* throttled: a no-op, and safe */
-    CHECK(hv_dt_fixup_start(ram, size, 0, NULL, NULL) == 0);
+    CHECK(hv_dt_fixup_start(ram, size, 0, NULL, NULL, NULL, NULL) == 0);
     hv_dt_fixup_poll();
     free(ram);
 }
@@ -171,7 +185,7 @@ static void test_oversized_slot(void) {
     b_end();
     b_end();
     b_finish();
-    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "iPhone 17 Pro", NULL) == 1);
+    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "iPhone 17 Pro", NULL, NULL, NULL) == 1);
     CHECK(hv_dt_fixup_blob(blob, sizeof blob) == 1);
     CHECK(get32(blob + len_off) == 64); /* the slot keeps its size */
     CHECK(memcmp(blob + len_off + 8, "iPhone 17 Pro\0", 14) == 0);
@@ -186,7 +200,7 @@ static void test_final_tree(void) {
     b_vmapple("Apple Virtual Machine 1", NULL);
     uint32_t total = get32(blob + 4);
     memcpy(ram + 0x8000, blob, total);
-    CHECK(hv_dt_fixup_start(ram, size, 0, "iPhone 17 Pro", "iPhone18,1") == 1);
+    CHECK(hv_dt_fixup_start(ram, size, 0, "iPhone 17 Pro", "iPhone18,1", NULL, NULL) == 1);
     CHECK(hv_dt_fixup_tree(0x8000, total) == 1); /* boot_args named it */
     CHECK(hv_dt_fixup_tree(0, 0) == 1);          /* already held */
     hv_dt_fixup_poll();                          /* patches the final tree at once, no throttle */
@@ -194,7 +208,7 @@ static void test_final_tree(void) {
     CHECK(memmem(ram, size, "iPhone18,1", 10));
     hv_dt_fixup_stop();
     hv_dt_fixup_poll();                          /* inactive: safe */
-    CHECK(hv_dt_fixup_start(ram, size, 0, "iPhone 17 Pro", NULL) == 1);
+    CHECK(hv_dt_fixup_start(ram, size, 0, "iPhone 17 Pro", NULL, NULL, NULL) == 1);
     CHECK(hv_dt_fixup_tree(0x9000, 100) == 0);   /* no tree at that address */
     free(ram);
 }
@@ -205,7 +219,7 @@ static void test_string_fallback(void) {
     CHECK(ram != NULL);
     if (!ram) return;
     memcpy(ram + 0x50000, "Apple Virtual Machine 1\0", 24); /* the string, but no tree magic anywhere */
-    CHECK(hv_dt_fixup_start(ram, size, 0, "iPhone 17 Pro", NULL) == 1);
+    CHECK(hv_dt_fixup_start(ram, size, 0, "iPhone 17 Pro", NULL, NULL, NULL) == 1);
     hv_dt_fixup_poll();
     CHECK(memmem(ram, size, "iPhone 17 Pro", 13));
     CHECK(!memmem(ram, size, "Apple Virtual Machine 1", 24));
@@ -220,7 +234,7 @@ static void test_string_tree(void) {
     b_vmapple("Apple Virtual Machine 1", NULL);
     uint32_t total = get32(blob + 4);
     memcpy(ram + 0x10004, blob, total); /* 4-byte aligned: neither the page nor the 16-byte scan sees it */
-    CHECK(hv_dt_fixup_start(ram, size, 0, "iPhone 17 Pro", "iPhone18,1") == 1);
+    CHECK(hv_dt_fixup_start(ram, size, 0, "iPhone 17 Pro", "iPhone18,1", NULL, NULL) == 1);
     hv_dt_fixup_poll(); /* the string anchor walks back to the magic and patches */
     CHECK(memmem(ram, size, "iPhone 17 Pro", 13));
     CHECK(memmem(ram, size, "iPhone18,1", 10));
@@ -249,10 +263,12 @@ static void a_prop(const char *name, const char *value, uint32_t size) {
 static void build_adt(void) {
     apos = 0;
     memset(adt, 0, sizeof adt);
-    a_u32(2); /* root: two properties */
+    a_u32(4); /* root: model, target type, compatible and serial */
     a_u32(1); /* one child */
     a_prop("model", "VirtualMac2,1\0", 14);
+    a_prop("target-type", "VirtualMac2,1\0", 14);
     a_prop("compatible", "VirtualMac2,1\0AppleVirtualPlatformARM\0", 38); /* must NOT change */
+    a_prop("serial-number", "C02ABC\0", 8); /* a short slot that must grow in place */
     a_u32(1); /* product child: one property */
     a_u32(0);
     a_prop("product-name", "Apple Virtual Machine 1\0", 24);
@@ -260,15 +276,18 @@ static void build_adt(void) {
 
 static void test_adt(void) {
     build_adt();
-    CHECK(hv_dt_fixup_start(adt, sizeof adt, 0, "iPhone 18 Pro Max", "iPhone19,7") == 1);
-    CHECK(hv_dt_fixup_tree(0, apos) == 1); /* parses as an ADT, patches at once */
-    CHECK(memmem(adt, apos, "iPhone19,7", 10));            /* model rewritten */
-    CHECK(memmem(adt, apos, "iPhone 18 Pro Max", 17));     /* product-name rewritten */
-    CHECK(!memmem(adt, apos, "Apple Virtual Machine 1", 23));
-    CHECK(memmem(adt, apos, "VirtualMac2,1", 13));         /* compatible keeps it: driver matching safe */
-    CHECK(memmem(adt, apos, "AppleVirtualPlatformARM", 23));
+    CHECK(hv_dt_fixup_start(adt, sizeof adt, 0, "iPhone 18 Pro Max", "iPhone19,7",
+                            "C02ABC12XYZ", NULL) == 1);
+    CHECK(hv_dt_fixup_tree(0, sizeof adt) == 1); /* parses as an ADT, patches at once */
+    CHECK(memmem(adt, sizeof adt, "iPhone19,7", 10));            /* model rewritten */
+    CHECK(occurrences(adt, sizeof adt, "iPhone19,7") == 2);       /* model and target-type rewritten */
+    CHECK(memmem(adt, sizeof adt, "iPhone 18 Pro Max", 17));     /* product-name rewritten */
+    CHECK(memmem(adt, sizeof adt, "C02ABC12XYZ", 12));           /* short serial slot grows */
+    CHECK(!memmem(adt, sizeof adt, "Apple Virtual Machine 1", 23));
+    CHECK(memmem(adt, sizeof adt, "VirtualMac2,1", 13));         /* compatible keeps it: driver matching safe */
+    CHECK(memmem(adt, sizeof adt, "AppleVirtualPlatformARM", 23));
     int again = 0;
-    CHECK(hv_dt_fixup_tree(0, apos) == 1);                 /* already held */
+    CHECK(hv_dt_fixup_tree(0, sizeof adt) == 1);           /* already held */
     (void)again;
 }
 

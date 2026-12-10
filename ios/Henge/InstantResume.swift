@@ -25,6 +25,8 @@ enum InstantResume {
         let stamp = info["HengeBuildDate"] as? String ?? "?"
         return "Henge \(version) (\(build)) \(commit) \(stamp) mac \(mac.id.uuidString) ram \(ramMB) cpus \(cpus) "
             + "screen \(mac.screen.width)x\(mac.screen.height) retina \(mac.isRetina) "
+            + "identity serial \(mac.resolvedSerial) mlb \(mac.resolvedMLB) mac \(mac.resolvedMacAddress) "
+            + "board \(mac.resolvedBoardID) model \(mac.resolvedModelID) chip \(mac.resolvedChipName) ecid \(mac.ecid) "
             + "host \(Device.modelIdentifier) phys \(ProcessInfo.processInfo.physicalMemory >> 20)"
     }
 

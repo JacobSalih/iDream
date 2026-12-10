@@ -82,19 +82,12 @@ void hv_raise_undef(HvCpu *cpu, uint64_t pc) {
     static int reported;
     if (cpu->el == 0 && ((pc >> 55) & 1) && reported++ < 3) hv_debug_el0_in_kernel(cpu, "undef");
     if (cpu->m->log) {
-        static uint32_t undef_logged;
-        static uint64_t last_undef_key;
-        uint32_t insn = 0;
-        uint64_t pa;
-        if (!hv_mmu_access(cpu, pc, HV_ACC_EXEC, cpu->el, &pa)) hv_phys_read(cpu->m, pa, &insn, 4);
-        uint64_t key = pc ^ ((uint64_t)insn << 32) ^ (uint64_t)cpu->el;
-        int should_log = cpu->m->log >= 2;
-        if (!should_log) {
-            uint64_t prev = __atomic_exchange_n(&last_undef_key, key, __ATOMIC_RELAXED);
-            if (prev != key && __atomic_fetch_add(&undef_logged, 1, __ATOMIC_RELAXED) < 8)
-                should_log = 1;
-        }
-        if (should_log) {
+        static uint64_t undefs;
+        uint64_t n = __atomic_add_fetch(&undefs, 1, __ATOMIC_RELAXED);
+        if (n <= 4) {
+            uint32_t insn = 0;
+            uint64_t pa;
+            if (!hv_mmu_access(cpu, pc, HV_ACC_EXEC, cpu->el, &pa)) hv_phys_read(cpu->m, pa, &insn, 4);
             char buf[1024];
             size_t cap = sizeof buf;
             int pos = snprintf(buf, cap, "undefined: pc %llx insn %08x el%u\n",
@@ -118,6 +111,9 @@ void hv_raise_undef(HvCpu *cpu, uint64_t pc) {
                     snprintf(buf + pos, cap - (size_t)pos, "\n  vbar %llx\n", (unsigned long long)cpu->vbar_el1);
             }
             fputs(buf, stderr);
+        } else if ((n & ((1u << 20) - 1)) == 0) {
+            fprintf(stderr, "undefined: %llu so far, the last at pc %llx el%u (the first 4 printed in full)\n",
+                    (unsigned long long)n, (unsigned long long)pc, cpu->el);
         }
     }
     hv_raise_sync(cpu, HV_EC_UNKNOWN, 0, 0, pc);

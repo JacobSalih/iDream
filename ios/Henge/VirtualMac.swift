@@ -21,7 +21,7 @@ enum MacHardwareIdentity {
         Preset(id: "pro14m5", title: "Pro 14\" M5", productName: "MacBook Pro 14\" (M5)", modelID: "Mac17,5", boardID: "J714AP", chipName: "Apple M5")
     ]
 
-    private static let appleChars = Array("0123456789ABCDEFGHJKLMNPQRTUVWXY")
+    private static let appleChars = Array("0123456789ABCDEFGHJKLMNPQRSTUVWXYZ")
     private static let serialPrefixes = ["C02", "FVF", "G8W", "H0Y", "W80", "Y02"]
     private static let appleOUIs: [[UInt8]] = [
         [0x3C, 0x22, 0xFB],
@@ -49,7 +49,14 @@ enum MacHardwareIdentity {
         for _ in 0..<10 {
             tail.append(appleChars.randomElement() ?? "M")
         }
-        return prefix + String(tail.prefix(4)) + boardTag + String(tail.suffix(6))
+        let payload = prefix + String(tail.prefix(4)) + boardTag + String(tail.suffix(5))
+        var sum = 0
+        for (index, character) in payload.enumerated() {
+            guard let value = appleChars.firstIndex(of: character) else { continue }
+            sum += value * (index % 2 == 1 ? 3 : 1)
+        }
+        let checkIndex = (appleChars.count - sum % appleChars.count) % appleChars.count
+        return payload + String(appleChars[checkIndex])
     }
 
     static func generateMacAddress() -> String {

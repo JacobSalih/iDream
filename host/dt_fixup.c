@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "dt_fixup.h"
 
 #include <pthread.h>
@@ -15,8 +16,9 @@
 
 static uint8_t *ram;
 static uint64_t ram_size, ram_base;
-static char want_name[32], want_model[32], want_mlb[32];
+static char want_name[32], want_model[32], want_serial[32], want_mlb[32];
 static _Atomic int active;
+static _Atomic int scan_busy;
 static int total_changed, diag;
 static double started, last_pass;
 static uint64_t tracked[8];
@@ -25,6 +27,10 @@ static uint64_t final_off, final_len;
 static int have_final, final_adt;
 static uint64_t passes, magic_seen, magic_valid, string_hits;
 static int magic_logged, ba_logged;
+static uint64_t final_span;
+static uint8_t *grow_root;
+static uint64_t grow_span, grow_room;
+static int patch_real;
 
 static double now(void) {
     struct timespec ts;
@@ -69,6 +75,53 @@ static int replace_zeroed(uint8_t *data, uint32_t len, const char *want) {
     return 1;
 }
 
+static int replace_identity(uint8_t *data, uint32_t len, const char *prop, const char *want,
+                            uint32_t *grown, int may_truncate) {
+    uint32_t wl = (uint32_t)strlen(want) + 1;
+    if (len < wl) {
+        uint32_t oldpad = (len + 3) & ~3u, newpad = (wl + 3) & ~3u;
+        uint64_t delta = (uint64_t)newpad - oldpad;
+        uint64_t at = grow_root ? (uint64_t)(data - grow_root) : 0;
+        if (!grow_root || at + oldpad > grow_span || grow_span + delta > grow_room || delta > 64) {
+            if (may_truncate && len >= 2) {
+                uint32_t take = len - 1;
+                memcpy(data, want, take);
+                data[take] = 0;
+                if (!diag) {
+                    diag = 1;
+                    fprintf(stderr, "hengevm: device tree: %s is %u bytes, too short for \"%s\"; wrote \"%.*s\"\n",
+                            prop, len, want, (int)take, want);
+                }
+                if (grown) *grown = len;
+                return 1;
+            }
+            if (!diag) {
+                diag = 1;
+                fprintf(stderr, "hengevm: device tree: %s is %u bytes, too short for \"%s\"; leaving it\n",
+                        prop, len, want);
+            }
+            return 0;
+        }
+        memmove(grow_root + at + newpad, grow_root + at + oldpad, grow_span - (at + oldpad));
+        const uint8_t size_le[4] = {(uint8_t)wl, (uint8_t)(wl >> 8), (uint8_t)(wl >> 16), (uint8_t)(wl >> 24)};
+        memcpy(data - 4, size_le, 4);
+        memcpy(data, want, wl);
+        memset(data + wl, 0, newpad - wl);
+        grow_span += delta;
+        if (!diag) {
+            diag = 1;
+            fprintf(stderr, "hengevm: device tree: %s is %u bytes, too short for \"%s\"; grew it to %u\n",
+                    prop, len, want, wl);
+        }
+        if (grown) *grown = wl;
+        return 1;
+    }
+    if (memcmp(data, want, wl) == 0) return 0;
+    memcpy(data, want, wl);
+    memset(data + wl, 0, len - wl);
+    return 1;
+}
+
 static void mismatch(const char *prop, const uint8_t *data, uint32_t len, const char *stock, const char *want) {
     if (diag) return;
     uint32_t wl = (uint32_t)strlen(want) + 1;
@@ -78,7 +131,7 @@ static void mismatch(const char *prop, const uint8_t *data, uint32_t len, const 
             prop, len, (int)(len < 60 ? len : 60), (const char *)data, stock, want);
 }
 
-static uint64_t adt_walk(uint8_t *p, uint64_t avail, int depth, int *changed) {
+static uint64_t adt_walk(uint8_t *p, uint64_t avail, int depth, int *changed, int apply) {
     if (depth > 64 || avail < 8) return 0;
     uint32_t nprop = le32(p), nchild = le32(p + 4);
     if (nprop > 4096 || nchild > 4096) return 0;
@@ -89,19 +142,24 @@ static uint64_t adt_walk(uint8_t *p, uint64_t avail, int depth, int *changed) {
         uint32_t size = le32(p + off + 32) & 0x7fffffff;
         off += 36;
         if (size > avail - off) return 0;
-        if (memchr(name, 0, 32)) {
-            if (want_model[0] && !strcmp(name, "model"))
-                *changed += replace(p + off, size, STOCK_MODEL, want_model);
+        uint32_t taken = size;
+        if (apply && memchr(name, 0, 32)) {
+            if (want_model[0] && (!strcmp(name, "model") || !strcmp(name, "target-type")))
+                *changed += patch_real ? replace_identity(p + off, size, name, want_model, &taken, 0)
+                                       : replace(p + off, size, STOCK_MODEL, want_model);
             else if (want_name[0] && !strcmp(name, "product-name"))
-                *changed += replace(p + off, size, STOCK_NAME, want_name);
+                *changed += patch_real ? replace_identity(p + off, size, name, want_name, &taken, 0)
+                                       : replace(p + off, size, STOCK_NAME, want_name);
+            else if (want_serial[0] && !strcmp(name, "serial-number"))
+                *changed += replace_identity(p + off, size, name, want_serial, &taken, 1);
             else if (want_mlb[0] && !strcmp(name, "mlb-serial-number"))
-                *changed += replace_zeroed(p + off, size, want_mlb);
+                *changed += replace_identity(p + off, size, name, want_mlb, &taken, 1);
         }
-        off += (size + 3) & ~3u;
+        off += (taken + 3) & ~3u;
     }
     for (uint32_t i = 0; i < nchild; i++) {
         if (off >= avail) return 0;
-        uint64_t used = adt_walk(p + off, avail - off, depth + 1, changed);
+        uint64_t used = adt_walk(p + off, avail - off, depth + 1, changed, apply);
         if (!used) return 0;
         off += used;
     }
@@ -153,18 +211,28 @@ int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
             int r = replace(data, len, STOCK_NAME, want_name);
             if (r) changed += r;
             else mismatch("product-name", data, len, STOCK_NAME, want_name);
+        } else if (want_serial[0] && !strcmp(pname, "serial-number")) {
+            changed += replace_identity(data, len, pname, want_serial, NULL, 0);
+        } else if (want_mlb[0] && !strcmp(pname, "mlb-serial-number")) {
+            changed += replace_identity(data, len, pname, want_mlb, NULL, 0);
         }
     }
     return changed;
 }
 
-int hv_dt_fixup_start(uint8_t *r, uint64_t size, uint64_t base, const char *product_name, const char *model_id, const char *mlb) {
+static void wait_thread_done(void);
+
+int hv_dt_fixup_start(uint8_t *r, uint64_t size, uint64_t base, const char *product_name, const char *model_id,
+                      const char *serial, const char *mlb) {
+    wait_thread_done();
     ram = r;
     ram_size = size;
     ram_base = base;
-    want_name[0] = want_model[0] = want_mlb[0] = 0;
+    want_name[0] = want_model[0] = want_serial[0] = want_mlb[0] = 0;
+    patch_real = 0;
     active = total_changed = ntracked = have_final = final_adt = diag = 0;
-    final_off = final_len = 0;
+    final_off = final_len = final_span = 0;
+    grow_root = NULL;
     passes = magic_seen = magic_valid = string_hits = 0;
     magic_logged = ba_logged = 0;
     started = last_pass = 0;
@@ -179,12 +247,17 @@ int hv_dt_fixup_start(uint8_t *r, uint64_t size, uint64_t base, const char *prod
             fprintf(stderr, "hengevm: device tree: \"%s\" is longer than the model slot; leaving it\n", model_id);
         else snprintf(want_model, sizeof want_model, "%s", model_id);
     }
+    if (serial && *serial) {
+        if (strlen(serial) >= sizeof want_serial)
+            fprintf(stderr, "hengevm: device tree: \"%s\" is longer than the serial slot; leaving it\n", serial);
+        else snprintf(want_serial, sizeof want_serial, "%s", serial);
+    }
     if (mlb && *mlb) {
         if (strlen(mlb) >= sizeof want_mlb)
             fprintf(stderr, "hengevm: device tree: \"%s\" is longer than the MLB slot; leaving it\n", mlb);
         else snprintf(want_mlb, sizeof want_mlb, "%s", mlb);
     }
-    active = want_name[0] || want_model[0] || want_mlb[0];
+    active = want_name[0] || want_model[0] || want_serial[0] || want_mlb[0];
     if (active) {
         started = now();
         fprintf(stderr, "hengevm: device tree: watching for the guest's tree (name \"%s\", model \"%s\", mlb \"%s\")\n",
@@ -193,27 +266,48 @@ int hv_dt_fixup_start(uint8_t *r, uint64_t size, uint64_t base, const char *prod
     return active;
 }
 
+static int adt_patch(uint8_t *root, uint64_t avail, uint64_t room, uint64_t *span_out) {
+    int dummy = 0;
+    uint64_t span = adt_walk(root, avail, 0, &dummy, 0);
+    if (!span) return -1;
+    if (!room) room = span;
+    grow_root = root;
+    grow_span = span;
+    grow_room = room;
+    int changed = 0;
+    adt_walk(root, avail, 0, &changed, 1);
+    if (span_out) *span_out = grow_span;
+    grow_root = NULL;
+    return changed;
+}
+
 static int patch_final(void) {
+    patch_real = 1;
     if (final_adt) {
-        int ch = 0;
-        adt_walk(ram + final_off, final_len, 0, &ch);
+        uint64_t span = final_span;
+        int ch = adt_patch(ram + final_off, final_len, final_len, &span);
+        if (ch < 0) return 0;
+        final_span = span;
         return ch;
     }
     return hv_dt_fixup_blob(ram + final_off, final_len);
 }
 
 int hv_dt_fixup_tree(uint64_t offset, uint64_t len) {
-    if (!active || have_final) return have_final;
+    if (!atomic_load(&active) || have_final) return have_final;
     if (offset + 40 > ram_size || len < 40 || len > (1u << 20) || offset + len > ram_size) return 0;
+    patch_real = 1;
     uint8_t *b = ram + offset;
     int adt = 0, n = 0;
     if (is_dtb(b, len)) {
         n = hv_dt_fixup_blob(b, len);
     } else {
-        int ch = 0;
-        if (!adt_walk(b, len, 0, &ch)) return 0;
+        uint64_t span = 0;
+        int ch = adt_patch(b, len, len, &span);
+        if (ch < 0) return 0;
         adt = 1;
         n = ch;
+        final_span = span;
     }
     have_final = 1;
     final_off = offset;
@@ -231,6 +325,7 @@ int hv_dt_fixup_tree(uint64_t offset, uint64_t len) {
 
 static void consider(uint64_t off, uint64_t avail) {
     if (!is_dtb(ram + off, avail)) return;
+    patch_real = 0;
     int known = 0;
     for (int i = 0; i < ntracked; i++) known |= tracked[i] == off;
     if (!known && ntracked < 8) tracked[ntracked++] = off;
@@ -287,6 +382,89 @@ static void find_boot_args_tree(void) {
     }
 }
 
+static const char *adt_node_name(const uint8_t *p, uint64_t avail) {
+    if (avail < 8) return NULL;
+    uint32_t nprop = le32(p);
+    if (nprop > 4096) return NULL;
+    uint64_t off = 8;
+    for (uint32_t i = 0; i < nprop; i++) {
+        if (off + 36 > avail) return NULL;
+        const char *name = (const char *)(p + off);
+        uint32_t size = le32(p + off + 32) & 0x7fffffff;
+        off += 36;
+        if (size > avail - off) return NULL;
+        if (memchr(name, 0, 32) && !strcmp(name, "name")) return (const char *)(p + off);
+        off += (size + 3) & ~3u;
+    }
+    return NULL;
+}
+
+static const uint8_t *adt_prop_value(const uint8_t *p, uint64_t avail, const char *want, uint32_t *out_size) {
+    if (avail < 8) return NULL;
+    uint32_t nprop = le32(p);
+    if (nprop > 4096) return NULL;
+    uint64_t off = 8;
+    for (uint32_t i = 0; i < nprop; i++) {
+        if (off + 36 > avail) return NULL;
+        const char *name = (const char *)(p + off);
+        uint32_t size = le32(p + off + 32) & 0x7fffffff;
+        off += 36;
+        if (size > avail - off) return NULL;
+        if (memchr(name, 0, 32) && !strcmp(name, want)) {
+            if (out_size) *out_size = size;
+            return p + off;
+        }
+        off += (size + 3) & ~3u;
+    }
+    return NULL;
+}
+
+static uint8_t *adt_find_path(uint8_t *root, uint64_t avail, const char *path, uint64_t *out_off) {
+    if (!path || path[0] != '/') return NULL;
+    uint8_t *cur = root;
+    uint64_t cur_off = 0;
+    const char *p = path + 1;
+    while (*p) {
+        const char *slash = strchr(p, '/');
+        uint32_t namelen = slash ? (uint32_t)(slash - p) : (uint32_t)strlen(p);
+        if (namelen > 31) return NULL;
+        char name[32];
+        memcpy(name, p, namelen);
+        name[namelen] = 0;
+        if (cur_off + 8 > avail) return NULL;
+        uint32_t nprop = le32(cur), nchild = le32(cur + 4);
+        if (nprop > 4096 || nchild > 4096) return NULL;
+        uint64_t off = 8;
+        for (uint32_t i = 0; i < nprop; i++) {
+            if (off + 36 > avail) return NULL;
+            uint32_t size = le32(cur + off + 32) & 0x7fffffff;
+            off += 36;
+            if (size > avail - off) return NULL;
+            off += (size + 3) & ~3u;
+        }
+        int found = 0;
+        for (uint32_t i = 0; i < nchild; i++) {
+            if (cur_off + off + 8 > avail) return NULL;
+            uint8_t *child = cur + off;
+            const char *cname = adt_node_name(child, avail - (cur_off + off));
+            if (cname && !strcmp(cname, name)) {
+                cur = child;
+                cur_off += off;
+                found = 1;
+                break;
+            }
+            int dummy = 0;
+            uint64_t child_size = adt_walk(child, avail - (cur_off + off), 0, &dummy, 0);
+            if (!child_size) return NULL;
+            off += child_size;
+        }
+        if (!found) return NULL;
+        p = slash ? slash + 1 : p + namelen;
+    }
+    if (out_off) *out_off = cur_off;
+    return cur;
+}
+
 static void patch_name_in_place(uint64_t off) {
     uint32_t sl = (uint32_t)strlen(STOCK_NAME) + 1, n = (uint32_t)strlen(want_name) + 1;
     if (!want_name[0] || n > sl || memcmp(ram + off, STOCK_NAME, sl)) return;
@@ -294,6 +472,86 @@ static void patch_name_in_place(uint64_t off) {
     memset(ram + off + n, 0, sl - n);
     total_changed++;
     fprintf(stderr, "hengevm: device tree: patched product-name in place at RAM +%llx\n", (unsigned long long)off);
+}
+
+static int patch_adt_containing(uint64_t hoff) {
+    uint64_t floor = hoff > (1u << 21) ? hoff - (1u << 21) : 0;
+    for (uint64_t r = hoff & ~3ull; r > floor; r -= 4) {
+        uint32_t nprop = le32(ram + r), nchild = le32(ram + r + 4);
+        if (!nprop || nprop > 256 || !nchild || nchild > 256) continue;
+        int dummy = 0;
+        uint64_t span = adt_walk(ram + r, ram_size - r, 0, &dummy, 0);
+        if (!span || span > ram_size - r || r + span <= hoff) continue;
+        uint8_t *product = adt_find_path(ram + r, span, "/product", NULL);
+        uint32_t psz = 0;
+        if (!product) continue;
+        const uint8_t *name = adt_prop_value(product, span - (uint64_t)(product - (ram + r)),
+                                             "product-name", &psz);
+        if (name != ram + hoff) continue;
+        if (!adt_find_path(ram + r, span, "/arm-io", NULL)) continue;
+        uint64_t room = r + span + 64 <= ram_size ? span + 64 : span;
+        uint64_t after = span;
+        patch_real = 1;
+        int changed = adt_patch(ram + r, room, room, &after);
+        if (changed < 0) changed = 0;
+        fprintf(stderr, "hengevm: device tree: the name sits in an ADT at RAM +%llx (%llu bytes, no boot_args "
+                "naming it): rewrote %d identity string%s in place\n", (unsigned long long)r,
+                (unsigned long long)span, changed, changed == 1 ? "" : "s");
+        total_changed += changed;
+        return 1;
+    }
+    return 0;
+}
+
+static int patch_adt_containing_prop(uint64_t hoff) {
+    uint64_t floor = hoff > (1u << 21) ? hoff - (1u << 21) : 0;
+    for (uint64_t r = hoff & ~3ull; r > floor; r -= 4) {
+        uint32_t nprop = le32(ram + r), nchild = le32(ram + r + 4);
+        if (!nprop || nprop > 256 || !nchild || nchild > 256) continue;
+        int dummy = 0;
+        uint64_t span = adt_walk(ram + r, ram_size - r, 0, &dummy, 0);
+        if (!span || hoff < r || hoff >= r + span) continue;
+        if (!adt_find_path(ram + r, span, "/product", NULL) ||
+            !adt_find_path(ram + r, span, "/arm-io", NULL)) continue;
+        uint64_t room = r + span + 64 <= ram_size ? span + 64 : span;
+        uint64_t after = span;
+        patch_real = 1;
+        int changed = adt_patch(ram + r, room, room, &after);
+        if (changed < 0) changed = 0;
+        fprintf(stderr, "hengevm: device tree: an ADT at RAM +%llx (%llu bytes) carries serial-number; "
+                "rewrote %d identity string%s in place\n", (unsigned long long)r,
+                (unsigned long long)span, changed, changed == 1 ? "" : "s");
+        total_changed += changed;
+        return 1;
+    }
+    return 0;
+}
+
+static int patch_fdt_containing(uint64_t hoff) {
+    uint64_t floor = hoff > (1u << 20) ? hoff - (1u << 20) : 0;
+    for (uint64_t b = hoff & ~3ull; b > floor; b -= 4) {
+        const uint8_t *c = ram + b;
+        if (c[0] != 0xd0 || c[1] != 0x0d || c[2] != 0xfe || c[3] != 0xed) continue;
+        if (!is_dtb(c, ram_size - b) || b + be32(c + 4) <= hoff) continue;
+        patch_real = 1;
+        hv_dt_fixup_tree(b, be32(c + 4));
+        return 1;
+    }
+    return 0;
+}
+
+static void find_by_property(void) {
+    static const char marker[] = "serial-number";
+    uint64_t pos = 0;
+    int hits = 0;
+    while (pos + sizeof marker <= ram_size && hits < 8) {
+        const uint8_t *hit = memmem(ram + pos, ram_size - pos, marker, sizeof marker);
+        if (!hit) break;
+        uint64_t hoff = (uint64_t)(hit - ram);
+        hits++;
+        if (patch_fdt_containing(hoff) || patch_adt_containing_prop(hoff)) return;
+        pos = hoff + sizeof marker;
+    }
 }
 
 static void patch_model_in_place(void) {
@@ -368,6 +626,7 @@ static void find_by_string(void) {
             break;
         }
         if (found) return;
+        if (patch_adt_containing(hoff)) return;
         if (hits <= 3)
             fprintf(stderr, "hengevm: device tree: no tree magic before the string at +%llx; patching the string\n",
                     (unsigned long long)hoff);
@@ -376,6 +635,7 @@ static void find_by_string(void) {
         patch_model_in_place();
         pos = hoff + nlen;
     }
+    find_by_property();
 }
 
 static void scan_pass(void) {
@@ -411,11 +671,11 @@ static void scan_pass(void) {
 }
 
 void hv_dt_fixup_poll(void) {
-    if (!active) return;
+    if (!atomic_load(&active)) return;
     double t = now();
     if (t - started > GIVE_UP) {
         fprintf(stderr, "hengevm: device tree: giving up after %.0f s (%d rewritten)\n", GIVE_UP, total_changed);
-        active = 0;
+        atomic_store(&active, 0);
         return;
     }
     if (have_final) {
@@ -434,20 +694,30 @@ void hv_dt_fixup_poll(void) {
 
 static void *scan_thread(void *arg) {
     (void)arg;
-    while (active) {
+    while (atomic_load(&active)) {
         hv_dt_fixup_poll();
         usleep(500);
     }
+    atomic_store(&scan_busy, 0);
     return NULL;
 }
 
+static void wait_thread_done(void) {
+    while (atomic_load(&scan_busy)) usleep(1000);
+}
+
 void hv_dt_fixup_run(void) {
+    wait_thread_done();
     pthread_t t;
-    if (pthread_create(&t, NULL, scan_thread, NULL) == 0) pthread_detach(t);
+    atomic_store(&scan_busy, 1);
+    if (pthread_create(&t, NULL, scan_thread, NULL) != 0) atomic_store(&scan_busy, 0);
+    else pthread_detach(t);
 }
 
 void hv_dt_fixup_stop(void) {
-    if (!active) return;
+    int was_active = atomic_exchange(&active, 0);
+    wait_thread_done();
+    if (!was_active) return;
     fprintf(stderr, "hengevm: device tree: the GPU drew after %llu passes (%llu tree magic seen, %llu valid, %llu name strings); %d string%s rewritten%s\n",
             (unsigned long long)passes, (unsigned long long)magic_seen, (unsigned long long)magic_valid,
             (unsigned long long)string_hits, total_changed, total_changed == 1 ? "" : "s",

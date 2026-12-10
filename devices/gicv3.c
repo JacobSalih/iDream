@@ -410,6 +410,12 @@ void hv_gicv3_pend(HvGic *g, int intid) {
 }
 
 static uint64_t icc_read(HvMachine *m, HvCpu *cpu, uint32_t reg) {
+    if (reg == R(3, 0, 12, 12, 0) &&
+        (!cpu->pc_state || !__atomic_load_n(&cpu->pc_state->irq_line, __ATOMIC_RELAXED)))
+        return SPURIOUS;
+    if (reg == R(3, 0, 12, 8, 0) &&
+        (!cpu->pc_state || !__atomic_load_n(&cpu->pc_state->fiq_line, __ATOMIC_RELAXED)))
+        return SPURIOUS;
     pthread_mutex_lock(&((HvGic *)m->gic)->mu);
     uint64_t v_ = icc_read_body(m, cpu, reg);
     pthread_mutex_unlock(&((HvGic *)m->gic)->mu);
@@ -417,6 +423,9 @@ static uint64_t icc_read(HvMachine *m, HvCpu *cpu, uint32_t reg) {
 }
 
 static void icc_write(HvMachine *m, HvCpu *cpu, uint32_t reg, uint64_t v) {
+    if ((reg == R(3, 0, 12, 12, 1) || reg == R(3, 0, 12, 8, 1)) &&
+        (v & 0xffffff) >= HV_GIC_NUM_IRQS)
+        return;
     pthread_mutex_lock(&((HvGic *)m->gic)->mu);
     icc_write_body(m, cpu, reg, v);
     pthread_mutex_unlock(&((HvGic *)m->gic)->mu);

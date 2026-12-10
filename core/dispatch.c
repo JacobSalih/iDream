@@ -15,6 +15,23 @@
 #include "sysreg.h"
 #include "translate.h"
 
+static uint32_t *evict_cross;
+static size_t evict_cross_cap;
+static uint8_t *evict_cross_seg;
+static size_t evict_cross_seg_cap;
+static uint32_t *evict_order;
+static size_t evict_order_cap;
+
+static void *evict_grow(void *p, size_t *cap, size_t n, size_t elem) {
+    if (n <= *cap) return p;
+    size_t want = *cap ? *cap : 4096;
+    while (want < n) want *= 2;
+    void *grown = realloc(p, want * elem);
+    if (!grown) abort();
+    *cap = want;
+    return grown;
+}
+
 void hv_flush_blocks(HvMachine *m) {
     /* Every other CPU is parked (stop_the_world): the one moment the TLB layout can change. */
     if ((hv_knob[HV_K_TLBT] != 0) != hv_tlb_tmajor) {
@@ -36,11 +53,22 @@ void hv_flush_blocks(HvMachine *m) {
         }
     memset(m->hash, 0, sizeof m->hash);
     m->nblocks = 0;
+    m->evict_state = 0;
+    hv_reset_block_chunks(m);
     m->nslots = 0;
+    m->nslot_free = m->slot_take = 0;
     m->nxchained = 0;
+    m->slot_trash_head = 0;
+    for (int i = 0; i < HV_JIT_MAX_SEGS; i++) {
+        if (m->incoming_used[i])
+            memset(hv_incoming_bits(m, i), 0, (size_t)m->incoming_used[i] * sizeof *m->incoming_bits);
+        m->incoming_used[i] = 0;
+        m->seg_slots_len[i] = 0;
+    }
     for (int i = 0; i < m->nram; i++) memset(m->ram[i].xhead, 0, m->ram[i].npages * sizeof *m->ram[i].xhead); /* slots restart from 0 */
     hv_jit_reset(&m->jit);
     m->jit.limit = hv_knob[HV_K_JITCAP] > 0 ? ((size_t)hv_knob[HV_K_JITCAP] << 20) / sizeof(uint32_t) : 0; /* MB of it to use (testing) */
+    hv_jit_ring(&m->jit, hv_knob[HV_K_JITSEGS] ? (uint32_t)hv_knob[HV_K_JITSEGS] : 8);
     /* HV_JIT_POISON: nothing old is left to run, so a stale pointer faults where it is used. */
     static int poison = -1;
     if (poison < 0) poison = getenv("HV_JIT_POISON") != NULL;
@@ -52,6 +80,318 @@ void hv_flush_blocks(HvMachine *m) {
         hv_jit_finish(&m->jit, m->jit.base, m->jit.capacity);
     }
 }
+
+static inline void prefetch_slot_arrays(HvMachine *m, uint32_t idx) {
+        __builtin_prefetch(&m->slots[idx], 1, 0);
+        __builtin_prefetch(&m->slot_tseg[idx], 0, 0);
+        __builtin_prefetch(&m->slot_xpa[idx], 0, 0);
+        __builtin_prefetch(&m->slot_xnext[idx], 0, 0);
+        __builtin_prefetch(&m->slot_xprev[idx], 0, 0);
+        __builtin_prefetch(hv_jit_metadata_get(m, &m->slot_site, idx), 0, 0);
+        __builtin_prefetch(hv_jit_metadata_get(m, &m->slot_stub, idx), 0, 0);
+        __builtin_prefetch(hv_jit_metadata_get(m, &m->slot_cond, idx), 0, 0);
+    }
+
+    static void drain_slot_trash(HvMachine *m) {
+        for (uint32_t k = m->slot_trash_head; k;) {
+            uint32_t idx = k - 1u;
+            k = m->slot_xnext[idx];
+            m->slot_xnext[idx] = 0;
+            m->slot_free[m->nslot_free++] = idx;
+        }
+        m->slot_trash_head = 0;
+    }
+
+    static int poison_on(void) {
+        static int poison = -1;
+        if (poison < 0) poison = getenv("HV_JIT_POISON") != NULL;
+        return poison;
+    }
+
+    static void evict_begin(HvMachine *m, uint64_t t0) {
+        uint32_t seg = hv_jit_evict_next(&m->jit);
+        m->evict_seg = seg;
+        m->stats.evictions++;
+        for (int i = 0; i < m->ncpus; i++)
+            if (m->cpus[i]) {
+                hv_ijc_reset(m->cpus[i], 0);
+                hv_ijc_reset(m->cpus[i], 1);
+                hv_ret_clear(m->cpus[i]);
+                memset(m->percpu[i].jc, 0, sizeof m->percpu[i].jc);
+            }
+        uint32_t dropped = 0;
+        uint32_t first_c = m->seg_chunk_head[seg], last_c = m->seg_chunk_tail[seg];
+        for (uint32_t c = first_c; c != ~0u; c = m->chunk_next[c]) {
+            uint32_t len = m->chunk_len[c];
+            HvBlock *arr = &m->blocks[(size_t)c * m->block_chunk];
+            for (uint32_t i = 0; i < len; i++) {
+                HvBlock *b = &arr[i];
+                if (b->hash_prev) m->blocks[b->hash_prev - 1].next = b->next;
+                else m->hash[hv_block_hash(b->va, b->pa, b->flags)] = b->next;
+                if (b->next) b->next->hash_prev = b->hash_prev;
+            }
+            dropped += len;
+            m->chunk_len[c] = 0;
+        }
+        if (first_c != ~0u) {
+            m->chunk_next[last_c] = m->free_chunk_head;
+            m->free_chunk_head = first_c;
+            m->seg_chunk_head[seg] = m->seg_chunk_tail[seg] = ~0u;
+        }
+        m->nblocks -= (int)dropped;
+        m->stats.evict_blocks += dropped;
+        m->stats.evict_phase[0] += mach_absolute_time() - t0;
+        if (m->slot_take < m->nslot_free) {
+            uint32_t left = m->nslot_free - m->slot_take;
+            memmove(m->slot_free, m->slot_free + m->slot_take, left * sizeof *m->slot_free);
+            m->nslot_free = left;
+        } else {
+            m->nslot_free = 0;
+        }
+        m->slot_take = 0;
+        drain_slot_trash(m);
+        m->evict_scan_at = 0;
+        m->evict_scan_words = m->incoming_used[seg];
+        m->evict_scan_done = 0;
+        m->evict_n = 0;
+        m->evict_inc_at = 0;
+        m->evict_inc_n = 0;
+        m->evict_slots_at = 0;
+        m->evict_slots_n = m->seg_slots_len[seg];
+        m->evict_poison = poison_on();
+        size_t room = __atomic_load_n(&m->jit.end, __ATOMIC_RELAXED) - __atomic_load_n(&m->jit.used, __ATOMIC_RELAXED);
+        __atomic_store_n(&m->evict_hurry, room == 0, __ATOMIC_RELAXED);
+        m->evict_state = 1;
+    }
+
+    static void evict_bucket(HvMachine *m) {
+        uint32_t n = m->evict_n;
+        uint32_t count[HV_JIT_MAX_SEGS], off[HV_JIT_MAX_SEGS + 1], cursor[HV_JIT_MAX_SEGS];
+        memset(count, 0, sizeof count);
+        for (uint32_t i = 0; i < n; i++) count[evict_cross_seg[i]]++;
+        off[0] = 0;
+        for (int s = 0; s < HV_JIT_MAX_SEGS; s++) off[s + 1] = off[s] + count[s];
+        memcpy(cursor, off, sizeof cursor);
+        evict_order = evict_grow(evict_order, &evict_order_cap, (size_t)n + 1, sizeof *evict_order);
+        for (uint32_t i = 0; i < n; i++) evict_order[cursor[evict_cross_seg[i]]++] = evict_cross[i];
+        uint64_t *incoming = hv_incoming_bits(m, m->evict_seg);
+        if (m->evict_scan_words) memset(incoming, 0, (size_t)m->evict_scan_words * sizeof *incoming);
+        m->incoming_used[m->evict_seg] = 0;
+        m->evict_inc_at = 0;
+        m->evict_inc_n = n;
+        m->evict_scan_done = 1;
+        __atomic_store_n(&m->evict_resume_at, mach_absolute_time(), __ATOMIC_RELAXED);
+    }
+
+    static void evict_scan(HvMachine *m, uint64_t deadline, uint32_t gap) {
+        uint64_t t0 = mach_absolute_time();
+        uint64_t *incoming = hv_incoming_bits(m, m->evict_seg);
+        uint32_t w = m->evict_scan_at, n = m->evict_scan_words, done = 0, checked = 0;
+        for (; w < n; w++) {
+            uint64_t bits = incoming[w];
+            while (bits) {
+                uint32_t idx = w * 64 + (uint32_t)__builtin_ctzll(bits);
+                bits &= bits - 1;
+                uint32_t *site = hv_jit_metadata_get(m, &m->slot_site, idx);
+                uint32_t seg = site ? hv_jit_seg_of(m, site) : 0u;
+                if (hv_knob[HV_K_EVICTOWN] && seg == m->evict_seg) {
+                    m->stats.evict_own++;
+                    continue;
+                }
+                evict_cross = evict_grow(evict_cross, &evict_cross_cap, (size_t)m->evict_n + 1, sizeof *evict_cross);
+                evict_cross_seg = evict_grow(evict_cross_seg, &evict_cross_seg_cap, (size_t)m->evict_n + 1, 1);
+                evict_cross[m->evict_n] = idx;
+                evict_cross_seg[m->evict_n] = (uint8_t)seg;
+                m->evict_n++;
+                done++;
+            }
+            if (deadline && (done - checked >= 64 || (w & 1023) == 0)) {
+                checked = done;
+                if (mach_absolute_time() >= deadline) {
+                    w++;
+                    break;
+                }
+            }
+        }
+        m->evict_scan_at = w;
+        if (w < n) {
+            m->stats.evict_phase[3] += mach_absolute_time() - t0;
+            __atomic_store_n(&m->evict_resume_at, gap ? mach_absolute_time() + (uint64_t)gap * 24u : 0,
+                             __ATOMIC_RELAXED);
+            return;
+        }
+        evict_bucket(m);
+        m->stats.evict_phase[3] += mach_absolute_time() - t0;
+    }
+
+    static void evict_unchain(HvMachine *m, uint64_t deadline, uint32_t gap) {
+        uint64_t t0 = mach_absolute_time();
+        HvJitRegion *r = &m->jit;
+        uint32_t i = m->evict_inc_at, n = m->evict_inc_n;
+        static uint32_t **words;
+        static size_t nwords_cap;
+        size_t nwords = 0;
+        uint32_t unchained = 0, slot_only = 0, done = 0;
+        for (; i < n; i++) {
+            uint32_t idx = evict_order[i];
+            if (i + 16 < n) prefetch_slot_arrays(m, evict_order[i + 16]);
+            if (i + 8 < n) {
+                uint32_t aidx = evict_order[i + 8];
+                if (m->slot_tseg[aidx] & HV_SLOT_PATCHED) {
+                    uint32_t *site = hv_jit_metadata_get(m, &m->slot_site, aidx);
+                    uint32_t *cond = hv_jit_metadata_get(m, &m->slot_cond, aidx);
+                    if (site) __builtin_prefetch(site, 1, 0);
+                    if (cond) __builtin_prefetch(cond, 1, 0);
+                }
+            }
+            int patched = m->slot_tseg[idx] & HV_SLOT_PATCHED;
+            m->slot_tseg[idx] = 0;
+            m->slots[idx] = 0;
+            if (m->slot_xpa[idx]) hv_slot_xlist_unlink(m, idx);
+            unchained++;
+            if (!patched) {
+                slot_only++;
+            } else {
+                size_t before = nwords;
+                uint32_t *site = hv_jit_metadata_get(m, &m->slot_site, idx);
+                uint32_t *stub = hv_jit_metadata_get(m, &m->slot_stub, idx);
+                if (site && stub) {
+                    uint32_t insn = 0x14000000u | (uint32_t)((stub - site) & 0x3ffffff);
+                    if (nwords + 2 > nwords_cap) {
+                        size_t cap = nwords_cap ? nwords_cap * 2 : 65536;
+                        uint32_t **grown = realloc(words, cap * sizeof *grown);
+                        if (!grown) abort();
+                        words = grown;
+                        nwords_cap = cap;
+                    }
+                    if (*site != insn) {
+                        hv_jit_write(r, site, &insn, 4);
+                        words[nwords++] = site;
+                    }
+                    uint32_t *cond = hv_jit_metadata_get(m, &m->slot_cond, idx);
+                    if (cond) {
+                        uint32_t old = *cond, insn = old;
+                        if (hv_branch_retarget(&insn, site - cond) && insn != old) {
+                            hv_jit_write(r, cond, &insn, 4);
+                            words[nwords++] = cond;
+                        }
+                    }
+                }
+                slot_only += nwords == before;
+            }
+            done++;
+            if ((m->evict_slice_slots && done >= m->evict_slice_slots) ||
+                (deadline && (done & 63) == 0 && mach_absolute_time() >= deadline)) {
+                m->evict_inc_at = i + 1;
+                goto stop;
+            }
+        }
+        m->evict_inc_at = i;
+    stop:
+        m->stats.evict_unchained += unchained;
+        m->stats.evict_slot_only += slot_only;
+        uint64_t t1 = mach_absolute_time();
+        m->stats.evict_phase[1] += t1 - t0;
+        hv_jit_finish_words(r, words, nwords);
+        m->stats.evict_phase[2] += mach_absolute_time() - t1;
+        if (m->evict_inc_at < n) {
+            __atomic_store_n(&m->evict_resume_at, gap ? mach_absolute_time() + (uint64_t)gap * 24u : 0,
+                             __ATOMIC_RELAXED);
+            return;
+        }
+        m->evict_state = 2;
+        __atomic_store_n(&m->evict_resume_at, mach_absolute_time(), __ATOMIC_RELAXED);
+    }
+
+    static void evict_drain(HvMachine *m, uint64_t deadline, uint32_t gap) {
+        uint64_t t0 = mach_absolute_time();
+        uint32_t seg = m->evict_seg, *ss = m->seg_slots[seg];
+        uint32_t nss = m->evict_slots_n, i = m->evict_slots_at, done = 0;
+        while (i < nss) {
+            if (i + 16 < nss) prefetch_slot_arrays(m, ss[i + 16]);
+            if (i + 8 < nss) {
+                uint32_t ahead = ss[i + 8];
+                uint32_t tag = (uint32_t)(m->slot_tseg[ahead] & ~HV_SLOT_PATCHED);
+                if (tag) __builtin_prefetch(&hv_incoming_bits(m, tag - 1u)[ahead >> 6], 1, 0);
+            }
+            uint32_t idx = ss[i];
+            if (m->slot_tseg[idx]) {
+                hv_slot_target_remove(m, idx);
+                if (m->slot_xpa[idx]) hv_slot_xlist_unlink(m, idx);
+                m->slots[idx] = 0;
+            }
+            m->slot_free[m->nslot_free++] = idx;
+            i++;
+            done++;
+            if (m->evict_slice_slots && done >= m->evict_slice_slots) break;
+            if (deadline && (done & 63) == 0 && mach_absolute_time() >= deadline) break;
+        }
+        m->evict_slots_at = i;
+        m->stats.evict_phase[1] += mach_absolute_time() - t0;
+        if (i < nss) {
+            __atomic_store_n(&m->evict_resume_at, gap ? mach_absolute_time() + (uint64_t)gap * 24u : 0,
+                             __ATOMIC_RELAXED);
+            return;
+        }
+        uint32_t added = m->seg_slots_len[seg] - nss;
+        if (added) memmove(ss, ss + nss, (size_t)added * sizeof *ss);
+        m->seg_slots_len[seg] = added;
+        drain_slot_trash(m);
+        if (m->evict_poison) {
+            m->gen_checks = 1;
+            hv_jit_poison(&m->jit, m->jit.base + (size_t)seg * m->jit.seg_words, m->jit.seg_words);
+        }
+        m->evict_state = 0;
+        __atomic_store_n(&m->evict_resume_at, 0, __ATOMIC_RELAXED);
+        hv_jit_evict_done(&m->jit);
+    }
+
+    void hv_evict_blocks(HvMachine *m) {
+        HvJitRegion *r = &m->jit;
+        if (!r->seg_words || r->too_big) {
+            m->stats.flush_full++;
+            m->evict_state = 0;
+            hv_flush_blocks(m);
+            return;
+        }
+        uint64_t t0 = mach_absolute_time();
+        uint64_t slice = (uint64_t)m->evict_slice_us * 24u;
+        int hurry = __atomic_load_n(&m->evict_hurry, __ATOMIC_RELAXED) != 0;
+        uint64_t deadline = slice && !hurry ? t0 + slice : 0;
+        uint32_t gap = hurry ? 0u : m->evict_gap_us;
+        m->stats.evict_slices++;
+        if (hurry) m->stats.evict_hurried++;
+        if (!m->evict_state) evict_begin(m, t0);
+        if (m->evict_state == 1 && !m->evict_scan_done) evict_scan(m, deadline, gap);
+        if (m->evict_state == 1 && m->evict_scan_done && (!deadline || mach_absolute_time() < deadline))
+            evict_unchain(m, deadline, gap);
+        if (m->evict_state == 2 && (!deadline || mach_absolute_time() < deadline)) evict_drain(m, deadline, gap);
+        uint64_t dt = mach_absolute_time() - t0;
+        m->stats.evict_ticks += dt;
+        if (dt > m->stats.evict_visit_max) m->stats.evict_visit_max = dt;
+    }
+
+    static void request_evict(HvMachine *m) {
+        int none = 0;
+        __atomic_compare_exchange_n(&m->flush_pending, &none, m->jit.seg_words ? HV_FLUSH_EVICT : 1, 0,
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    }
+
+    static void evict_unchain_now(HvMachine *m) {
+        if (m->evict_state != 1 || !m->evict_scan_done) return;
+        if (__atomic_load_n(&m->flush_pending, __ATOMIC_SEQ_CST) ||
+            __atomic_load_n(&m->stw_active, __ATOMIC_SEQ_CST)) return;
+        if (pthread_mutex_trylock(&m->tr_mu) != 0) return;
+        uint64_t t0 = mach_absolute_time();
+        int hurry = __atomic_load_n(&m->evict_hurry, __ATOMIC_RELAXED) != 0;
+        uint64_t slice = hurry ? 0 : (uint64_t)m->evict_slice_us * 24u;
+        uint64_t deadline = slice ? t0 + slice : 0;
+        m->stats.evict_slices++;
+        evict_unchain(m, deadline, hurry ? 0u : m->evict_gap_us);
+        m->stats.evict_ticks += mach_absolute_time() - t0;
+        pthread_mutex_unlock(&m->tr_mu);
+        if (m->evict_state == 2) request_evict(m);
+    }
 
 /* Parked: not running guest code, nor using its TLB, so other CPUs need not
    wait for it (TLBIs, a flush). It catches up with requests on the way back. */
@@ -140,6 +480,7 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
     }
 
     if (m->flush_pending) goto flush_unlocked;
+    __atomic_add_fetch(&ram->xlating[pg], 1, __ATOMIC_SEQ_CST);
     /* Writes to this page must take the slow path from now on so we notice them:
        before its code is read (so a write after that, or the IC IVAU after it,
        invalidates what we make), and without the lock (it may scan every CPU's
@@ -158,6 +499,10 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
     if (cpu->pc_state) __atomic_store_n(&cpu->pc_state->phase, HV_PHASE_TRANSLATE, __ATOMIC_RELAXED);
     int failed = hv_translate_emit(m, &nb, code, avail) != 0;
     if (cpu->pc_state) __atomic_store_n(&cpu->pc_state->phase, phase0, __ATOMIC_RELAXED);
+    if (!failed)
+        __atomic_or_fetch(&ram->code_mask[pg], hv_code_bits((pa - ram->pa) & ((1ull << HV_TLB_PAGE_BITS) - 1),
+                                                          4ull * (nb.ninsns ? nb.ninsns : 1)), __ATOMIC_SEQ_CST);
+    __atomic_sub_fetch(&ram->xlating[pg], 1, __ATOMIC_SEQ_CST);
     if (failed) goto flush_unlocked;
     if (m->stats_interval) {
         m->stats.translate_ticks += mach_absolute_time() - t0;
@@ -165,10 +510,14 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
     }
     /* ...and place it in the region (space is reserved atomically, so no lock either)... */
     size_t used0 = m->jit.used;
-    if (hv_translate_place(m, &nb) != 0) { /* JIT region full: start over */
+    if (hv_translate_place(m, &nb) != 0) {
         pthread_mutex_lock(&m->tr_mu);
         m->stats.flush_full++;
-        goto flush;
+        __atomic_store_n(&m->flush_pending,
+                         m->jit.seg_words && !m->jit.too_big ? HV_FLUSH_EVICT : 1, __ATOMIC_SEQ_CST);
+        pthread_mutex_unlock(&m->tr_mu);
+        hv_machine_kick_all(m);
+        return NULL;
     }
     if (m->gen_checks && nb.jit_gen != __atomic_load_n(&m->jit_gen, __ATOMIC_SEQ_CST))
         fprintf(stderr, "hengevm: cpu %u translated across a flush: gen %u to %u, placed at rx+%llx, used %llx, active %d\n", cpu->index, nb.jit_gen, m->jit_gen, (unsigned long long)(nb.code - m->jit.base) * 4, (unsigned long long)m->jit.used * 4, cpu->pc_state->active);
@@ -188,11 +537,20 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
         jc[j].va = va, jc[j].b = b;
         return b;
     }
-    if ((uint32_t)m->nblocks >= m->max_blocks || m->flush_pending) {
+    if ((uint32_t)m->nblocks >= m->max_blocks || m->flush_pending || m->free_chunk_head == ~0u) {
         m->stats.flush_full++;
         goto flush;
     }
-    b = &m->blocks[m->nblocks];
+    uint32_t chunk = m->free_chunk_head;
+    m->free_chunk_head = m->chunk_next[chunk];
+    uint32_t at = m->chunk_len[chunk]++;
+    uint32_t seg = hv_jit_seg_of(m, nb.code);
+    m->chunk_seg[chunk] = seg;
+    if (m->seg_chunk_head[seg] == ~0u) m->seg_chunk_head[seg] = chunk;
+    else m->chunk_next[m->seg_chunk_tail[seg]] = chunk;
+    m->seg_chunk_tail[seg] = chunk;
+    m->chunk_next[chunk] = ~0u;
+    b = &m->blocks[(size_t)chunk * m->block_chunk + at];
     *b = nb;
     m->stats.translations++;
     if (m->stats_interval) {
@@ -207,6 +565,8 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
     }
     m->nblocks++;
     b->next = m->hash[h];
+    if (b->next) b->next->hash_prev = (uint32_t)(b - m->blocks) + 1u;
+    b->hash_prev = 0;
     __atomic_store_n(&m->hash[h], b, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&m->tr_mu);
     return b;
@@ -417,15 +777,10 @@ void hv_debug_el0_in_kernel(HvCpu *cpu, const char *what) {
         {
             HvMachine *m = cpu->m;
             uint32_t *host = (uint32_t *)(uintptr_t)cpu->helper_ret; /* the block's blr into hv_helper_entry */
-            int lo = 0, hi = m->nblocks - 1;
-            while (lo < hi) {
-                int mid = (lo + hi + 1) / 2;
-                if (m->blocks[mid].code <= host) lo = mid;
-                else hi = mid - 1;
-            }
-            HvBlock *b = m->nblocks ? &m->blocks[lo] : NULL;
+            HvBlock *b = hv_block_at(m, (const uint32_t *)(uintptr_t)host);
+            int index = b ? (int)(b - m->blocks) : -1;
             fprintf(stderr, "hengevm: el0 runs kernel code: block %llx flags %u (index %d of %d), flushes %llu, last stub %llx, "
-                            "miss site %llx\n  recent:", b ? (unsigned long long)b->va : 0ull, b ? b->flags : 0, lo, m->nblocks,
+                            "miss site %llx\n  recent:", b ? (unsigned long long)b->va : 0ull, b ? b->flags : 0, index, m->nblocks,
                     (unsigned long long)m->stats.block_flushes, (unsigned long long)cpu->last_stub,
                     (unsigned long long)cpu->miss_site);
             for (int k = 15; k >= 0; k--) fprintf(stderr, " %llx", (unsigned long long)m->stats.recent[(m->stats.nrecent - 1 - k) & 15]);
@@ -532,13 +887,7 @@ static void print_profile(HvMachine *m) {
             if (k < nfn) fn[k].n++;
             continue;
         }
-        int lo = 0, hi = m->nblocks - 1;
-        while (lo < hi) {
-            int mid = (lo + hi + 1) / 2;
-            if (m->blocks[mid].code <= pc) lo = mid;
-            else hi = mid - 1;
-        }
-        HvBlock *b = &m->blocks[lo];
+        HvBlock *b = hv_block_at(m, pc);
         uint32_t h = (uint32_t)((b->va >> 2) ^ b->flags) & (SLOTS - 1);
         int probes = 0;
         while (top[h].n && (top[h].va != b->va || top[h].flags != b->flags) && ++probes < 64) h = (h + 1) & (SLOTS - 1);
@@ -788,9 +1137,7 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
             return;
         }
         m->slot_xpa[idx] = page_pa | 1;
-        m->slot_xnext[idx] = b->ram->xhead[b->pg]; /* on the target page's list (hv_invalidate_code) */
-        b->ram->xhead[b->pg] = idx + 1;
-        m->nxchained++;
+        hv_slot_xlist_insert(m, b->ram, b->pg, idx);
         __atomic_store_n(slot, (uint64_t)(uintptr_t)b->code, __ATOMIC_RELEASE);
         int64_t off = site ? b->code - site : 0;
         if (site && off >= -(1 << 25) && off < (1 << 25)) {
@@ -798,6 +1145,7 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
             hv_jit_write(&m->jit, site, &insn, 4);
             hv_jit_finish_branch(&m->jit, site); /* B to B; the stub follows the slot meanwhile */
         }
+        hv_slot_target_insert(m, hv_jit_seg_of(m, b->code), idx, 1);
         m->stats.chained++;
         if (m->stats_interval) m->stats.xchained++;
         pthread_mutex_unlock(&m->tr_mu);
@@ -811,6 +1159,7 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
         hv_jit_write(&m->jit, site, &insn, 4);
         hv_jit_finish_branch(&m->jit, site); /* B to B; the stub follows the slot meanwhile */
     }
+    hv_slot_target_insert(m, hv_jit_seg_of(m, b->code), idx, 1);
     uint32_t *cond = hv_jit_metadata_get(m, &m->slot_cond, idx);
     if (cond) { /* the conditional branch to that stub, too */
         uint32_t insn = *cond;
@@ -855,7 +1204,8 @@ static void wait_while_off(HvCpu *cpu) {
 static void stop_the_world(HvCpu *cpu) {
     HvMachine *m = cpu->m;
     pthread_mutex_lock(&m->stw_mu);
-    if (__atomic_load_n(&m->flush_pending, __ATOMIC_SEQ_CST) && !m->stw_active) {
+    int flush = __atomic_load_n(&m->flush_pending, __ATOMIC_SEQ_CST);
+    if (flush && !m->stw_active) {
         __atomic_store_n(&m->stw_active, 1, __ATOMIC_SEQ_CST);
         __atomic_store_n(&m->flush_pending, 0, __ATOMIC_SEQ_CST);
         pthread_mutex_unlock(&m->stw_mu);
@@ -871,7 +1221,8 @@ static void stop_the_world(HvCpu *cpu) {
         }
         if (m->gen_checks) for (int i = 0; i < m->ncpus; i++) if (m->cpus[i] && m->cpus[i] != cpu && m->cpus[i]->pc_state->active) fprintf(stderr, "hengevm: flush while cpu %d is active\n", i);
         pthread_mutex_lock(&m->tr_mu);
-        hv_flush_blocks(m);
+        if (flush == HV_FLUSH_EVICT) hv_evict_blocks(m);
+        else hv_flush_blocks(m);
         pthread_mutex_unlock(&m->tr_mu);
         if (cpu->pc_state) __atomic_store_n(&cpu->pc_state->phase, HV_PHASE_RUN, __ATOMIC_RELAXED);
         pthread_mutex_lock(&m->stw_mu);
@@ -941,6 +1292,11 @@ static int run_loop(HvCpu *cpu, int one) {
     hv_self = cpu;
     unpark(cpu);
     for (;;) {
+        if (m->evict_state == 1 && m->evict_scan_done) {
+            if (!m->evict_resume_at || mach_absolute_time() >= m->evict_resume_at) evict_unchain_now(m);
+        } else if (m->evict_state ? mach_absolute_time() >= m->evict_resume_at : hv_jit_evict_due(&m->jit)) {
+            request_evict(m);
+        }
         if (__atomic_load_n(&m->flush_pending, __ATOMIC_SEQ_CST) || __atomic_load_n(&m->stw_active, __ATOMIC_SEQ_CST)) {
             stop_the_world(cpu);
             pending_chain = NULL;

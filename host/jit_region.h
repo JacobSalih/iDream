@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define HV_JIT_MAX_SEGS 64
+
 /* One executable region for translated blocks. Blocks are appended and never
    freed one by one; the whole region is reset when it fills.
 
@@ -21,6 +23,12 @@ typedef struct HvJitRegion {
     size_t used;        /* in instructions */
     size_t limit;       /* in instructions; 0: all of it (HV_JIT_CAP: a smaller cache in the same region, to compare) */
     int owned;          /* mapped here (closed here) rather than handed in */
+    size_t seg_words;
+    uint32_t nseg;
+    size_t end;
+    int wrapped;
+    int too_big;
+    uint32_t seg_epoch[HV_JIT_MAX_SEGS];
 } HvJitRegion;
 
 int hv_jit_region_open(HvJitRegion *region, size_t bytes);
@@ -37,9 +45,19 @@ void hv_jit_finish2(HvJitRegion *region, uint32_t *a, size_t na, uint32_t *b, si
    B): the instruction caches drop the line without waiting for them all to have done so. A CPU still running the old
    branch takes the way the old one went (chaining: the exit's stub, which follows the slot) until its cache lets go. */
 void hv_jit_finish_branch(HvJitRegion *region, uint32_t *word);
+void hv_jit_finish_words(HvJitRegion *region, uint32_t *const *words, size_t n);
+void hv_jit_poison(HvJitRegion *region, uint32_t *start, size_t words);
 
 /* Space for `words` instructions, or NULL when the region is full. */
 uint32_t *hv_jit_reserve(HvJitRegion *region, size_t words);
 void hv_jit_reset(HvJitRegion *region);
+void hv_jit_ring(HvJitRegion *region, uint32_t nseg);
+uint32_t hv_jit_evict_next(HvJitRegion *region);
+void hv_jit_evict_done(HvJitRegion *region);
+static inline int hv_jit_evict_due(HvJitRegion *region) {
+    size_t seg = region->seg_words;
+    return seg && region->nseg >= 2 && __atomic_load_n(&region->used, __ATOMIC_RELAXED) + seg >= region->end;
+}
+size_t hv_jit_extent(const HvJitRegion *region);
 
 #endif

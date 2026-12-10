@@ -86,7 +86,7 @@ typedef struct {
     uint32_t nfix;
     Ool ool[MAX_OOL];
     uint32_t nool;
-    struct { uint32_t slot, at, flags, stub, cond_at; uint64_t target; uint8_t cold, stub_cold, has_cond; } site[MAX_OOL]; /* chainable exits: their slot, the B chaining patches, its stub, where to; the hot part's conditional branch to it if chaining may patch that too */
+    struct { uint32_t slot, at, flags, stub, cond_at; uint64_t target; uint8_t cold, stub_cold, has_cond, patched; } site[MAX_OOL]; /* chainable exits: their slot, the B chaining patches, its stub, where to; the hot part's conditional branch to it if chaining may patch that too */
     int site_direct;    /* the exit just written needs nothing done before its B: no check, no restores */
     uint32_t nsite;
     uint32_t pool_at;    /* where the literal pool is, in the cold part */
@@ -390,6 +390,17 @@ static int use_xjump(void) {
     return v;
 }
 
+static uint32_t slot_take(HvMachine *m) {
+    uint32_t k = __atomic_load_n(&m->slot_take, __ATOMIC_RELAXED) < m->nslot_free ?
+                 __atomic_fetch_add(&m->slot_take, 1, __ATOMIC_RELAXED) : ~0u;
+    if (k < m->nslot_free) return m->slot_free[k];
+    if (__atomic_load_n(&m->nslots, __ATOMIC_RELAXED) < m->max_slots) {
+        uint32_t slot = __atomic_fetch_add(&m->nslots, 1, __ATOMIC_RELAXED);
+        return slot < m->max_slots ? slot : ~0u;
+    }
+    return ~0u;
+}
+
 static void put_branch_exit(Emit *e, uint64_t target, int plain) {
     int check = !(plain && (target > e->cur_pc || plain == 2) && !check_exits_always());
     int p0 = e->in_cold;
@@ -397,10 +408,7 @@ static void put_branch_exit(Emit *e, uint64_t target, int plain) {
     uint32_t slot_index = ~0u;
     int same_page = (target & ~((1ull << HV_TLB_PAGE_BITS) - 1)) == e->page;
     uint64_t xa = same_page ? 0 : cross_addend(e, target);
-    if (same_page || xa) {
-        slot_index = __atomic_fetch_add(&e->m->nslots, 1, __ATOMIC_RELAXED); /* translations run in parallel */
-        if (slot_index >= e->m->max_slots) slot_index = ~0u; /* out of slots until the next flush: no chaining */
-    }
+    if (same_page || xa) slot_index = slot_take(e->m);
     if (slot_index == ~0u) {
         /* Another page may be remapped under us, so look it up by VA instead of chaining. */
         if (!same_page && use_xjump()) put_xjump(e, target, check);
@@ -414,11 +422,15 @@ static void put_branch_exit(Emit *e, uint64_t target, int plain) {
     *slot = 0;
     if (hv_jit_metadata_set(e->m, &e->m->slot_site, slot_index, NULL) != 0 ||
         hv_jit_metadata_set(e->m, &e->m->slot_cond, slot_index, NULL) != 0) {
+        hv_slot_trash_push(e->m, slot_index);
         e->overflow = 1;
         return;
     }
     e->m->slot_xa[slot_index] = xa;
     e->m->slot_xpa[slot_index] = 0;
+    e->m->slot_xnext[slot_index] = 0;
+    e->m->slot_xprev[slot_index] = 0;
+    e->m->slot_tseg[slot_index] = 0;
     uint32_t to_exit = ~0u;
     if (check) {
         put(e, 0xb9400000u | (HV_CPU_EXIT_REQ / 4) << 10 | 28 << 5 | 15); /* ldr w15, [x28, #exit_req] */
@@ -452,6 +464,7 @@ static void put_branch_exit(Emit *e, uint64_t target, int plain) {
         e->site[e->nsite].cold = (uint8_t)(p0 && !e->flat);
         e->site[e->nsite].stub = e->n;
         e->site[e->nsite].has_cond = 0;
+        e->site[e->nsite].patched = 0;
         e->site[e->nsite++].stub_cold = (uint8_t)(e->in_cold && !e->flat);
         e->site_direct = !check && !xa;
     }
@@ -1526,6 +1539,10 @@ static int translate_sysreg_inline(Emit *e, uint32_t insn, uint64_t pc) {
         put_load_field(e, rt, off);
         return 1;
     }
+    case SR(3, 0, 2, 0, 0): /* TTBR0_EL1: reads are hot; writes switch process in the helper */
+        if (!read || !el1) return 0;
+        put_load_field(e, rt, HV_CPU_TTBR0_EL1);
+        return 1;
     case SR(3, 0, 2, 0, 2): /* TCR_EL1, PAR_EL1: reads (writes change translation; PAR is written by AT) */
     case SR(3, 0, 7, 4, 0):
         if (!read || !el1) return 0;
@@ -1550,6 +1567,10 @@ static int translate_sysreg_inline(Emit *e, uint32_t insn, uint64_t pc) {
         return 1;
     case SR(3, 0, 4, 2, 2): /* CurrentEL */
         if (!read || !el1) return 0;
+        put_const_to(e, rt, 4);
+        return 1;
+    case SR(3, 3, 0, 0, 7): /* DCZID_EL0 */
+        if (!read) return 0;
         put_const_to(e, rt, 4);
         return 1;
     case SR(3, 3, 4, 2, 5): /* DIT: one bit of PSTATE, nothing depends on it here */
@@ -2095,6 +2116,7 @@ int hv_translate_place(HvMachine *m, HvBlock *b) {
         }
         if (!code) continue;
         m->slots[slot] = (uint64_t)(uintptr_t)code;
+        e->site[k].patched = 1;
         uint32_t at = e->site[k].at;
         int64_t off = code - ((e->site[k].cold ? cold : dst) + at);
         if (off >= -(1 << 25) && off < (1 << 25)) (e->site[k].cold ? e->cold : e->hot)[at] = 0x14000000u | (uint32_t)(off & 0x3ffffff);
@@ -2117,6 +2139,19 @@ int hv_translate_place(HvMachine *m, HvBlock *b) {
             hv_jit_metadata_set(m, &m->slot_stub, slot, (e->site[k].stub_cold ? cold : dst) + e->site[k].stub) != 0 ||
             hv_jit_metadata_set(m, &m->slot_cond, slot, e->site[k].has_cond ? dst + e->site[k].cond_at : NULL) != 0)
             return -1;
+        uint32_t seg = hv_jit_seg_of(m, (e->site[k].cold ? cold : dst) + e->site[k].at);
+        if (m->seg_slots_len[seg] + 1 > m->seg_slots_cap[seg]) {
+            uint32_t cap = m->seg_slots_cap[seg] ? m->seg_slots_cap[seg] * 2u : 4096u;
+            uint32_t *arr = realloc(m->seg_slots[seg], (size_t)cap * sizeof *arr);
+            if (!arr) return -1;
+            m->seg_slots[seg] = arr;
+            m->seg_slots_cap[seg] = cap;
+        }
+        m->seg_slots[seg][m->seg_slots_len[seg]++] = slot;
+        if (m->slots[slot]) {
+            uint32_t tseg = hv_jit_seg_of(m, (const uint32_t *)(uintptr_t)m->slots[slot]);
+            hv_slot_target_insert(m, tseg, slot, e->site[k].patched);
+        }
     }
     return 0;
 }

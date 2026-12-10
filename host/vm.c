@@ -38,6 +38,7 @@ static os_unfair_lock display_lock = OS_UNFAIR_LOCK_INIT;
 static CFTypeRef display_layer;
 static int display_layer_set;
 static _Atomic(HvPvgLite *) display_pvg; /* published only when the board is ready */
+static int refresh_started;
 static HvDisk disk = {.fd = -1, .wfd = -1}, aux = {.fd = -1, .wfd = -1};
 static int machine_created, signals_installed;
 static uint64_t boot_args_offset;
@@ -60,6 +61,7 @@ static int run_ended;   /* CPU 0's thread is on its way out for good: nothing wi
 static uint64_t paused_counter; /* the guest's virtual counter when its CPUs stopped */
 static int64_t paused_wall_ns;  /* and the wall clock then */
 static _Atomic int nudge_after_start; /* resumed: tell the guest someone is here as soon as it runs */
+static volatile int machine_running;
 
 HvMachine *hv_vm_machine(void) { return &m; }
 HvVmapple *hv_vm_board(void) { return &board; }
@@ -141,6 +143,7 @@ static void board_poll(void) {
         }
     }
     if (net_on) hv_net_poll();
+    if (!refresh_started) hv_pvg_lite_refresh(board.pvg);
 }
 
 static int fail(char *err, size_t n, const char *msg) {
@@ -254,6 +257,9 @@ uint64_t hv_vm_gpu_frames(void) {
     return pvg ? hv_pvg_lite_gpu_frames(pvg) : 0;
 }
 
+static void start_refresh(void);
+static void stop_refresh(void);
+
 int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     if (machine_created) return fail(err, errlen, "The previous machine has not been released.");
     if (primary_started) {
@@ -325,6 +331,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     atomic_store_explicit(&display_pvg, board.pvg, memory_order_release);
     os_unfair_lock_unlock(&display_lock);
     atomic_store(&input_stopping, 0);
+    start_refresh();
     return 0;
 }
 
@@ -340,6 +347,8 @@ void hv_vm_destroy(void) {
     atomic_store_explicit(&display_pvg, NULL, memory_order_release);
     os_unfair_lock_unlock(&display_lock);
     stop_pointer();
+    machine_running = 0;
+    stop_refresh();
     hv_net_detach();
     net_on = 0;
     hv_audio_detach();
@@ -357,6 +366,39 @@ void hv_vm_destroy(void) {
     boot_last_scan = 0;
     extra_poll = NULL;
     machine_created = 0;
+}
+
+static pthread_t refresh_thread;
+static volatile int refresh_stopped;
+
+static void *refresh_loop(void *unused) {
+    (void)unused;
+    while (!refresh_stopped) {
+        HvPvgLite *pvg = atomic_load_explicit(&display_pvg, memory_order_acquire);
+        uint64_t due = 0;
+        if (pvg && machine_running && !hv_vm_paused()) due = hv_pvg_lite_refresh(pvg);
+        uint64_t now = mach_absolute_time();
+        uint64_t wait = due ? (due > now ? due - now : 0) : 20000000ull;
+        if (due && wait > 250000ull) wait -= 200000ull;
+        if (wait < 50000ull) wait = 50000ull;
+        if (wait > 20000000ull) wait = 20000000ull;
+        mach_wait_until(now + wait);
+    }
+    return NULL;
+}
+
+static void start_refresh(void) {
+    refresh_stopped = 0;
+    refresh_started = pthread_create(&refresh_thread, NULL, refresh_loop, NULL) == 0;
+    if (!refresh_started)
+        fprintf(stderr, "hengevm: display refresh: no thread; it runs on CPU 0's tick instead\n");
+}
+
+static void stop_refresh(void) {
+    if (!refresh_started) return;
+    refresh_stopped = 1;
+    pthread_join(refresh_thread, NULL);
+    refresh_started = 0;
 }
 
 static void *kicker_thread(void *unused) {
@@ -522,6 +564,7 @@ int hv_vm_finish_pause(void) {
     paused_wall_ns = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
     hv_virtio_blk_stop(board.root_blk);
     hv_virtio_blk_stop(board.aux_blk);
+    machine_running = 0;
     if (sound_on) hv_audio_detach(); /* the host's player stops; the stream's state stays in the device */
     hv_pvg_lite_quiesce(board.pvg);
     hv_dev_lock(&m);
@@ -604,6 +647,7 @@ int hv_vm_continue(void) {
     }
     atomic_store(&input_stopping, 0);
     set_pause_state(0);
+    machine_running = 1;
     return hv_vm_start(cpu0_ours, exit_cb);
 }
 
@@ -625,6 +669,7 @@ static void *cpu0_thread(void *unused) {
     if (kicker_started) pthread_join(kicker, NULL);
     kicker_started = 0;
     memset(secondary_started, 0, sizeof secondary_started);
+    machine_running = 0;
     /* A DMA worker can still be writing after the guest CPUs have exited. */
     hv_virtio_blk_stop(board.root_blk);
     hv_virtio_blk_stop(board.aux_blk);
@@ -661,6 +706,7 @@ int hv_vm_start(int cpu0, void (*on_exit)(int reason, int sync_failed)) {
         if (!primary_started) goto failed;
     }
     pthread_attr_destroy(&attr);
+    machine_running = 1;
     return 0;
 failed:
     pthread_attr_destroy(&attr);
@@ -671,6 +717,7 @@ failed:
     memset(secondary_started, 0, sizeof secondary_started);
     if (kicker_started) pthread_join(kicker, NULL);
     kicker_started = 0;
+    machine_running = 0;
     return -1;
 }
 

@@ -141,6 +141,12 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
     /* A heap's or a private texture's copy in guest memory, and which side has the newest bytes. */
     id<MTLBuffer> guest_copy;
     BOOL host_valid, guest_stale;
+    BOOL gpu_wrote;
+    BOOL copied_rows;
+    uint64_t rows_written;
+    id<MTLBuffer> rows_from;
+    uint64_t rows_hash;
+    BOOL rows_missing;
     /* What this one is made from, kept for as long as it lives. */
     HvObject *parent;
     /* A multi-plane surface's key in the replay's planar table, while it counts as one of its users. */
@@ -176,7 +182,9 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
     NSMutableDictionary<NSString *, NSNumber *> *planar_uses; /* mappings using each: the entry goes with the last one */
     NSMutableDictionary<NSString *, NSMutableData *> *planar_hashes; /* and what its planes held when last copied */
     NSMutableSet<NSString *> *complaints;
-    uint64_t execs, draws, failed, heap_bytes, synced, remaps;
+    uint64_t execs, draws, failed, heap_bytes, synced, remaps, surface_remaps;
+    uint64_t guest_writes;
+    NSHashTable<HvObject *> *copied;
     /* Work the GPU has not finished. Stamps are given back in the order they came: the
        GPU's completion handlers run in the order of commit. */
     _Atomic int inflight;
@@ -270,17 +278,31 @@ static NSUInteger pixel_bytes(MTLPixelFormat f) {
 
 /* Metal aborts the app, rather than failing, on a linear texture whose rows don't hold its width or don't fit the buffer.
    A view the guest makes in another format, or a surface read with the wrong description, can ask for one. */
-static BOOL linear_texture_fits(id<MTLDevice> device, MTLTextureDescriptor *t, uint64_t offset, uint64_t row, NSUInteger length) {
+static BOOL linear_rows_fit(MTLTextureDescriptor *t, uint64_t offset, uint64_t row, NSUInteger length) {
     NSUInteger bpp = pixel_bytes(t.pixelFormat);
     if (!bpp) return YES; /* not checked: as before */
+    uint64_t slices = (uint64_t)(t.arrayLength ? t.arrayLength : 1) * (uint64_t)(t.depth ? t.depth : 1);
+    uint64_t rows = (uint64_t)t.height * slices, last = rows ? rows - 1 : 0;
+    uint64_t width = (uint64_t)t.width * bpp;
+    return row >= width && offset + row * last + width <= length;
+}
+
+static BOOL linear_rows_whole(MTLTextureDescriptor *t, uint64_t offset, uint64_t row, NSUInteger length) {
+    NSUInteger bpp = pixel_bytes(t.pixelFormat);
+    if (!bpp) return YES;
+    uint64_t slices = (uint64_t)(t.arrayLength ? t.arrayLength : 1) * (uint64_t)(t.depth ? t.depth : 1);
+    uint64_t rows = (uint64_t)t.height * slices;
+    return row >= (uint64_t)t.width * bpp && offset + row * rows <= length;
+}
+
+static BOOL linear_rows_aligned(id<MTLDevice> device, MTLTextureDescriptor *t, uint64_t offset, uint64_t row) {
+    if (!pixel_bytes(t.pixelFormat)) return YES;
     NSUInteger align = [device minimumLinearTextureAlignmentForPixelFormat:t.pixelFormat];
-    BOOL ok = row >= t.width * bpp && (!align || (row % align == 0 && offset % align == 0)) && offset + row * t.height <= length;
-    if (!ok) {
-        static int told;
-        if (told++ < 8) fprintf(stderr, "hengevm: pvg-metal: a %lux%lu format %lu texture can't sit on rows of %llu bytes at %llu in %lu: left empty\n",
-                                (unsigned long)t.width, (unsigned long)t.height, (unsigned long)t.pixelFormat, row, offset, (unsigned long)length);
-    }
-    return ok;
+    return !align || (row % align == 0 && offset % align == 0);
+}
+
+static BOOL linear_texture_fits(id<MTLDevice> device, MTLTextureDescriptor *t, uint64_t offset, uint64_t row, NSUInteger length) {
+    return linear_rows_fit(t, offset, row, length) && linear_rows_aligned(device, t, offset, row);
 }
 
 static double now_seconds(void) {
@@ -346,6 +368,29 @@ static BOOL map_pages(HvReplay *r, uint32_t task, HvObject *o) {
     o->pages = pages;
     o->mapped = (uint8_t *)base;
     return YES;
+}
+
+static kern_return_t map_surface_pages(HvPvgLite *lite, vm_address_t base, uint32_t *pages, uint64_t n,
+                                       uint64_t *remaps) {
+    HvPvgPageRun run = {0};
+    kern_return_t result = KERN_SUCCESS;
+    for (uint64_t i = 0; i < n; i++) {
+        if (!(pages[i] & 1)) {
+            result = hv_pvg_flush_run(&run, hv_pvg_remap);
+            if (result != KERN_SUCCESS) break;
+            continue;
+        }
+        uint8_t *src = hv_pvg_lite_phys(lite, (uint64_t)(pages[i] & ~1u) << 12, HV_PVG_PAGE_BYTES);
+        if (!src) {
+            result = KERN_INVALID_ADDRESS;
+            break;
+        }
+        result = hv_pvg_queue_page(&run, base + (i << 14), (vm_address_t)src, hv_pvg_remap);
+        if (result != KERN_SUCCESS) break;
+    }
+    if (result == KERN_SUCCESS) result = hv_pvg_flush_run(&run, hv_pvg_remap);
+    if (remaps && result == KERN_SUCCESS) (*remaps)++;
+    return result;
 }
 
 /* A buffer over the mapping, that frees it when the last user is done. */
@@ -792,6 +837,34 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
     o->parent = b;
     o->follows = b, o->follows_generation = b->generation;
     if (linear_texture_fits(device, t, h.offset, h.row, buffer.length)) o->object = [buffer newTextureWithDescriptor:t offset:h.offset bytesPerRow:h.row];
+    else if (b->vpage && b->length && linear_rows_whole(t, h.offset, h.row, buffer.length) &&
+             t.sampleCount <= 1 && t.mipmapLevelCount <= 1 && t.textureType == MTLTextureType2D && t.depth <= 1) {
+        MTLTextureDescriptor *m = [t copy];
+        m.storageMode = MTLStorageModePrivate;
+        o->object = [device newTextureWithDescriptor:m];
+        if (o->object) {
+            uint32_t tw = (uint32_t)m.width, th = (uint32_t)m.height, one = 1;
+            uint64_t off = h.offset, row = h.row;
+            o->tex_mips = 1, o->tex_slices = 1, o->tex_base = 0, o->tex_stride = 0, o->tex_block_h = 0;
+            o->tex_layout = calloc(1, 36);
+            if (!o->tex_layout) {
+                o->object = nil;
+                return;
+            }
+            memcpy(o->tex_layout, &off, 8);
+            memcpy(o->tex_layout + 0x10, &row, 8);
+            memcpy(o->tex_layout + 0x18, &tw, 4);
+            memcpy(o->tex_layout + 0x1c, &th, 4);
+            memcpy(o->tex_layout + 0x20, &one, 4);
+            o->vpage = b->vpage, o->length = b->length;
+            o->rows_from = buffer;
+            [copied addObject:o];
+            o->guest_backed = YES;
+            o->host_valid = NO;
+            o->copied_rows = YES;
+            o->rows_written = guest_writes;
+        }
+    }
     if (!o->object) [self complain:[NSString stringWithFormat:@"linear texture format %lu row %llu failed", (unsigned long)t.pixelFormat, h.row]];
 }
 
@@ -1008,20 +1081,13 @@ static void sync_iosurface(HvObject *s) {
         return nil;
     }
     surface->mapped = (uint8_t *)mapped_base;
-    HvPvgPageRun run = {0};
-    kern_return_t kr = KERN_SUCCESS;
-    for (uint64_t i = 0; i < n; i++) {
-        if (!(pages[i] & 1)) continue;
-        uint8_t *src = hv_pvg_lite_phys(lite, (uint64_t)(pages[i] & ~1u) << 12, 0x4000);
-        if (!src) { kr = KERN_INVALID_ADDRESS; break; }
-        kr = hv_pvg_queue_page(&run, mapped_base + (i << 14), (vm_address_t)src, hv_pvg_remap);
-        if (kr != KERN_SUCCESS) break;
-    }
-    if (kr == KERN_SUCCESS) kr = hv_pvg_flush_run(&run, hv_pvg_remap);
+    uint64_t remaps_made = 0;
+    kern_return_t kr = map_surface_pages(lite, mapped_base, (uint32_t *)pages, n, &remaps_made);
     if (kr != KERN_SUCCESS) {
         [self complain:[NSString stringWithFormat:@"surface %llu: cannot map guest pages (%d)", mapping, kr]];
         return nil; /* surface still owns the entire reservation, including any pages already remapped */
     }
+    surface_remaps += remaps_made;
     surface->object = [device newBufferWithBytesNoCopy:surface->mapped length:surface->length options:MTLResourceStorageModeShared
                                            deallocator:^(void *at, NSUInteger size) { vm_deallocate(mach_task_self(), (vm_address_t)at, size); }];
     surface->mapping_in_buffer = surface->object != nil;
@@ -1264,20 +1330,22 @@ static BOOL has_guest_pages(HvObject *o) {
 }
 
 /* Between guest memory and the GPU's own copy, in the layout the guest was told. */
-- (void)page:(HvObject *)o toGuest:(BOOL)down task:(uint32_t)task blit:(id<MTLBlitCommandEncoder> *)blit commandBuffer:(id<MTLCommandBuffer>)cb {
-    id<MTLBuffer> copy = guest_copy(self, task, o);
-    if (!copy || !has_guest_pages(o)) return;
+- (BOOL)page:(HvObject *)o toGuest:(BOOL)down task:(uint32_t)task blit:(id<MTLBlitCommandEncoder> *)blit commandBuffer:(id<MTLCommandBuffer>)cb {
+    id<MTLBuffer> copy = o->rows_from ? o->rows_from : guest_copy(self, task, o);
+    if (!copy || (!o->rows_from && !has_guest_pages(o))) return NO;
     if (o->heap_whole) {
         if (!*blit) *blit = [cb blitCommandEncoder];
         NSUInteger bytes = MIN(copy.length, o->heap_whole.length);
         if (down) [*blit copyFromBuffer:o->heap_whole sourceOffset:0 toBuffer:copy destinationOffset:0 size:bytes];
         else [*blit copyFromBuffer:copy sourceOffset:0 toBuffer:o->heap_whole destinationOffset:0 size:bytes];
-        return;
+        if (!down) o->gpu_wrote = YES;
+        return YES;
     }
     id<MTLTexture> tex = o->object;
-    if (!tex || !o->tex_layout || tex.sampleCount > 1 || tex.isFramebufferOnly) return;
+    if (!tex || !o->tex_layout || tex.sampleCount > 1 || tex.isFramebufferOnly) return NO;
     NSUInteger faces = tex.textureType == MTLTextureTypeCube || tex.textureType == MTLTextureTypeCubeArray ? 6 : 1;
     if (!*blit) *blit = [cb blitCommandEncoder];
+    BOOL moved = NO;
     for (uint32_t s = 0; s < o->tex_slices * faces; s++)
         for (uint32_t m = 0; m < o->tex_mips; m++) {
             const uint8_t *mip = o->tex_layout + m * 36;
@@ -1288,6 +1356,8 @@ static BOOL has_guest_pages(HvObject *o) {
             uint64_t from = o->tex_base + o->tex_stride * s + off;
             uint64_t image = row * ((h + bh - 1) / bh);
             if (from + image * d > o->length) continue;
+            if (!*blit) *blit = [cb blitCommandEncoder];
+            moved = YES;
             if (down)
                 [*blit copyFromTexture:tex sourceSlice:s sourceLevel:m sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, d)
                               toBuffer:copy destinationOffset:from destinationBytesPerRow:row destinationBytesPerImage:image];
@@ -1295,6 +1365,8 @@ static BOOL has_guest_pages(HvObject *o) {
                 [*blit copyFromBuffer:copy sourceOffset:from sourceBytesPerRow:row sourceBytesPerImage:image
                            sourceSize:MTLSizeMake(w, h, d) toTexture:tex destinationSlice:s destinationLevel:m destinationOrigin:MTLOriginMake(0, 0, 0)];
         }
+    if (moved && !down) o->gpu_wrote = YES;
+    return moved;
 }
 
 /* The guest asks to see what the GPU made: {task, count, refs}. */
@@ -1310,8 +1382,9 @@ static BOOL has_guest_pages(HvObject *o) {
         HvObject *o = [objs objectForRef:a[2 + i]];
         if (!o || !o->guest_backed || !o->host_valid) continue;
         if (!cb) cb = [queue commandBuffer];
-        [self page:o toGuest:YES task:task blit:&blit commandBuffer:cb];
+        if (![self page:o toGuest:YES task:task blit:&blit commandBuffer:cb]) continue;
         o->guest_stale = NO;
+        if (o->copied_rows) o->rows_written = ++guest_writes;
     }
     [blit endEncoding];
     if (cb) {
@@ -1333,6 +1406,7 @@ static BOOL has_guest_pages(HvObject *o) {
         if (e[7]) o->guest_stale = NO;
         if (e[4]) o->host_valid = NO;
         if (e[5]) o->host_valid = YES;
+        if (o->copied_rows && !o->guest_stale && o->rows_written != guest_writes) o->host_valid = NO;
     }
 }
 
@@ -2177,6 +2251,8 @@ typedef struct {
     static int tally = -1;
     if (tally < 0) tally = getenv("HV_PVG_TALLY") != NULL;
     HvObject *res_objs[128] = {nil};
+    for (HvObject *o in copied)
+        if (o->copied_rows && o->rows_written != guest_writes) o->host_valid = NO;
     for (uint32_t i = 0; i < nres; i++) {
         HvObject *o = [self object:res[i * 2] task:task];
         if (i < 128) res_objs[i] = o;
@@ -2193,8 +2269,16 @@ typedef struct {
         }
         if (res[i * 2 + 1] & 1) o->guest_stale = NO, o->host_valid = NO; /* the guest wrote it */
         if (o->guest_backed && !o->host_valid) {
-            if (!o->guest_stale) [self page:o toGuest:NO task:task blit:&blit commandBuffer:cb];
-            o->host_valid = YES;
+            BOOL moved = o->guest_stale && o->gpu_wrote;
+            if (!moved && !o->guest_stale)
+                moved = [self page:o toGuest:NO task:task blit:&blit commandBuffer:cb];
+            if (moved) {
+                o->host_valid = YES;
+                if (o->copied_rows) o->rows_written = guest_writes, o->rows_missing = NO;
+            } else if (o->copied_rows && !o->rows_missing) {
+                o->rows_missing = YES;
+                fprintf(stderr, "hengevm: pvg-metal: private copy waits: no guest bytes to read yet\n");
+            }
         }
         if (res[i * 2 + 1] & 4) sync_after = YES;
     }
@@ -2280,8 +2364,9 @@ typedef struct {
             if (!(res[i * 2 + 1] & 4)) continue;
             HvObject *o = i < 128 ? res_objs[i] : [self object:res[i * 2] task:task];
             if (!o || !o->guest_backed) continue;
-            [self page:o toGuest:YES task:task blit:&back commandBuffer:cb];
+            if (![self page:o toGuest:YES task:task blit:&back commandBuffer:cb]) continue;
             o->guest_stale = NO;
+            if (o->copied_rows) o->rows_written = ++guest_writes;
         }
         [back endEncoding];
     }
@@ -2771,6 +2856,7 @@ HvPvgMetal *hv_pvg_metal_create(HvPvgLite *lite) {
         r->planar_uses = [NSMutableDictionary new];
         r->planar_hashes = [NSMutableDictionary new];
         r->complaints = [NSMutableSet new];
+        r->copied = [NSHashTable weakObjectsHashTable];
         r->shot = getenv("HV_PVG_SHOT");
         cp_start(r);
 #if !TARGET_OS_IPHONE
@@ -3021,7 +3107,7 @@ int hv_pvg_metal_frame(HvPvgMetal *m, const uint8_t **pixels, uint32_t *w, uint3
 }
 
 @interface HvReplay (Resume)
-- (void)page:(HvObject *)o toGuest:(BOOL)down task:(uint32_t)task blit:(id<MTLBlitCommandEncoder> *)blit commandBuffer:(id<MTLCommandBuffer>)cb;
+- (BOOL)page:(HvObject *)o toGuest:(BOOL)down task:(uint32_t)task blit:(id<MTLBlitCommandEncoder> *)blit commandBuffer:(id<MTLCommandBuffer>)cb;
 @end
 
 /* Instant resume: the CPUs are stopped. Finish what the guest handed over, then copy what only the GPU holds (it drew

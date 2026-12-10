@@ -31,6 +31,7 @@
    Ring entries are {op (1 map, 2 unmap, 3 test), mapping id, result, 0}. */
 
 #include <unistd.h>
+#include <stdlib.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <os/lock.h>
 #include <stdatomic.h>
@@ -52,7 +53,6 @@ int hv_pvg_trace_on(void) {
 }
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "../core/machine.h"
@@ -89,6 +89,8 @@ struct HvPvgLite {
     _Atomic(HvPvgMetal *) metal; /* release-published after the cached layer is applied */
     int metal_tried;
     uint32_t stamps_pending; /* channels Metal finished, for the next poll */
+    int vblank_enabled;
+    uint64_t next_vblank;
     uint64_t vblanks;        /* refresh events sent (HV_PVG_VBLANK) */
 };
 
@@ -730,33 +732,29 @@ static void do_mapper(HvPvgLite *p) {
     hv_gicv3_pend(p->gic, p->iosfc_irq);
 }
 
-/* Device work no doorbell took care of: a channel that had to wait for another one's work. */
-/* Experiment (HV_PVG_VBLANK=1): the display's refresh event. The guest asks for event 8 in its mask (+104) while
-   something waits on the display's timing (a display link); without it a video wallpaper stops when nothing else
-   draws. Sent at the mode's rate while asked for. */
-static void vblank(HvPvgLite *p) {
-    static int on = -1;
-    static uint64_t period, next;
-    if (on < 0) {
-        on = getenv("HV_PVG_VBLANK") && atoi(getenv("HV_PVG_VBLANK"));
-        const char *hz = getenv("HV_HZ");
-        uint64_t r = hz && atoi(hz) > 0 ? (uint64_t)atoi(hz) : 60;
-        period = 24000000ull / r; /* host counter ticks (24 MHz) */
-    }
-    if (!on || !p->display_pa) return;
-    uint8_t *d = hv_phys_ptr(p->m, p->display_pa, 0x4000);
-    if (!d || !(__atomic_load_n((uint32_t *)(d + 0x104), __ATOMIC_ACQUIRE) & 8)) return;
+static uint64_t vblank(HvPvgLite *p) {
+    if (!p->vblank_enabled || !p->display_pa) return 0;
     uint64_t now = mach_absolute_time();
-    if (now < next) return;
-    next = now + period;
+    if (now < p->next_vblank) return p->next_vblank;
+    uint8_t *d = hv_phys_ptr(p->m, p->display_pa, 0x4000);
+    if (!d) return 0;
+    uint32_t hz = __atomic_load_n((uint32_t *)(d + 0x214), __ATOMIC_ACQUIRE) >> 16;
+    p->next_vblank = now + 24000000ull / (hz ? hz : 60);
+    __atomic_store_n((uint64_t *)(d + 0x68), now - p->m->cntvoff, __ATOMIC_RELEASE);
+    if (!(__atomic_load_n((uint32_t *)(d + 0x104), __ATOMIC_ACQUIRE) & 8)) return p->next_vblank;
     __atomic_fetch_or((uint32_t *)(d + 0x100), 8, __ATOMIC_RELEASE);
-    p->vblanks++;
+    __atomic_fetch_add(&p->vblanks, 1, __ATOMIC_RELAXED);
     hv_gicv3_pend(p->gic, p->gfx_irq);
+    return p->next_vblank;
+}
+
+uint64_t hv_pvg_lite_refresh(HvPvgLite *p) { return p ? vblank(p) : 0; }
+uint64_t hv_pvg_lite_vblanks(HvPvgLite *p) {
+    return p ? __atomic_load_n(&p->vblanks, __ATOMIC_RELAXED) : 0;
 }
 
 void hv_pvg_lite_poll(HvPvgLite *p) {
     if (!p) return;
-    vblank(p);
     uint32_t chans = p->chan_pending;
     if (chans) {
         p->chan_pending = 0;
@@ -825,6 +823,8 @@ HvPvgLite *hv_pvg_lite_create(HvMachine *m, HvGic *gic, uint64_t gfx_pa, uint64_
     p->gic = gic;
     p->gfx_irq = gfx_irq;
     p->iosfc_irq = iosfc_irq;
+    const char *vblank_env = getenv("HV_PVG_VBLANK");
+    p->vblank_enabled = !vblank_env || atoi(vblank_env);
     p->log = getenv("HV_PVG_LITE_LOG") != NULL;
     p->tally = getenv("HV_PVG_TALLY") != NULL;
     hv_machine_add_mmio(m, gfx_pa, 0x10000, p, gfx_read, gfx_write, "gfx");
@@ -916,7 +916,7 @@ void hv_pvg_lite_debug(HvPvgLite *p, FILE *f) {
                    *(const uint32_t *)(d + 0x100), *(const uint32_t *)(d + 0x104), *(const uint32_t *)(d + 0x108),
                    *(const uint32_t *)(d + 0x10c), *(const uint32_t *)(d + 0xf98), *(const uint32_t *)(d + 0xfb0), d[0xfa9],
                    *(const uint32_t *)(d + 0xfbc), *(const uint32_t *)(d + 0xfc0));
-    fprintf(f, "devstate pvg: vblanks %llu\n", (unsigned long long)p->vblanks);
+    fprintf(f, "devstate pvg: vblanks %llu\n", (unsigned long long)hv_pvg_lite_vblanks(p));
     fprintf(f, "devstate pvg: status %x chan_pending %x draining %x stamps_pending %x root_rp %x metal %p swaps %llu\n",
             __atomic_load_n(&p->status, __ATOMIC_ACQUIRE), p->chan_pending, p->draining, p->stamps_pending, p->root_rp,
             (void *)atomic_load(&p->metal), (unsigned long long)p->swaps);

@@ -123,15 +123,99 @@ void hv_jit_finish_branch(HvJitRegion *region, uint32_t *word) {
     __asm__ volatile("dsb ish\n\tic ivau, %0" ::"r"((uintptr_t)word & ~(uintptr_t)63) : "memory");
 }
 
+void hv_jit_finish_words(HvJitRegion *region, uint32_t *const *words, size_t n) {
+    (void)region;
+#if TARGET_OS_OSX
+    if (!region->rw_diff) pthread_jit_write_protect_np(1);
+#endif
+    if (!n) return;
+    __asm__ volatile("dsb ish" ::: "memory");
+    size_t invalidated = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t *word = words[i];
+        if (!word) continue;
+        __asm__ volatile("ic ivau, %0" ::"r"((uintptr_t)word & ~(uintptr_t)63) : "memory");
+        if (++invalidated % 20 == 0) __asm__ volatile("dsb ish" ::: "memory");
+    }
+    __asm__ volatile("dsb ish\n\tisb" ::: "memory");
+}
+
+void hv_jit_poison(HvJitRegion *region, uint32_t *start, size_t words) {
+    if (!start || !words) return;
+    if (region->rw_diff) {
+        memset((uint8_t *)start + region->rw_diff, 0, words * sizeof(uint32_t));
+        return;
+    }
+#if TARGET_OS_OSX
+    pthread_jit_write_protect_np(0);
+#endif
+    memset(start, 0, words * sizeof(uint32_t));
+    hv_jit_finish(region, start, words);
+}
+
+static size_t region_cap(const HvJitRegion *region) {
+    return region->limit && region->limit < region->capacity ? region->limit : region->capacity;
+}
+
 /* Any thread: an even number of words (blocks stay 8-byte aligned), taken atomically. */
 uint32_t *hv_jit_reserve(HvJitRegion *region, size_t words) {
     words = (words + 1) & ~(size_t)1;
-    size_t at = __atomic_fetch_add(&region->used, words, __ATOMIC_RELAXED);
-    size_t cap = region->limit && region->limit < region->capacity ? region->limit : region->capacity;
-    if (at + words > cap) return NULL; /* full: the flush resets used */
-    return region->base + at;
+    size_t seg = region->seg_words;
+    if (!seg) {
+        size_t at = __atomic_fetch_add(&region->used, words, __ATOMIC_RELAXED);
+        if (at + words > region_cap(region)) return NULL;
+        return region->base + at;
+    }
+    if (words > seg) {
+        region->too_big = 1;
+        return NULL;
+    }
+    size_t at = __atomic_load_n(&region->used, __ATOMIC_RELAXED), to;
+    do {
+        to = at;
+        if (to / seg != (to + words - 1) / seg) to = (to / seg + 1) * seg;
+        if (to + words > region->end) return NULL;
+    } while (!__atomic_compare_exchange_n(&region->used, &at, to + words, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+    return region->base + to;
 }
 
 void hv_jit_reset(HvJitRegion *region) {
     region->used = 0;
+    region->wrapped = 0;
+    region->too_big = 0;
+    region->end = region->seg_words * region->nseg;
+    for (uint32_t k = 0; k < HV_JIT_MAX_SEGS; k++) region->seg_epoch[k]++;
+}
+
+void hv_jit_ring(HvJitRegion *region, uint32_t nseg) {
+    if (nseg > HV_JIT_MAX_SEGS) nseg = HV_JIT_MAX_SEGS;
+    size_t seg = nseg >= 2 ? (region_cap(region) / nseg) & ~(size_t)1 : 0;
+    if (seg < 2048) seg = 0, nseg = 0;
+    region->seg_words = seg;
+    region->nseg = nseg;
+    hv_jit_reset(region);
+}
+
+uint32_t hv_jit_evict_next(HvJitRegion *region) {
+    size_t seg = region->seg_words, total = seg * region->nseg;
+    uint32_t k = region->end >= total ? 0u : (uint32_t)(region->end / seg);
+    region->seg_epoch[k]++;
+    return k;
+}
+
+void hv_jit_evict_done(HvJitRegion *region) {
+    size_t seg = region->seg_words, total = seg * region->nseg;
+    if (region->end >= total) {
+        __atomic_store_n(&region->used, (size_t)0, __ATOMIC_RELAXED);
+        region->wrapped = 1;
+        region->end = seg;
+    } else {
+        region->end += seg;
+    }
+}
+
+size_t hv_jit_extent(const HvJitRegion *region) {
+    if (region->wrapped) return region->seg_words * region->nseg;
+    size_t used = region->used, cap = region_cap(region);
+    return used < cap ? used : cap;
 }

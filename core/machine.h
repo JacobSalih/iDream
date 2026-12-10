@@ -22,6 +22,9 @@ typedef struct HvRam {
     uint8_t *code_pages; /* one byte per 16 KB page: a translated block came from here (2^pages_log2 of them) */
     uint32_t pages_log2;
     uint32_t *page_gen;  /* per page: bumped to invalidate the blocks translated from it */
+    uint64_t *code_mask;
+    uint8_t *xlating;
+    uint16_t *code_quiet;
     /* Per page and CPU: up to three TLB entries (slot << 2 | table, plus 1;
        16 bits each) that mapped the page writable, or HV_WHINT_MANY when there
        were more. When the page becomes code only those are dropped, not a whole
@@ -56,6 +59,7 @@ typedef struct HvBlock {
     uint64_t pg;
     uint32_t *code;
     struct HvBlock *next;
+    uint32_t hash_prev;
     uint32_t maker;      /* the CPU that translated it (index + 1; 0: not a CPU, as in tests) */
 } HvBlock;
 
@@ -71,11 +75,16 @@ typedef struct HvBlock {
 #define HV_MAX_BLOCKS (3 << 20) /* a macOS boot runs well over a million distinct blocks; a full flush retranslates them all */
 #define HV_PROF_RING (1 << 16)
 #define HV_MAX_SLOTS (6 << 20)  /* chainable exits: about two per block */
+#define HV_FLUSH_EVICT 2
 
 /* Counters for --stats: where the time goes. */
 typedef struct HvStats {
     uint64_t blocks, translations, block_flushes;
+    uint64_t evictions, evict_ticks, evict_blocks, evict_unchained;
+    uint64_t evict_slot_only, evict_own, evict_slices, evict_visit_max, evict_hurried;
+    uint64_t evict_phase[4];
     uint64_t flush_smc, flush_ic, flush_full;  /* why translations were dropped */
+    uint64_t smc_kept, smc_quiet, smc_atomic;
     uint64_t chained, ijc_fills, ijc_resets;
     uint64_t xchained;
     uint64_t kick_src[5];     /* exit_req set by: a request (TLBI), hv_cpu_wake, kick_all, hv_machine_wake, the CPU itself */        /* of them, exits to another page (TLB-checked) */
@@ -137,7 +146,8 @@ typedef struct HvStats {
 } HvStats;
 
 #define HV_MAX_CPUS 8
-#define HV_WHINT_MANY (1ull << 63) /* whint: more than three; else up to three TLB codes + 1, 16 bits each */
+#define HV_WHINT_MANY (1ull << 63) /* whint: more than three; else up to three TLB codes + 1, HV_WHINT_BITS bits each */
+#define HV_WHINT_BITS 21 /* a TLB code is 17 bits since HV_TLB_BITS went to 15 (131070 max, +1); three fields and MANY fit in 64 */
 
 /* What each CPU has to itself and keeps across hv_cpu_reset (tests copy HvCpu
    structs around, so it lives here, by CPU index): its indirect-branch cache and
@@ -155,7 +165,7 @@ typedef struct HvTlbStash {
     uint32_t saved_gen;  /* gen when the entries were saved */
     uint32_t n;
     uint64_t used;       /* for replacing the least recently saved */
-    uint16_t *slot;      /* slot << 2 | table, as user_fills */
+    uint32_t *slot;      /* hv_tlb_code, as user_fills */
     HvTlbEntry *ent;
 } HvTlbStash;
 
@@ -272,8 +282,24 @@ typedef struct HvMachine {
        (| 1) so that invalidating its code can unchain it. Each such page's chained exits are a list from its
        HvRam.xhead through slot_xnext (slot + 1, 0 at the end); a slot is on one at a time, until the page's code changes. */
     uint64_t *slot_xa, *slot_xpa;
-    uint32_t *slot_xnext, nxchained;
+    uint32_t *slot_xnext, *slot_xprev, nxchained;
+    uint8_t *slot_tseg;
+    uint64_t *incoming_bits;
+    uint32_t incoming_stride, incoming_used[HV_JIT_MAX_SEGS];
+    uint32_t *seg_slots[HV_JIT_MAX_SEGS];
+    uint32_t seg_slots_len[HV_JIT_MAX_SEGS], seg_slots_cap[HV_JIT_MAX_SEGS];
+    uint32_t slot_trash_head;
+    uint32_t *slot_free, nslot_free, slot_take;
     uint32_t nslots;
+    int evict_state;
+    uint32_t evict_seg, evict_scan_at, evict_scan_words, evict_n, evict_inc_at, evict_inc_n;
+    uint32_t evict_slots_at, evict_slots_n, evict_slice_us, evict_gap_us, evict_slice_slots;
+    int evict_scan_done, evict_poison, evict_hurry;
+    uint64_t evict_resume_at;
+    uint32_t block_chunk, nblock_chunks, free_chunk_head;
+    uint16_t *chunk_len, *chunk_seg;
+    uint32_t *chunk_next;
+    uint32_t seg_chunk_head[HV_JIT_MAX_SEGS], seg_chunk_tail[HV_JIT_MAX_SEGS];
     HvCpu *cpu;              /* CPU 0: the one that polls devices */
     HvCpu *cpus[HV_MAX_CPUS]; /* every CPU, so device and invalidation code can ask them to leave */
     int ncpus;
@@ -302,6 +328,11 @@ typedef struct HvMachine {
        still starting up: its window server never drew. */
     uint64_t cntvoff;
 } HvMachine;
+
+#define HV_SLOT_PATCHED 0x80u
+_Static_assert(HV_JIT_MAX_SEGS < HV_SLOT_PATCHED, "target segment must fit with the patch flag");
+
+HvRam *hv_ram_lookup(HvMachine *m, uint64_t pa);
 
 static inline int hv_jit_metadata_compact_supported(const HvJitRegion *jit) {
     uintptr_t base = (uintptr_t)jit->base;
@@ -351,6 +382,63 @@ static inline int hv_jit_metadata_set(const HvMachine *m, HvJitMetadata *table, 
     return 0;
 }
 
+static inline uint32_t hv_jit_seg_of(const HvMachine *m, const uint32_t *p) {
+    if (!m->jit.seg_words || !p || p < m->jit.base) return 0u;
+    size_t seg = (size_t)(p - m->jit.base) / m->jit.seg_words;
+    return seg < HV_JIT_MAX_SEGS ? (uint32_t)seg : 0u;
+}
+
+static inline uint64_t *hv_incoming_bits(HvMachine *m, uint32_t seg) {
+    return m->incoming_bits + (size_t)seg * m->incoming_stride;
+}
+
+static inline void hv_slot_target_insert(HvMachine *m, uint32_t seg, uint32_t idx, int patched) {
+    uint32_t word = idx >> 6;
+    hv_incoming_bits(m, seg)[word] |= UINT64_C(1) << (idx & 63);
+    if (word >= m->incoming_used[seg]) m->incoming_used[seg] = word + 1;
+    m->slot_tseg[idx] = (uint8_t)((seg + 1u) | (patched ? HV_SLOT_PATCHED : 0));
+}
+
+static inline void hv_slot_target_remove(HvMachine *m, uint32_t idx) {
+    uint8_t tag = m->slot_tseg[idx] & ~HV_SLOT_PATCHED;
+    if (!tag) return;
+    hv_incoming_bits(m, tag - 1u)[idx >> 6] &= ~(UINT64_C(1) << (idx & 63));
+    m->slot_tseg[idx] = 0;
+}
+
+static inline void hv_slot_xlist_insert(HvMachine *m, HvRam *ram, uint64_t pg, uint32_t idx) {
+    uint32_t old_head = ram->xhead[pg];
+    m->slot_xnext[idx] = old_head;
+    m->slot_xprev[idx] = 0;
+    if (old_head) m->slot_xprev[old_head - 1] = idx + 1u;
+    ram->xhead[pg] = idx + 1u;
+    m->nxchained++;
+}
+
+static inline void hv_slot_xlist_unlink(HvMachine *m, uint32_t idx) {
+    uint64_t xpa = m->slot_xpa[idx];
+    if (!xpa) return;
+    HvRam *ram = hv_ram_lookup(m, xpa & ~1ull);
+    if (ram) {
+        uint64_t pg = (xpa - ram->pa) >> HV_TLB_PAGE_BITS;
+        uint32_t prev = m->slot_xprev[idx], next = m->slot_xnext[idx];
+        if (prev) m->slot_xnext[prev - 1] = next;
+        else if (pg < ram->npages && ram->xhead[pg] == idx + 1u) ram->xhead[pg] = next;
+        if (next) m->slot_xprev[next - 1] = prev;
+        m->nxchained--;
+    }
+    m->slot_xpa[idx] = 0;
+    m->slot_xnext[idx] = 0;
+    m->slot_xprev[idx] = 0;
+}
+
+static inline void hv_slot_trash_push(HvMachine *m, uint32_t idx) {
+    uint32_t h = __atomic_load_n(&m->slot_trash_head, __ATOMIC_RELAXED);
+    do {
+        m->slot_xnext[idx] = h;
+    } while (!__atomic_compare_exchange_n(&m->slot_trash_head, &h, idx + 1u, 1, __ATOMIC_RELEASE, __ATOMIC_RELAXED));
+}
+
 static inline uint32_t hv_block_hash(uint64_t va, uint64_t pa, uint32_t flags) {
     uint64_t h = (va >> 2) ^ (pa >> 2) * 0x9e3779b97f4a7c15ull ^ flags;
     return (uint32_t)(h ^ (h >> 29)) & (HV_BLOCK_HASH - 1);
@@ -372,7 +460,15 @@ int hv_machine_add_mmio(HvMachine *m, uint64_t pa, uint64_t size, void *opaque,
                         uint64_t (*read)(void *, uint64_t, unsigned),
                         void (*write)(void *, uint64_t, uint64_t, unsigned), const char *name);
 
-HvRam *hv_ram_lookup(HvMachine *m, uint64_t pa);
+int hv_code_written(HvMachine *m, struct HvRam *r, uint64_t pa, uint64_t len, int after);
+static inline uint64_t hv_code_bits(uint64_t in, uint64_t len) {
+    unsigned g0 = (unsigned)(in >> (HV_TLB_PAGE_BITS - 6)), g1 = (unsigned)((in + len - 1) >> (HV_TLB_PAGE_BITS - 6));
+    if (g1 > 63) g1 = 63;
+    return (g1 - g0 >= 63 ? ~0ull : (2ull << (g1 - g0)) - 1) << g0;
+}
+HvBlock *hv_block_at(HvMachine *m, const uint32_t *pc);
+void hv_reset_block_chunks(HvMachine *m);
+void hv_evict_blocks(HvMachine *m);
 /* Drop the translations made from the RAM page holding pa (it was written, or the guest invalidated it). */
 void hv_invalidate_code(HvMachine *m, uint64_t pa);
 void hv_ret_clear(HvCpu *cpu);
@@ -380,7 +476,7 @@ int hv_ic_ivau_drops(void);
 /* Settings that say how to translate or wait, to compare ways of doing it in one running guest
    ("knob NAME VALUE" in HV_INPUT_FILE; a new way starts from an empty code cache). Each starts
    from the environment variable named in hv_knob_names. */
-enum { HV_K_NO_RAS, HV_K_SUPERBLOCKS, HV_K_GROUPS, HV_K_WFI_SPIN, HV_K_FLUSH, HV_K_TEST1, HV_K_TEST2, HV_K_TEST3, HV_K_TLBT, HV_K_JITCAP, HV_K_RECHECK, HV_K_SYNCWAIT, HV_K_SWITCHFLUSH, HV_K_RANGEDROP, HV_K_MOVIMM, HV_K_PREDSTAT, HV_K_WALKLOG, HV_K_HOIST, HV_K_IJCPAGES, HV_K_DNSPROXY, HV_K_COUNT };
+enum { HV_K_NO_RAS, HV_K_SUPERBLOCKS, HV_K_GROUPS, HV_K_WFI_SPIN, HV_K_FLUSH, HV_K_TEST1, HV_K_TEST2, HV_K_TEST3, HV_K_TLBT, HV_K_JITCAP, HV_K_RECHECK, HV_K_SYNCWAIT, HV_K_SWITCHFLUSH, HV_K_RANGEDROP, HV_K_MOVIMM, HV_K_PREDSTAT, HV_K_WALKLOG, HV_K_HOIST, HV_K_IJCPAGES, HV_K_DNSPROXY, HV_K_JITSEGS, HV_K_SMCFINE, HV_K_EVICTOWN, HV_K_COUNT };
 extern int hv_knob[HV_K_COUNT];
 int hv_knob_set(HvMachine *m, const char *name, int value);
 /* HV_SYNC_WAIT=2 parks long acknowledgement waits only under reported host heat pressure. */

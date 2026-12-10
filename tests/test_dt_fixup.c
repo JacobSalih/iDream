@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 /* host/dt_fixup.c: the identity rewrite, on crafted device trees. The blob
    builder lays out a v17 tree the way the firmware's comes: root `model`,
    /product/product-name, and neighbours that must not move. */
@@ -6,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int failures;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
@@ -272,7 +276,339 @@ static void test_adt(void) {
     (void)again;
 }
 
+/* The rest of the identity (devices/platform.c) in the tree's own properties: a string where the
+   firmware put a printable string, sixteen bytes where it put system-id, and nothing anywhere
+   else -- a binary property of another size keeps its bytes, and a tree without them is untouched
+   (the firmware of this guest may well not carry them; then only the config region and the
+   product name say who the machine is). */
+static void a_prop_bytes(const char *name, const uint8_t *value, uint32_t size) {
+    memset(adt + apos, 0, 32);
+    memcpy(adt + apos, name, strlen(name));
+    apos += 32;
+    a_u32(size);
+    memcpy(adt + apos, value, size);
+    apos += (size + 3) & ~3u;
+}
+
+/* A root carrying the identity properties the way iBoot's tree carries them, with a stock serial
+   the firmware made up. */
+static void build_identity_adt(void) {
+    static const uint8_t stale[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    apos = 0;
+    memset(adt, 0, sizeof adt);
+    a_u32(4); /* root: four properties */
+    a_u32(1); /* one child */
+    a_prop("serial-number", "C02XXXXXXXXX\0", 13);
+    a_prop("mlb-serial-number", "C0212345678901234\0", 18);
+    a_prop("model-number", "Z0000000000\0", 12);
+    a_prop_bytes("system-id", stale, 16);
+    a_u32(1);
+    a_u32(0);
+    a_prop("product-name", "Apple Virtual Machine 1\0", 24);
+}
+
+static void test_identity_props(void) {
+    static const uint8_t mac[6] = {0x02, 0x48, 0x56, 0x4d, 0x00, 0x01};
+    HvPlatformId id;
+    hv_platform_from_ecid(&id, 0x1234, mac, NULL);
+    build_identity_adt();
+    hv_dt_fixup_set_identity(&id);                                 /* before start: start takes it */
+    CHECK(hv_dt_fixup_start(adt, sizeof adt, 0, NULL, NULL) == 1); /* the identity alone is a reason to scan */
+    CHECK(hv_dt_fixup_tree(0, apos) == 1);                         /* took the tree */
+    CHECK(memmem(adt, apos, id.serial, strlen(id.serial)));
+    CHECK(memmem(adt, apos, id.mlb, 17));
+    CHECK(memmem(adt, apos, id.model_number, 11)); /* the model number, where the tree had a slot */
+    CHECK(memmem(adt, apos, id.uuid, 16));
+    CHECK(!memmem(adt, apos, "C02XXXXXXXXX", 12));
+    CHECK(!memmem(adt, apos, "C0212345678901234", 17));
+    CHECK(!memmem(adt, apos, "Z0000000000", 11));
+    CHECK(hv_dt_fixup_tree(0, apos) == 1);               /* held, and still this machine's */
+    CHECK(memmem(adt, apos, id.serial, strlen(id.serial)));
+    /* One shot: the next machine does not inherit this one's identity. */
+    build_identity_adt();
+    CHECK(hv_dt_fixup_start(adt, sizeof adt, 0, "iPhone 18 Pro Max", NULL) == 1);
+    CHECK(hv_dt_fixup_tree(0, apos) == 1);
+    CHECK(memmem(adt, apos, "iPhone 18 Pro Max", 17)); /* the name still goes in */
+    CHECK(memmem(adt, apos, "C02XXXXXXXXX", 12));     /* the stock serial stays */
+    CHECK(memmem(adt, apos, "Z0000000000", 11));      /* and the stock model number */
+    CHECK(!memmem(adt, apos, id.serial, strlen(id.serial)));
+}
+
+/* iBoot's serial-number as one machine's tree carried it: eight characters and then bytes the
+   firmware never set, in a slot with room for a real serial -- what a guest printed as
+   "C02D5T2M" followed by symbols. It is replaced; a slot too short for the value grows in the
+   buffer boot_args publishes, so the guest reads the whole chosen serial. */
+static void test_identity_short_serial(void) {
+    static const uint8_t mac[6] = {0x02, 0x48, 0x56, 0x4d, 0x00, 0x01};
+    static const uint8_t stub[64] = {'C', '0', '2', 'D', '5', 'T', '2', 'M', 0x91, 0x24, 0x20, 0xc3, 0x9c, 0x21};
+    HvPlatformId id;
+    hv_platform_from_ecid(&id, 0x5150, mac, NULL);
+    apos = 0;
+    memset(adt, 0, sizeof adt);
+    a_u32(1);
+    a_u32(0);
+    a_prop_bytes("serial-number", stub, sizeof stub);
+    uint32_t len_off = apos - 64; /* the value's offset: 32 bytes of name, 4 of size, then the value */
+    hv_dt_fixup_set_identity(&id);
+    CHECK(hv_dt_fixup_start(adt, sizeof adt, 0, NULL, NULL) == 1);
+    CHECK(hv_dt_fixup_tree(0, apos) == 1);
+    CHECK(adt[len_off - 4] == 64);                       /* the slot keeps its size (little-endian ADT) */
+    CHECK(memcmp(adt + len_off, id.serial, strlen(id.serial)) == 0); /* the whole serial, not eight characters */
+    for (uint32_t i = 13; i < 64; i++) CHECK(adt[len_off + i] == 0); /* and nothing after it */
+    CHECK(!memmem(adt, apos, "C02D5T2M", 8));
+    /* A slot too short for the chosen serial grows in the buffer boot_args published: the rest
+       of the tree moves along, and the guest reads the whole serial instead of the firmware's
+       eight characters and the next property's name. */
+    apos = 0;
+    memset(adt, 0, sizeof adt);
+    a_u32(1);
+    a_u32(0);
+    a_prop_bytes("serial-number", stub, 8);
+    hv_dt_fixup_set_identity(&id);
+    CHECK(hv_dt_fixup_start(adt, sizeof adt, 0, NULL, NULL) == 1);
+    CHECK(hv_dt_fixup_tree(0, sizeof adt) == 1); /* the whole buffer is the room it may use */
+    CHECK(adt[40] == 11);                        /* the property's size, now eleven bytes */
+    CHECK(memcmp(adt + 44, id.serial, strlen(id.serial) + 1) == 0);
+    CHECK(!memmem(adt, sizeof adt, "C02D5T2M", 8));
+    /* Growing the slot moves the rest of the tree along: the properties after it still line up
+       and are patched too. */
+    static const uint8_t other[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    apos = 0;
+    memset(adt, 0, sizeof adt);
+    a_u32(3);
+    a_u32(0);
+    a_prop_bytes("serial-number", stub, 8);
+    a_prop("mlb-serial-number", "C0212345678901234\0", 18);
+    a_prop_bytes("system-id", other, 16);
+    hv_dt_fixup_set_identity(&id);
+    CHECK(hv_dt_fixup_start(adt, sizeof adt, 0, NULL, NULL) == 1);
+    CHECK(hv_dt_fixup_tree(0, sizeof adt) == 1);
+    CHECK(memcmp(adt + 44, id.serial, strlen(id.serial) + 1) == 0);
+    CHECK(memmem(adt, sizeof adt, id.mlb, strlen(id.mlb)));
+    CHECK(memmem(adt, sizeof adt, id.uuid, 16));
+}
+
+static void build_tree_adt(void);
+
+/* A tree whose product name is already the chosen one (iBoot on a Sonoma guest builds it that
+   way) has no stock string to anchor on. Its serial-number property is the anchor. */
+static void test_identity_by_serial_anchor(void) {
+    static const uint8_t mac[6] = {0x02, 0x48, 0x56, 0x4d, 0x00, 0x01};
+    HvPlatformId id;
+    hv_platform_from_ecid(&id, 0x6161, mac, NULL);
+    uint64_t size = 4 << 20, off = 0x1f004; /* neither page nor 16-byte aligned */
+    uint8_t *ram = calloc(1, size);
+    CHECK(ram != NULL);
+    if (!ram) return;
+    build_tree_adt();
+    uint8_t *name = memmem(adt, apos, "Apple Virtual Machine 1", 22);
+    CHECK(name != NULL);
+    if (name) { /* the name is already the chosen one */
+        memset(name, 0, 24);
+        memcpy(name, "iMac", 5);
+    }
+    memcpy(ram + off, adt, apos);
+    hv_dt_fixup_set_identity(&id);
+    CHECK(hv_dt_fixup_start(ram, size, 0, NULL, NULL) == 1);
+    hv_dt_fixup_poll(); /* no stock name, no boot_args, no FDT magic: serial-number is the anchor */
+    CHECK(memmem(ram, size, id.serial, strlen(id.serial)));
+    CHECK(!memmem(ram, size, "C02XXXXXXXXX", 12));
+    hv_dt_fixup_stop();
+    free(ram);
+}
+
+static void test_identity_binary_slot(void) {
+    static const uint8_t mac[6] = {0x02, 0x48, 0x56, 0x4d, 0x00, 0x01};
+    static const uint8_t other[8] = {9, 9, 9, 9, 9, 9, 9, 9};
+    HvPlatformId id;
+    hv_platform_from_ecid(&id, 0x99, mac, NULL);
+    apos = 0;
+    memset(adt, 0, sizeof adt);
+    a_u32(1);
+    a_u32(0);
+    a_prop_bytes("system-id", other, 8); /* not sixteen bytes: not a UUID */
+    hv_dt_fixup_set_identity(&id);
+    CHECK(hv_dt_fixup_start(adt, sizeof adt, 0, NULL, NULL) == 1);
+    CHECK(hv_dt_fixup_tree(0, apos) == 1);
+    CHECK(memcmp(adt + 44, other, 8) == 0); /* left alone: not a UUID */
+}
+
+/* The FDT walk gets the same three properties, by name at any depth. */
+static void b_prop_bytes(const char *name, const uint8_t *value, uint32_t size) {
+    uint32_t nameoff = strpos, nn = (uint32_t)strlen(name) + 1;
+    memcpy(blob + stroff + strpos, name, nn);
+    strpos += nn;
+    last_len_off = spos + 4;
+    put32(blob + spos, 3);
+    put32(blob + spos + 4, size);
+    put32(blob + spos + 8, nameoff);
+    memcpy(blob + spos + 12, value, size);
+    memset(blob + spos + 12 + size, 0, ((size + 3) & ~3u) - size);
+    spos += 12 + ((size + 3) & ~3u);
+}
+
+static void b_vmapple_identity(const char *product_name) {
+    static const uint8_t stale[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    b_reset();
+    b_begin("");
+    b_prop("model", "VirtualMac2,1");
+    b_prop("serial-number", "C02XXXXXXXXX");          /* thirteen-byte slot */
+    b_prop("mlb-serial-number", "C0212345678901234"); /* eighteen */
+    b_prop("model-number", "Z0000000000");            /* twelve */
+    b_prop_bytes("system-id", stale, 16);
+    b_begin("product");
+    b_prop("product-name", product_name);
+    b_end();
+    b_end();
+    b_finish();
+}
+
+/* The FDT root model and /product/product-name are the profile's real values, not the stock ones:
+   the chosen model must replace them too. */
+static void test_fdt_chosen_over_profile(void) {
+    b_reset();
+    b_begin("");
+    b_prop_slot("model", "Mac13,1", 14);
+    b_begin("product");
+    b_prop_slot("product-name", "Mac Studio", 24);
+    b_end();
+    b_end();
+    b_finish();
+    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "MacBook Pro 14-inch", "Mac17,13") == 1);
+    CHECK(hv_dt_fixup_tree(0, get32(blob + 4)) == 1); /* the tree boot_args would name */
+    CHECK(memmem(blob, get32(blob + 4), "Mac17,13", 8));
+    CHECK(!memmem(blob, get32(blob + 4), "Mac13,1", 7));
+    CHECK(memmem(blob, get32(blob + 4), "MacBook Pro 14-inch", 19));
+    CHECK(!memmem(blob, get32(blob + 4), "Mac Studio", 10));
+    CHECK(hv_dt_fixup_blob(blob, sizeof blob) == 0); /* a second pass changes nothing */
+}
+
+static void test_identity_fdt(void) {
+    static const uint8_t mac[6] = {0x02, 0x48, 0x56, 0x4d, 0x00, 0x01};
+    HvPlatformId id;
+    hv_platform_from_ecid(&id, 0x777, mac, NULL);
+    b_vmapple_identity("Apple Virtual Machine 1");
+    hv_dt_fixup_set_identity(&id);
+    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, NULL, NULL) == 1);
+    CHECK(hv_dt_fixup_blob(blob, sizeof blob) == 4); /* serial, board serial, model number, system-id */
+    CHECK(memmem(blob, get32(blob + 4), id.serial, strlen(id.serial)));
+    CHECK(memmem(blob, get32(blob + 4), id.mlb, 17));
+    CHECK(memmem(blob, get32(blob + 4), id.model_number, 11));
+    CHECK(memmem(blob, get32(blob + 4), id.uuid, 16));
+    CHECK(!memmem(blob, get32(blob + 4), "C02XXXXXXXXX", 12));
+    CHECK(hv_dt_fixup_blob(blob, sizeof blob) == 0); /* held */
+}
+
+/* A guest restart tears the machine down while the scan thread may still be reading RAM: stop() has to
+   wait for it. The free below is what the restart SIGSEGV was made of, and a second machine has to be
+   able to start on a fresh buffer afterwards. */
+static void test_stop_waits_for_the_scan_thread(void) {
+    uint64_t size = 8 << 20;
+    for (int round = 0; round < 2; round++) {
+        uint8_t *ram = calloc(1, size);
+        CHECK(ram != NULL);
+        if (!ram) return;
+        CHECK(hv_dt_fixup_start(ram, size, 0, "iPhone 17 Pro", NULL) == 1);
+        hv_dt_fixup_run();
+        usleep(5000); /* let it enter a pass over the buffer */
+        hv_dt_fixup_stop();
+        free(ram); /* the thread must no longer read it */
+    }
+}
+
+/* A tree no boot_args names: macOS 27's installer and recovery stages kept an ADT the boot code did
+   not point at, and only the product-name string was found (field log, 2026-12-09). The rest of the
+   identity has to go in too, or the guest runs as a different Mac than the previous boot showed. */
+static void build_tree_adt(void) {
+    static const uint8_t stale[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    apos = 0;
+    memset(adt, 0, sizeof adt);
+    a_u32(4); /* root: model, serial, board serial, system-id */
+    a_u32(3); /* product, chosen, arm-io */
+    a_prop("model", "VirtualMac2,1\0", 14);
+    a_prop("serial-number", "C02XXXXXXXXX\0", 13);
+    a_prop("mlb-serial-number", "C0212345678901234\0", 18);
+    a_prop_bytes("system-id", stale, 16);
+    a_u32(2);
+    a_u32(0);
+    a_prop("name", "product\0", 8);
+    a_prop("product-name", "Apple Virtual Machine 1\0", 24);
+    a_u32(1);
+    a_u32(0);
+    a_prop("name", "chosen\0", 7);
+    a_u32(2);
+    a_u32(0);
+    a_prop("name", "arm-io\0", 7);
+    a_prop("compatible", "arm-io,vmapple1\0", 18);
+}
+
+/* The tree's model and product name are the ECID profile's real ones, not the stock strings: the
+   chosen model must still replace them. A tree found by serial-number on 2026-12-09 kept Mac13,1 /
+   Mac Studio while the picker said Mac17,13, because the walk only replaced the stock values. */
+static void test_adt_chosen_over_profile(void) {
+    static const uint8_t mac[6] = {0x02, 0x48, 0x56, 0x4d, 0x00, 0x01};
+    HvPlatformId id;
+    hv_platform_from_ecid(&id, 0x5151, mac, NULL);
+    uint64_t size = 4 << 20, off = 0x2f008;
+    uint8_t *ram = calloc(1, size);
+    CHECK(ram != NULL);
+    if (!ram) return;
+    build_tree_adt();
+    uint8_t *model = memmem(adt, apos, "VirtualMac2,1", 12);
+    uint8_t *name = memmem(adt, apos, "Apple Virtual Machine 1", 22);
+    CHECK(model && name);
+    if (!model || !name) { free(ram); return; }
+    memset(model, 0, 14);
+    memcpy(model, "Mac13,1", 7);
+    memset(name, 0, 24);
+    memcpy(name, "Mac Studio", 10);
+    memcpy(ram + off, adt, apos);
+    hv_dt_fixup_set_identity(&id);
+    CHECK(hv_dt_fixup_start(ram, size, 0, "MacBook Pro 14-inch", "Mac17,13") == 1);
+    hv_dt_fixup_poll(); /* no stock name: serial-number anchors the tree */
+    CHECK(memmem(ram, size, "Mac17,13", 8));
+    CHECK(memmem(ram, size, "MacBook Pro 14-inch", 19));
+    CHECK(!memmem(ram, size, "Mac13,1", 7));
+    CHECK(!memmem(ram, size, "Mac Studio", 10));
+    CHECK(memmem(ram, size, id.serial, strlen(id.serial)));
+    hv_dt_fixup_stop();
+    free(ram);
+}
+
+static void test_adt_by_string(void) {
+    static const uint8_t mac[6] = {0x02, 0x48, 0x56, 0x4d, 0x00, 0x01};
+    HvPlatformId id;
+    hv_platform_from_ecid(&id, 0x3141, mac, NULL);
+    uint64_t size = 4 << 20, off = 0x1f004; /* neither page nor 16-byte aligned: only the name finds it */
+    uint8_t *ram = calloc(1, size);
+    CHECK(ram != NULL);
+    if (!ram) return;
+    build_tree_adt();
+    uint64_t len = apos;
+    memcpy(ram + off, adt, len);
+    hv_dt_fixup_set_identity(&id);
+    CHECK(hv_dt_fixup_start(ram, size, 0, "Mac mini", "Macmini9,1") == 1);
+    hv_dt_fixup_poll(); /* no boot_args and no magic: the name anchor has to reach the whole tree */
+    CHECK(memmem(ram, size, "Mac mini", 8));
+    CHECK(memmem(ram, size, "Macmini9,1", 10));
+    CHECK(memmem(ram, size, id.serial, strlen(id.serial)));
+    CHECK(memmem(ram, size, id.mlb, strlen(id.mlb)));
+    CHECK(memmem(ram, size, id.uuid, 16));
+    CHECK(!memmem(ram, size, "C02XXXXXXXXX", 12));
+    CHECK(!memmem(ram, size, "C0212345678901234", 17));
+    CHECK(!memmem(ram, size, "VirtualMac2,1", 12)); /* the model went in with the rest */
+    CHECK(ram[off + len] == 0);                     /* values only: the tree did not grow */
+    hv_dt_fixup_stop();
+    free(ram);
+}
+
 int main(void) {
+    test_identity_props();
+    test_identity_short_serial();
+    test_identity_by_serial_anchor();
+    test_identity_binary_slot();
+    test_identity_fdt();
+    test_fdt_chosen_over_profile();
     test_both();
     test_name_only();
     test_too_long();
@@ -284,6 +620,9 @@ int main(void) {
     test_string_fallback();
     test_string_tree();
     test_adt();
+    test_adt_by_string();
+    test_adt_chosen_over_profile();
+    test_stop_waits_for_the_scan_thread();
     if (failures) fprintf(stderr, "test_dt_fixup: %d failure%s\n", failures, failures == 1 ? "" : "s");
     else printf("test_dt_fixup: all pass\n");
     return failures ? 1 : 0;

@@ -21,7 +21,7 @@ enum MacHardwareIdentity {
         Preset(id: "pro14m5", title: "Pro 14\" M5", productName: "MacBook Pro 14\" (M5)", modelID: "Mac17,5", boardID: "J714AP", chipName: "Apple M5")
     ]
 
-    private static let appleChars = Array("0123456789ABCDEFGHJKLMNPQRTUVWXY")
+    private static let appleChars = Array("0123456789ABCDEFGHJKLMNPQRSTUVWXYZ")
     private static let serialPrefixes = ["C02", "FVF", "G8W", "H0Y", "W80", "Y02"]
     private static let appleOUIs: [[UInt8]] = [
         [0x3C, 0x22, 0xFB],
@@ -41,15 +41,40 @@ enum MacHardwareIdentity {
         return result
     }
 
+    private static func appleValue(_ character: Character) -> Int? {
+        appleChars.firstIndex(of: character)
+    }
+
+    static func isValidMLB(_ value: String) -> Bool {
+        let mlb = value.uppercased()
+        guard mlb.count == 17,
+              mlb.allSatisfy({ appleValue($0) != nil }) else { return false }
+        var sum = 0
+        for (index, character) in mlb.enumerated() {
+            guard let value = appleValue(character) else { return false }
+            sum += ((index & 1) == (mlb.count & 1) ? 3 : 1) * value
+        }
+        return sum % 34 == 0
+    }
+
+    private static func mlbCheckCharacter(_ prefix16: String) -> Character {
+        var sum = 0
+        for (index, character) in prefix16.enumerated() {
+            sum += ((index & 1) == 1 ? 3 : 1) * (appleValue(character) ?? 0)
+        }
+        return appleChars[(34 - sum % 34) % 34]
+    }
+
     static func generateMLB(boardID: String = defaultBoardID) -> String {
         let prefix = serialPrefixes.randomElement() ?? "C02"
-        let cleanBoard = boardID.uppercased().filter { appleChars.contains($0) }
+        let cleanBoard = boardID.uppercased().filter { appleValue($0) != nil }
         let boardTag = String((cleanBoard + "J813").prefix(4))
         var tail = ""
-        for _ in 0..<10 {
+        for _ in 0..<9 {
             tail.append(appleChars.randomElement() ?? "M")
         }
-        return prefix + String(tail.prefix(4)) + boardTag + String(tail.suffix(6))
+        let base16 = prefix + String(tail.prefix(4)) + boardTag + String(tail.suffix(5))
+        return base16 + String(mlbCheckCharacter(base16))
     }
 
     static func generateMacAddress() -> String {
@@ -162,7 +187,9 @@ struct VirtualMac: Identifiable, Codable, Hashable {
 
     var resolvedMLB: String {
         let trimmed = hardwareMLB?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
-        return trimmed.isEmpty ? MacHardwareIdentity.generateMLB(boardID: resolvedBoardID) : String(trimmed.prefix(24))
+        return MacHardwareIdentity.isValidMLB(trimmed)
+            ? trimmed
+            : MacHardwareIdentity.generateMLB(boardID: resolvedBoardID)
     }
 
     var resolvedMacAddress: String {
@@ -200,7 +227,7 @@ struct VirtualMac: Identifiable, Codable, Hashable {
             hardwareSerial = MacHardwareIdentity.generateSerial()
             changed = true
         }
-        if hardwareMLB?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+        if !MacHardwareIdentity.isValidMLB(hardwareMLB ?? "") {
             hardwareMLB = MacHardwareIdentity.generateMLB(boardID: resolvedBoardID)
             changed = true
         }

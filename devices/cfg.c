@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "serial.h"
+
 #define CFG_SIZE 0x10000
 /* iBootStage2 writes up to 0x500000 (seen as a data abort at 0x4ffff8 with the
    64 KB QEMU uses), so the guest treats the whole megabyte from the config base
@@ -106,7 +108,8 @@ uint8_t *hv_cfg_create(HvMachine *m, uint64_t pa, const HvCfgParams *p) {
     memcpy(c->mac_wifi0, p->mac_wifi0, 6);
     memcpy(c->mac_bt0, p->mac_bt0, 6);
     for (uint32_t i = 0; i < c->nr_cpus && i < 0x80; i++) c->cpu_ids[i] = i;
-    put_str(c->serial, p->serial ? p->serial : "1234");
+    if (p->serial && *p->serial) put_str(c->serial, p->serial);
+    else hv_serial_from_ecid(c->serial, p->ecid);
     put_str(c->unk8, "D/A");
     put_str(c->model, p->model ? p->model : "VM0001");
     if (p->mlb && *p->mlb) put_str(c->mlb, p->mlb);

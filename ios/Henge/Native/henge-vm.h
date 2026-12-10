@@ -33,6 +33,7 @@ int henge_vm_suspend(const char *path, const char *ident, char *err, size_t errl
    iOS refuses an app in the background: pause when Henge stops being active, save once it is in the background. */
 int henge_vm_pause(char *err, size_t errlen);
 int henge_vm_save(const char *path, const char *ident, char *err, size_t errlen);
+void henge_vm_trans_cache_save(void);
 int henge_vm_continue(void);
 int henge_vm_resume(const char *rom, const char *disk, const char *aux, uint64_t ecid, uint64_t seed, uint64_t ram_mb,
                     int cpus, const char *path, const char *ident, char *err, size_t errlen);

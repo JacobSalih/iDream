@@ -24,6 +24,7 @@ enum {
     HV_OP_CLREX,
     HV_OP_WFI,
     HV_OP_WFE,         /* waits for the exclusive monitor's word to change (or a request); the block carries on */
+    HV_OP_COMPAT,      /* verified XNU vmm-present answer for policy-listed Apple services */
 };
 
 #define HV_MAX_BLOCK_INSNS 128
@@ -38,7 +39,10 @@ int hv_translate_block(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t 
    translation lock). place returns -1 if the region is full. */
 int hv_translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail);
 int hv_translate_place(HvMachine *m, HvBlock *b);
+int hv_translate_replay(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail);
+void hv_translate_discard_slots(HvMachine *m);
 uint32_t hv_translate_last_words(void);
+const char *hv_translate_emitter_stamp(void);
 
 int hv_branch_retarget(uint32_t *w, int64_t off);
 

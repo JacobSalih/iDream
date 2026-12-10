@@ -8,6 +8,7 @@
 
 #include "cpu.h"
 #include "jit_region.h"
+#include "trans_cache.h"
 
 typedef struct HvJitMetadata {
     void *entries;
@@ -139,6 +140,7 @@ typedef struct HvStats {
     uint32_t nelchg;
     uint64_t nrecent;
     uint64_t translate_ticks, translated_insns, translated_words; /* time spent translating, guest and host code size */
+    uint64_t cache_replays, cache_spill;
     uint64_t retrans_va, retrans_vapa; /* translations of a VA (and VA+PA) translated before: diagnostics */
     uint64_t helper[12];      /* by HV_OP_* */
     uint64_t tlb_flushes, fetch_walks, exceptions, interrupts;
@@ -240,6 +242,7 @@ typedef struct HvMachine {
     int nmmio;
 
     HvJitRegion jit;
+    HvTransCache trans_cache;
     HvBlock *hash[HV_BLOCK_HASH];
     HvBlock *blocks;
     int nblocks;
@@ -254,6 +257,11 @@ typedef struct HvMachine {
     /* GIC CPU interface system registers (ICC_*_EL1), reg = op0:op1:CRn:CRm:op2. */
     uint64_t (*icc_read)(struct HvMachine *m, HvCpu *cpu, uint32_t reg);
     void (*icc_write)(struct HvMachine *m, HvCpu *cpu, uint32_t reg, uint64_t v);
+
+    int (*compat_match)(HvCpu *cpu, uint64_t pc);
+    void (*compat_apply)(HvCpu *cpu);
+    uint64_t compat_pc;
+    uint32_t compat_proc_comm;
 
     uint64_t stop_pc;    /* tests: leave the dispatcher when pc reaches this */
     void (*stop_hook)(HvCpu *cpu); /* debugging: call this there instead of leaving */
@@ -455,6 +463,7 @@ int hv_machine_init(HvMachine *m, size_t jit_bytes);
 /* The same with JIT memory the host provides (iOS: the region a debugger granted and its writable alias). */
 int hv_machine_init_jit(HvMachine *m, void *rx, void *rw, size_t jit_bytes);
 void hv_machine_free(HvMachine *m);
+int hv_machine_trans_cache_save(HvMachine *m, const char *path);
 int hv_machine_add_ram(HvMachine *m, uint64_t pa, uint64_t size, void *host, int readonly);
 int hv_machine_add_mmio(HvMachine *m, uint64_t pa, uint64_t size, void *opaque,
                         uint64_t (*read)(void *, uint64_t, unsigned),

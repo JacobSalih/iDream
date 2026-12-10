@@ -14,6 +14,7 @@
 #include "mmu.h"
 #include "sysreg.h"
 #include "translate.h"
+#include "trans_cache.h"
 
 static uint32_t *evict_cross;
 static size_t evict_cross_cap;
@@ -497,7 +498,9 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
     uint64_t t0 = m->stats_interval ? mach_absolute_time() : 0;
     uint8_t phase0 = cpu->pc_state ? cpu->pc_state->phase : 0;
     if (cpu->pc_state) __atomic_store_n(&cpu->pc_state->phase, HV_PHASE_TRANSLATE, __ATOMIC_RELAXED);
-    int failed = hv_translate_emit(m, &nb, code, avail) != 0;
+    int replayed = hv_translate_replay(m, &nb, code, avail);
+    int failed = replayed < 0 || (replayed > 0 && hv_translate_emit(m, &nb, code, avail) != 0);
+    if (m->stats_interval && replayed == 0) m->stats.cache_replays++;
     if (cpu->pc_state) __atomic_store_n(&cpu->pc_state->phase, phase0, __ATOMIC_RELAXED);
     if (!failed)
         __atomic_or_fetch(&ram->code_mask[pg], hv_code_bits((pa - ram->pa) & ((1ull << HV_TLB_PAGE_BITS) - 1),
@@ -764,6 +767,10 @@ static uint32_t helper(HvCpu *cpu, const HvHelperInfo *info_in) {
         return 1;
     case HV_OP_WFE:
         return wfe(cpu);
+    case HV_OP_COMPAT:
+        cpu->x[8] = (cpu->nzcv & (1u << 30)) == 0;
+        if (cpu->m->compat_apply) cpu->m->compat_apply(cpu);
+        return 0;
     case HV_OP_UNDEF:
     default:
         hv_raise_undef(cpu, info->pc);

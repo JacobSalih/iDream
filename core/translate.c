@@ -1,4 +1,5 @@
 #include "translate.h"
+#include "trans_cache.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -77,7 +78,7 @@ typedef struct {
     uint32_t other_n;   /* the other part's */
     int in_cold;        /* writing what belongs in the cold part */
     int flat;           /* HV_K2: all in one, in the order written */
-    struct { uint32_t at, target; uint8_t from_cold; } rel[MAX_RELS]; /* a branch in one part to a word in the other */
+    HvTransCacheRel rel[MAX_RELS]; /* a branch in one part to a word in the other */
     uint32_t nrel;
     uint32_t nhot, ncold; /* the finished block's parts in words, ncold with the pool */
     uint64_t pool[MAX_LITS];
@@ -86,7 +87,7 @@ typedef struct {
     uint32_t nfix;
     Ool ool[MAX_OOL];
     uint32_t nool;
-    struct { uint32_t slot, at, flags, stub, cond_at; uint64_t target; uint8_t cold, stub_cold, has_cond, patched; } site[MAX_OOL]; /* chainable exits: their slot, the B chaining patches, its stub, where to; the hot part's conditional branch to it if chaining may patch that too */
+    HvTransCacheSite site[MAX_OOL]; /* chainable exits: their slot, the B chaining patches, its stub, where to; the hot part's conditional branch to it if chaining may patch that too */
     int site_direct;    /* the exit just written needs nothing done before its B: no check, no restores */
     uint32_t nsite;
     uint32_t pool_at;    /* where the literal pool is, in the cold part */
@@ -95,6 +96,7 @@ typedef struct {
     uint64_t page;       /* guest VA of the 16 KB page the block is in */
     int no_ijc;          /* indirect branches always go to the dispatcher (breakpoints, tests' stop PC) */
     HvMachine *m;
+    HvCpu *cpu;
     uint64_t cur_pc;     /* guest PC of the instruction being translated (or whose out-of-line exit is) */
     /* Grouped accesses (Group). */
     Group grp[MAX_GROUPS];
@@ -105,6 +107,7 @@ typedef struct {
     uint32_t after[HV_MAX_BLOCK_INSNS]; /* where each instruction's translation ends */
     uint32_t cur_i;
     int nogroup;                        /* translating plain (copies, or the retry when they do not fit) */
+    int replaying;
     int u_live, u_prev;                 /* slot + 1 when x15 holds that group's addend after the last instruction */
     int overflow;
 } Emit;
@@ -473,8 +476,8 @@ static void put_branch_exit(Emit *e, uint64_t target, int plain) {
     put(e, LDR_X(15, 28, HV_CPU_CHAIN_THUNK));
     if ((e->n & 1) == 0) put(e, 0xd503201f);                         /* nop: the data starts 8-byte aligned */
     put(e, BLR_X(15));
-    put(e, (uint32_t)(uintptr_t)slot);
-    put(e, (uint32_t)((uintptr_t)slot >> 32));
+    put(e, 0);
+    put(e, 0);
     put(e, (uint32_t)target);
     put(e, (uint32_t)(target >> 32));
     if (xa) {
@@ -1592,6 +1595,11 @@ static int is_fp_insn(uint32_t insn) {
 /* Returns 1 if the instruction ends the block. */
 static int translate_one(Emit *e, uint32_t insn, uint64_t pc) {
     HvInsnKind kind = hv_classify(insn);
+    if (insn == 0x1a9f07e8 && (e->flags & HV_BLOCK_EL1) && e->m->compat_match &&
+        e->m->compat_match(e->cpu, pc)) {
+        put_helper(e, pc, insn, HV_OP_COMPAT);
+        return 0;
+    }
     if ((e->flags & HV_BLOCK_FPOFF) && kind != HV_INSN_UNDEFINED && is_fp_insn(insn)) {
         put_helper(e, pc, insn, HV_OP_FPTRAP);
         return 1;
@@ -1969,6 +1977,7 @@ static int emit_group_copies(Emit *e, const uint32_t *code, uint64_t va, uint32_
 static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail, int nogroup);
 
 int hv_translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail) {
+    E.replaying = 0;
     /* HV_GROUPS=1: group accesses (off by default: measured no faster, and the
        plain copies make the code about 15% bigger, so the JIT region fills sooner). */
     if (hv_knob[HV_K_GROUPS] && translate_emit(m, b, code, avail, 0) == 0) return 0;
@@ -1987,6 +1996,7 @@ static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32
     e->page = b->va & ~((1ull << HV_TLB_PAGE_BITS) - 1);
     e->no_ijc = !m->chain;
     e->m = m;
+    e->cpu = b->maker && b->maker <= HV_MAX_CPUS ? m->cpus[b->maker - 1] : NULL;
     e->nogroup = nogroup;
     e->u_live = e->u_prev = 0;
 
@@ -2088,8 +2098,13 @@ static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_
     return 0;
 }
 
+static void record_plan(HvMachine *m, HvBlock *b);
+static uint32_t *stub_data(Emit *e, uint32_t stub, int cold);
+
 int hv_translate_place(HvMachine *m, HvBlock *b) {
     Emit *e = &E;
+    record_plan(m, b);
+    e->replaying = 0;
     uint32_t pad = hv_knob[HV_K_TEST1] & ~1u; /* HV_K1: words of nothing after each block's hot part, to see what density is worth */
     uint32_t *dst, *cold;
     if (chunk_take(m, e->nhot + pad, e->ncold, &dst, &cold) != 0) return -1;
@@ -2097,6 +2112,12 @@ int hv_translate_place(HvMachine *m, HvBlock *b) {
         uint32_t at = e->rel[k].at, target = e->rel[k].target;
         if (e->rel[k].from_cold) patch_branch(&e->cold[at], (dst + target) - (cold + at));
         else patch_branch(&e->hot[at], (cold + target) - (dst + at));
+    }
+    for (uint32_t k = 0; k < e->nsite; k++) {
+        uint32_t *w = stub_data(e, e->site[k].stub, e->site[k].stub_cold);
+        uint64_t at = (uint64_t)(uintptr_t)&m->slots[e->site[k].slot];
+        w[0] = (uint32_t)at;
+        w[1] = (uint32_t)(at >> 32);
     }
     /* Exits in the page to blocks that exist already (or back to this one's
        start) are chained now, in the copy about to be written: no trip through
@@ -2153,6 +2174,159 @@ int hv_translate_place(HvMachine *m, HvBlock *b) {
             hv_slot_target_insert(m, tseg, slot, e->site[k].patched);
         }
     }
+    return 0;
+}
+
+void hv_translate_discard_slots(HvMachine *m) {
+    Emit *e = &E;
+    for (uint32_t k = 0; k < e->nsite; k++) {
+        uint32_t idx = e->site[k].slot;
+        m->slots[idx] = 0;
+        if (hv_jit_metadata_set(m, &m->slot_site, idx, NULL) != 0 ||
+            hv_jit_metadata_set(m, &m->slot_stub, idx, NULL) != 0 ||
+            hv_jit_metadata_set(m, &m->slot_cond, idx, NULL) != 0)
+            e->overflow = 1;
+        m->slot_xa[idx] = 0;
+        m->slot_xpa[idx] = 0;
+        m->slot_xnext[idx] = 0;
+        m->slot_xprev[idx] = 0;
+        m->slot_tseg[idx] = 0;
+        hv_slot_trash_push(m, idx);
+    }
+    e->nsite = 0;
+}
+
+const char *hv_translate_emitter_stamp(void) { return __TIMESTAMP__; }
+
+static uint32_t *stub_data(Emit *e, uint32_t stub, int cold) {
+    return (cold ? e->cold : e->hot) + stub + 3u + ((stub & 1u) ? 0u : 1u);
+}
+
+static void record_plan(HvMachine *m, HvBlock *b) {
+    Emit *e = &E;
+    HvTransCache *c = &m->trans_cache;
+    if (!c->recording || e->replaying || !c->arena) return;
+    if (!b->ninsns || (c->count >= c->capacity && !c->spill)) return;
+    if (c->arena_len * 2 >= c->arena_capacity && !hv_trans_cache_hot(c, b->va, b->pa, b->flags)) return;
+    const uint32_t *guest = hv_phys_ptr(m, b->pa, (size_t)b->ninsns * 4);
+    if (!guest || e->npool > HV_TRANS_CACHE_MAX_POOL) return;
+    uint8_t kinds[HV_TRANS_CACHE_MAX_POOL];
+    uint64_t values[HV_TRANS_CACHE_MAX_POOL];
+    for (uint32_t k = 0; k < e->npool; k++) {
+        uintptr_t at = (uintptr_t)e->pool[k];
+        uint8_t kind = HV_TC_POOL_PLAIN;
+        values[k] = e->pool[k];
+        for (int i = 0; i < m->nram; i++) {
+            uintptr_t host = (uintptr_t)m->ram[i].host, maps = (uintptr_t)m->ram[i].code_pages;
+            if (host && at >= host && at < host + m->ram[i].size) {
+                kind = HV_TC_POOL_RAM_HOST(i);
+                values[k] = at - host;
+                break;
+            }
+            if (maps && at >= maps && at < maps + m->ram[i].npages) {
+                kind = HV_TC_POOL_CODEPAGES(i);
+                values[k] = at - maps;
+                break;
+            }
+        }
+        if (kind == HV_TC_POOL_PLAIN && m->jit.base && at >= (uintptr_t)m->jit.base &&
+            at < (uintptr_t)m->jit.base + (size_t)m->jit.capacity * 4)
+            return;
+        kinds[k] = kind;
+    }
+    HvTransCachePlan p = {
+        .nhot = e->nhot, .ncold = e->ncold, .pool_at = e->pool_at, .npool = e->npool,
+        .nrel = e->nrel, .nsite = e->nsite, .flat = (uint8_t)e->flat,
+        .hot = e->hot, .cold = e->cold, .pool = values, .kinds = kinds,
+        .rel = e->rel, .site = e->site,
+    };
+    HvTransCacheEntry entry = {
+        .va = b->va, .pa = b->pa, .flags = b->flags, .ninsns = b->ninsns,
+        .hash = hv_trans_cache_hash(guest, (size_t)b->ninsns * 4),
+    };
+    hv_trans_cache_add_plan(c, &entry, &p);
+}
+
+static int use_plan(HvMachine *m, HvBlock *b, const HvTransCachePlan *p, uint32_t ninsns) {
+    Emit *e = &E;
+    for (uint32_t k = 0; k < p->npool; k++) {
+        uint8_t kind = p->kinds[k];
+        if (kind == HV_TC_POOL_PLAIN) {
+            e->pool[k] = p->pool[k];
+            continue;
+        }
+        uint32_t region = (kind & 0x80u) ? (uint32_t)(kind & HV_TC_POOL_RAM_MASK) : (uint32_t)(kind - 1u);
+        if (region >= (uint32_t)m->nram) return 1;
+        const HvRam *r = &m->ram[region];
+        if (kind & 0x80u) {
+            if (!r->code_pages || p->pool[k] >= r->npages) return 1;
+            e->pool[k] = (uint64_t)(uintptr_t)(r->code_pages + p->pool[k]);
+        } else {
+            if (!r->host || p->pool[k] >= r->size) return 1;
+            e->pool[k] = (uint64_t)(uintptr_t)(r->host + p->pool[k]);
+        }
+    }
+    memcpy(e->hot, p->hot, (size_t)p->nhot * 4);
+    memcpy(e->cold, p->cold, (size_t)p->pool_at * 4);
+    memcpy(e->rel, p->rel, (size_t)p->nrel * sizeof *e->rel);
+    e->nhot = p->nhot;
+    e->ncold = p->ncold;
+    e->pool_at = p->pool_at;
+    e->npool = p->npool;
+    e->nrel = p->nrel;
+    e->nsite = p->nsite;
+    e->flat = p->flat;
+    if (p->nsite) memcpy(e->site, p->site, (size_t)p->nsite * sizeof *e->site);
+    b->ninsns = ninsns;
+    return 0;
+}
+
+static int replay_fill(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail) {
+    HvTransCache *c = &m->trans_cache;
+    int idx = hv_trans_cache_find_key(c, b->va, b->pa, b->flags);
+    if (idx >= 0) {
+        const HvTransCacheEntry *entry = &c->entries[idx];
+        if (entry->plan_len && entry->ninsns && entry->ninsns <= avail &&
+            entry->ninsns <= HV_MAX_BLOCK_INSNS &&
+            hv_trans_cache_hash(code, (size_t)entry->ninsns * 4) == entry->hash) {
+            HvTransCachePlan p;
+            if (hv_trans_cache_plan(c, (size_t)idx, &p) == 0 && use_plan(m, b, &p, entry->ninsns) == 0) {
+                c->entries[idx].used = 1;
+                return 0;
+            }
+        }
+    }
+    HvTransCachePlan p;
+    uint32_t ninsns = 0;
+    if (hv_trans_cache_spill_replay(c, b->va, b->pa, b->flags, 0, code, avail, &p, &ninsns) == 0 &&
+        use_plan(m, b, &p, ninsns) == 0) {
+        c->spill_hits++;
+        if (m->stats_interval) m->stats.cache_spill++;
+        return 0;
+    }
+    return 1;
+}
+
+int hv_translate_replay(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail) {
+    HvTransCache *c = &m->trans_cache;
+    if (avail == 0 || ((!c->count || !c->arena) && !c->spill)) return 1;
+    pthread_mutex_lock(&c->lock);
+    int rc = replay_fill(m, b, code, avail);
+    pthread_mutex_unlock(&c->lock);
+    if (rc != 0) return 1;
+    Emit *e = &E;
+    for (uint32_t k = 0; k < e->nsite; k++) {
+        uint32_t slot = slot_take(m);
+        if (slot == ~0u) {
+            e->nsite = k;
+            hv_translate_discard_slots(m);
+            e->replaying = 0;
+            return 1;
+        }
+        e->site[k].slot = slot;
+        e->site[k].patched = 0;
+    }
+    e->replaying = 1;
     return 0;
 }
 

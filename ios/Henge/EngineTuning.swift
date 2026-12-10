@@ -55,6 +55,7 @@ enum EngineTuning {
 #endif
         if d.bool(forKey: pCoreQosKey) { env["HV_QOS"] = "ui" }
         let docs = documents ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        env["HV_TRANS_CACHE"] = docs.appendingPathComponent("tmp.cache").path
         // GPU command trace: on while Documents/trace-on exists (it is checked every frame, so it can be toggled live).
         env["HV_PVG_TRACE_FILE"] = docs.appendingPathComponent("trace-on").path
         let url = docs.appendingPathComponent("henge-env.txt")

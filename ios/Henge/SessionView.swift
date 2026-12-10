@@ -273,6 +273,7 @@ struct SessionView: View {
             henge_vm_absolute_cancel()
             VolumeClicks.shared.releaseButtons()
             if phase == .inactive { InstantResume.pause() }
+            if phase == .background { henge_vm_trans_cache_save() }
             if phase == .background && bootRAM > 0 { InstantResume.suspend(currentMac, ramMB: bootRAM, cpus: bootCPUs) }
         }
         .onChange(of: showDetails) { showing in

@@ -195,6 +195,10 @@ int henge_vm_save(const char *path, const char *ident, char *err, size_t errlen)
     return r;
 }
 
+void henge_vm_trans_cache_save(void) {
+    hv_vm_trans_cache_save();
+}
+
 int henge_vm_suspend(const char *path, const char *ident, char *err, size_t errlen) {
     if (henge_vm_pause(err, errlen) != 0) return -1;
     int r = henge_vm_save(path, ident, err, errlen);

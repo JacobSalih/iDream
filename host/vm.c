@@ -24,6 +24,8 @@
 #include "audio_mac.h"
 #include "dispatch.h"
 #include "dt_fixup.h"
+#include "legacy_vmm.h"
+#include "trans_cache.h"
 #include "net_slirp.h"
 #include "sysreg.h"
 
@@ -259,6 +261,64 @@ uint64_t hv_vm_gpu_frames(void) {
 
 static void start_refresh(void);
 static void stop_refresh(void);
+static void start_cache_saver(void);
+static void stop_cache_saver(void);
+
+static pthread_mutex_t cache_save_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t cache_thread;
+static int cache_started;
+static volatile int cache_stopped;
+static int cache_available;
+
+void hv_vm_trans_cache_save(void) {
+    if (!machine_created) return;
+    const char *path = hv_trans_cache_dump_env();
+    if (!path) return;
+    pthread_mutex_lock(&cache_save_mu);
+    if (cache_available) hv_machine_trans_cache_save(&m, path);
+    pthread_mutex_unlock(&cache_save_mu);
+}
+
+static pthread_mutex_t cache_wait_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cache_wait_cv = PTHREAD_COND_INITIALIZER;
+
+static void *cache_loop(void *unused) {
+    (void)unused;
+    const char *v = getenv("HV_TRANS_CACHE_SAVE_SEC");
+    int every = v ? atoi(v) : 300;
+    if (every <= 0) return NULL;
+    pthread_mutex_lock(&cache_wait_mu);
+    while (!cache_stopped) {
+        struct timespec due;
+        clock_gettime(CLOCK_REALTIME, &due);
+        due.tv_sec += every;
+        while (!cache_stopped && pthread_cond_timedwait(&cache_wait_cv, &cache_wait_mu, &due) != ETIMEDOUT) {}
+        if (cache_stopped) break;
+        pthread_mutex_unlock(&cache_wait_mu);
+        hv_vm_trans_cache_save();
+        pthread_mutex_lock(&cache_wait_mu);
+    }
+    pthread_mutex_unlock(&cache_wait_mu);
+    return NULL;
+}
+
+static void start_cache_saver(void) {
+    cache_stopped = 0;
+    pthread_mutex_lock(&cache_save_mu);
+    cache_available = m.trans_cache.recording;
+    pthread_mutex_unlock(&cache_save_mu);
+    cache_started = m.trans_cache.recording && pthread_create(&cache_thread, NULL, cache_loop, NULL) == 0;
+}
+
+static void stop_cache_saver(void) {
+    if (!cache_started) return;
+    pthread_mutex_lock(&cache_wait_mu);
+    cache_stopped = 1;
+    pthread_cond_signal(&cache_wait_cv);
+    pthread_mutex_unlock(&cache_wait_mu);
+    pthread_join(cache_thread, NULL);
+    cache_started = 0;
+}
 
 int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     if (machine_created) return fail(err, errlen, "The previous machine has not been released.");
@@ -311,6 +371,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
         return fail(err, errlen, "Cannot build the machine (not enough memory for the guest's RAM?).");
     if (hv_vmapple_load_rom(&board, c->rom) != 0) return fail(err, errlen, "Cannot read the ROM (AVPBooter.vmapple2.bin).");
     hv_vmapple_reset_cpu(&board);
+    hv_legacy_vmm_configure(&m);
     dt_fixup_on = !c->installer &&
                   hv_dt_fixup_start(board.ram, board.ram_size, VMAPPLE_MEM, c->product_name, c->model_id,
                                     c->serial, c->mlb);
@@ -332,6 +393,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     os_unfair_lock_unlock(&display_lock);
     atomic_store(&input_stopping, 0);
     start_refresh();
+    start_cache_saver();
     return 0;
 }
 
@@ -356,6 +418,10 @@ void hv_vm_destroy(void) {
         hv_dt_fixup_stop();
         dt_fixup_on = 0;
     }
+    pthread_mutex_lock(&cache_save_mu);
+    cache_available = 0;
+    pthread_mutex_unlock(&cache_save_mu);
+    stop_cache_saver();
     hv_vmapple_destroy(&board);
     hv_disk_close(&disk);
     hv_disk_close(&aux);

@@ -46,6 +46,8 @@ extern void (*hv_prof_register)(void); /* debugging: each thread that will run g
 void hv_vm_set_display_layer(void *layer);
 uint64_t hv_vm_gpu_frames(void);
 int hv_vm_ncpus(void);
+/* Persist the translation cache independently of InstantResume snapshots. */
+void hv_vm_trans_cache_save(void);
 
 /* The boot framebuffer iBoot hands the kernel (XNU's boot_args video info):
    the Apple logo and progress bar while booting or installing, before a GPU

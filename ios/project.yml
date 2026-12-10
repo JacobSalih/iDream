@@ -123,6 +123,7 @@ targets:
         script: |
           set -e
           cd "$SRCROOT/.."
+          # core/trans_cache.c and host/legacy_vmm*.c are compiled into libhengevm.a by make ios-lib.
           make ios-lib build/henge-agent.gz build/tl-samples.dmg
           ./tools/build_ios_restore.sh
         basedOnDependencyAnalysis: false

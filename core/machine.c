@@ -10,6 +10,8 @@
 
 #include "mmu.h"
 #include "sysreg.h"
+#include "trans_cache.h"
+#include "translate.h"
 
 extern void hv_exit(void);
 extern void hv_helper_entry(void);
@@ -55,6 +57,7 @@ int hv_knob_set(HvMachine *m, const char *name, int value) {
 }
 
 int hv_machine_init(HvMachine *m, size_t jit_bytes) {
+    knobs_init();
     memset(m, 0, sizeof *m);
     if (hv_jit_region_open(&m->jit, jit_bytes) != 0) return -1;
     return init_rest(m);
@@ -167,6 +170,58 @@ static int init_rest(HvMachine *m) {
             p->stash[k].slot = calloc(HV_STASH_CAP, sizeof *p->stash[k].slot);
             p->stash[k].ent = calloc(HV_STASH_CAP, sizeof *p->stash[k].ent);
             if (!p->stash[k].slot || !p->stash[k].ent) return -1;
+        }
+    }
+    {
+        size_t mb = 24;
+        const char *v = getenv("HV_TRANS_CACHE_MB");
+        if (v && atoi(v) >= 4) mb = (size_t)atoi(v) > 256 ? 256 : (size_t)atoi(v);
+        if (hv_trans_cache_init(&m->trans_cache, 1u << 16, mb << 20) != 0) return -1;
+    }
+    {
+        struct {
+            int32_t slow_mem, chain, stopping, max_insns, block_bytes, compact_jit_metadata, max_cpus;
+        } shape = {
+            m->slow_mem || getenv("HV_SLOW_MEM") != NULL,
+            m->chain,
+            m->stop_pc != ~0ull || m->stop_pc2 != ~0ull,
+            HV_MAX_BLOCK_INSNS,
+            (int32_t)sizeof(HvBlock),
+            m->compact_jit_metadata,
+            HV_MAX_CPUS,
+        };
+        m->trans_cache.fingerprint = hv_trans_cache_fingerprint(hv_knob, HV_K_COUNT, &shape, sizeof shape);
+        const char *stamp = hv_translate_emitter_stamp();
+        m->trans_cache.fingerprint = hv_trans_cache_hash(stamp, strlen(stamp)) ^
+                                     (m->trans_cache.fingerprint * UINT64_C(0x100000001b3));
+        m->trans_cache.recording = hv_trans_cache_dump_env() != NULL;
+        const char *load_path = hv_trans_cache_load_env();
+        if (load_path) {
+            int present = 0;
+            FILE *probe = fopen(load_path, "rb");
+            if (probe) {
+                present = 1;
+                fclose(probe);
+            }
+            if (hv_trans_cache_load(&m->trans_cache, load_path) == 0)
+                fprintf(stderr, "hengevm: trans cache: %zu plans (%.1f MB) from %s\n", m->trans_cache.count,
+                        (double)m->trans_cache.arena_len / (1024.0 * 1024.0), load_path);
+            else if (!present)
+                fprintf(stderr, "hengevm: trans cache: no file at %s yet; translating everything once\n", load_path);
+            else
+                fprintf(stderr, "hengevm: trans cache: %s is not one of this build's; translating everything\n", load_path);
+        }
+        if (m->trans_cache.recording) {
+            size_t spill_mb = 256;
+            const char *v = getenv("HV_TRANS_CACHE_SPILL_MB");
+            if (v) {
+                int n = atoi(v);
+                spill_mb = n <= 0 ? 0 : (size_t)n > 4096 ? 4096 : (size_t)n;
+            }
+            const char *spill_path = hv_trans_cache_dump_env();
+            if (spill_mb >= 8 && hv_trans_cache_spill(&m->trans_cache, spill_path, spill_mb) == 0)
+                fprintf(stderr, "hengevm: trans cache: keeping what it drops in %s.spill (%zu MB)\n",
+                        spill_path, spill_mb);
         }
     }
     return 0;
@@ -465,7 +520,20 @@ void hv_machine_free(HvMachine *m) {
         pthread_mutex_destroy(&m->stw_mu);
         pthread_cond_destroy(&m->stw_cv);
     }
+    hv_machine_trans_cache_save(m, hv_trans_cache_dump_env());
+    hv_trans_cache_free(&m->trans_cache);
     memset(m, 0, sizeof *m);
+}
+
+int hv_machine_trans_cache_save(HvMachine *m, const char *path) {
+    if (!m || !path || !*path || !m->trans_cache.recording) return -1;
+    if (hv_trans_cache_dump(&m->trans_cache, path) != 0) {
+        fprintf(stderr, "hengevm: trans cache: could not write %s\n", path);
+        return -1;
+    }
+    fprintf(stderr, "hengevm: trans cache: wrote %zu plans (%.1f MB) to %s\n", m->trans_cache.count,
+            (double)m->trans_cache.arena_len / (1024.0 * 1024.0), path);
+    return 0;
 }
 
 void hv_reset_block_chunks(HvMachine *m) {

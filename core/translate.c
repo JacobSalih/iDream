@@ -1570,8 +1570,8 @@ static int is_fp_insn(uint32_t insn) {
 
 /* Returns 1 if the instruction ends the block. */
 static int translate_one(Emit *e, uint32_t insn, uint64_t pc) {
-    if (insn == 0x1a9f07e8 && (e->flags & HV_BLOCK_EL1) && e->cpu &&
-        e->m->compat_match && e->m->compat_match(e->cpu, pc)) {
+        if (insn == 0x1a9f07e8 && (e->flags & HV_BLOCK_EL1) && e->m->cpus[0] &&
+        e->m->compat_match && e->m->compat_match(e->m->cpus[0], pc)) {
         put_helper(e, pc, insn, HV_OP_COMPAT);
         return 0;
     }

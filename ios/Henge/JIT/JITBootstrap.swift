@@ -406,10 +406,10 @@ enum JITBootstrap {
     /// This backgrounds Henge — iOS switches to StikDebug, which attaches over the
     /// debugserver protocol, runs the script, and relaunches us. Everything after
     /// this point happens in a *new* foreground pass of the app.
-    @Actor
+    @MainActor
     static func requestTrollStoreAttach() -> Bool {
         HengeLog.log("jit", "requestTrollStoreAttach() -- handing off to TrollStore")
-        guard let bundleID = Bundle..bundleIdentifier else { return false }
+        guard let bundleID = Bundle.main.bundleIdentifier else { return false }
         
         let url = "apple-magnifier://enable-jit?bundle-id=\(bundleID)"
         guard isTrollStoreInstalled, let launchURL = URL(string: url) else {

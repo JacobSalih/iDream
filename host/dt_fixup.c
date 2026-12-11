@@ -187,6 +187,29 @@ static int identity_prop(const char *name, uint8_t *data, uint32_t len, uint32_t
    "compatible" array (driver matching) alone. Returns bytes consumed, 0 on error.
    apply=0 only measures the node: the same walk checks a candidate root before
    anything is written to it. */
+static int replace_compatible(uint8_t *data, uint32_t len, const char *model) {
+    static const char stock_prefix[] = "VMA2MACOSAP\0VirtualMac2,1";
+    const uint32_t stock_len = sizeof stock_prefix;
+    if (len < stock_len || memcmp(data, stock_prefix, stock_len) != 0) return 0;
+    const char *board = "J714sAP";
+    if (model && !strcmp(model, "Mac17,3")) board = "J713sAP";
+    else if (model && !strcmp(model, "Mac17,4")) board = "J715sAP";
+    else if (model && !strcmp(model, "Mac17,5")) board = "J714cAP";
+    else if (model && !strcmp(model, "Mac13,1")) board = "J375cAP";
+    else if (model && !strcmp(model, "Macmini9,1")) board = "J274AP";
+    else if (model && !strcmp(model, "iMac21,1")) board = "J456AP";
+    const char *m = (model && *model) ? model : "Mac17,13";
+    uint32_t blen = (uint32_t)strlen(board) + 1;
+    uint32_t mlen = (uint32_t)strlen(m) + 1;
+    if (blen + mlen > stock_len) return 0;
+    uint32_t tail_len = len - stock_len;
+    memmove(data + blen + mlen, data + stock_len, tail_len);
+    memcpy(data, board, blen);
+    memcpy(data + blen, m, mlen);
+    memset(data + blen + mlen + tail_len, 0, stock_len - (blen + mlen));
+    return 1;
+}
+
 static uint64_t adt_walk(uint8_t *p, uint64_t avail, int depth, int *changed, int apply) {
     if (depth > 64 || avail < 8) return 0;
     uint32_t nprop = le32(p), nchild = le32(p + 4);
@@ -206,6 +229,8 @@ static uint64_t adt_walk(uint8_t *p, uint64_t avail, int depth, int *changed, in
             if (want_model[0] && (!strcmp(name, "model") || !strcmp(name, "target-type")))
                 *changed += patch_real ? replace_identity(p + off, size, name, want_model, &taken, 0)
                                        : replace(p + off, size, STOCK_MODEL, want_model);
+            else if (depth == 0 && want_model[0] && !strcmp(name, "compatible"))
+                *changed += replace_compatible(p + off, size, want_model);
             else if (want_name[0] && !strcmp(name, "product-name"))
                 *changed += patch_real ? replace_identity(p + off, size, name, want_name, &taken, 0)
                                        : replace(p + off, size, STOCK_NAME, want_name);

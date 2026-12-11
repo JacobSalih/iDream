@@ -123,6 +123,7 @@ final class JITCoordinator: ObservableObject {
         guard method == .automatic else { return method }
         if JITBootstrap.isTrollStoreInstalled { return .trollStore }
         if JITBootstrap.isJailbroken { return .jailbreak }
+        if JITBootstrap.isLiveContainer { return .stikDebug }
         if hasPairing && HengeBuiltInJIT.isAvailable { return .builtIn }
         if JITBootstrap.isStikDebugInstalled { return .stikDebug }
         return .builtIn

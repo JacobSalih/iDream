@@ -46,9 +46,9 @@ When a full desktop workspace is needed, iDream also includes computer-free macO
 | :---: | :---: |
 | ![JIT & Trackpad](Screenshots/IMG_0945.png) | ![Engine Tuning](Screenshots/IMG_0946.png) |
 
-| Standalone Mac App Mode (Experimental) | |
+| Standalone Mac App Mode (Experimental) | Apple Account (iCloud) & Family Sharing |
 | :---: | :---: |
-| ![Standalone Mac App](Screenshots/IMG_0947.png) | |
+| ![Standalone Mac App](Screenshots/IMG_0947.png) | ![Apple Account & Family Sharing](Screenshots/IMG_1003.png) |
 
 ---
 
@@ -205,7 +205,6 @@ HENGE_IPA_OUT=./iDream.ipa ios/scripts/package_ipa.sh
 
 ## Known Limitations
 
-- Signing into an Apple Account inside virtualized macOS fails with an authentication error.
 - After shutting down or restarting a virtual Mac, completely swipe-close iDream from the iOS App Switcher before booting another VM so iOS can reserve a fresh single-session JIT memory region.
 - iPadOS intercepts certain system-wide keyboard shortcuts (such as `⌘ + Tab`).
 - Due to dynamic binary translation overhead, performance is lower than native Apple Silicon hardware.

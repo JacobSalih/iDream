@@ -118,6 +118,7 @@ enum JITBootstrap {
             HengeLog.log("jit", "no debugger attached yet; not prewarming")
             return false
         }
+        if isDebuggerAttached { debuggedPrewarmTried = true }
         if !isDebuggerAttached { selfGrantTried = true }
         // Before iOS 26, unless StikDebug's script is what attached, no brk: TrollStore's enable-jit (and its Open with JIT)
         // attaches for 100 ms and services nothing, and a brk in that window stops Henge for good (TrollStore then says
@@ -190,6 +191,29 @@ enum JITBootstrap {
 
     /// The one try at making the region without a debugger has been made (it is not repeated: the answer will not change).
     nonisolated(unsafe) static private var selfGrantTried = false
+    nonisolated(unsafe) static private var debuggedPrewarmTried = false
+
+    static var isLiveContainer: Bool {
+        getenv("LC_HOME_PATH") != nil
+    }
+
+    static var hostBundleIdentifier: String? {
+        if isLiveContainer, let execPath = CommandLine.arguments.first {
+            let infoURL = URL(fileURLWithPath: execPath)
+                .deletingLastPathComponent()
+                .appendingPathComponent("Info.plist")
+            if let dict = NSDictionary(contentsOf: infoURL),
+               let hostID = dict["CFBundleIdentifier"] as? String,
+               !hostID.isEmpty {
+                return hostID
+            }
+        }
+        return Bundle.main.bundleIdentifier
+    }
+
+    static func resetDebuggedPrewarmAttempt() {
+        debuggedPrewarmTried = false
+    }
 
     /// Whether Henge has JIT now: a debugger marked it, or the region is already held. Before iOS 26 this tries, once, to make
     /// the region itself, which is all TrollStore and jailbroken devices need. Cheap after the first call, and logs nothing.
@@ -198,7 +222,11 @@ enum JITBootstrap {
         // On a TXM device the debugger must also answer the brk that claims the region. CS_DEBUGGED alone is what opening
         // Henge from StikDebug's app list gives (no Henge script) or LiveContainer, and an install then stops at
         // "Henge has no JIT region" (#23).
-        if debuggedFlag { return !deviceEnforcesTXM }
+        if debuggedFlag {
+            if !deviceEnforcesTXM { return true }
+            guard !debuggedPrewarmTried else { return false }
+            return prewarm()
+        }
         guard canGrantOwnJIT, !selfGrantTried else { return false }
         return prewarm()
     }
@@ -378,10 +406,10 @@ enum JITBootstrap {
     /// This backgrounds Henge — iOS switches to StikDebug, which attaches over the
     /// debugserver protocol, runs the script, and relaunches us. Everything after
     /// this point happens in a *new* foreground pass of the app.
-    @MainActor
+    @Actor
     static func requestTrollStoreAttach() -> Bool {
         HengeLog.log("jit", "requestTrollStoreAttach() -- handing off to TrollStore")
-        guard let bundleID = Bundle.main.bundleIdentifier else { return false }
+        guard let bundleID = Bundle..bundleIdentifier else { return false }
         
         let url = "apple-magnifier://enable-jit?bundle-id=\(bundleID)"
         guard isTrollStoreInstalled, let launchURL = URL(string: url) else {
@@ -398,7 +426,7 @@ enum JITBootstrap {
     static func requestAttach() -> Bool {
         HengeLog.log("jit", "requestAttach() -- handing off to StikDebug")
 
-        guard let bundleID = Bundle.main.bundleIdentifier else {
+        guard let bundleID = hostBundleIdentifier else {
             HengeLog.log("jit", "FAIL: no bundle identifier")
             return false
         }

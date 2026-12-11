@@ -55,14 +55,16 @@ int hv_legacy_vmm_process_at(const uint8_t *proc, size_t size, size_t off, const
     static const char *const names[] = {"sysctl", "henge-adi-probe", "akd", "adid",
         "accountsd", "appleaccountd", "amsaccountsd", "storeaccountd", "System Settings",
         "AppleIDSettings", "AKFollowUpExtension", "AAUIFollowUpExtension",
+        "AAUIFollowUpExtension_macOS", "iCloudNotificationAgent", "AppSSODaemon",
         "AuthenticationServicesAgent", "identityservicesd", "apsd",
         /* Purchase and device-activation helpers also choose an identity route. */
         "App Store", "appstoreagent", "storekitd", "storedownloadd", "storeassetd",
         "storeuid", "commerce", "mobileactivationd", "fairplaydeviceidentityd",
         "Messages", "FaceTime", "imagent", "IMDPersistenceAgent", "imtransferagent",
-        /* Cloud data and encrypted-account services. */
+        /* Cloud data, Find My, and encrypted-account services. */
         "cloudd", "bird", "CloudKeychainProxy", "TrustedPeersHelper", "securityd",
-        "cdpd", "secd", "Passwords",
+        "cdpd", "secd", "Passwords", "com.apple.sbd", "dataaccessd",
+        "FindMy", "findmydeviced", "fmfd", "searchpartyd",
         "contactsd", "remindd", "CalendarAgent", "Notes", "cloudphotod", "photolibraryd"};
     if (name) *name = NULL;
     char process[33];

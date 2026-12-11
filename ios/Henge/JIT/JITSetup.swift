@@ -277,10 +277,13 @@ final class JITCoordinator: ObservableObject {
         busy = true
         status = "Waiting for StikDebug to attach…"
         log("waiting for StikDebug's attach")
+        JITBootstrap.resetDebuggedPrewarmAttempt()
         _ = Self.waitForDebugger(timeout: 60) { [weak self] attached in
             guard let self else { return }
             busy = false
             if attached {
+                JITBootstrap.resetDebuggedPrewarmAttempt()
+                _ = JITBootstrap.prewarm()
                 status = "JIT is enabled."
                 error = nil
                 attachGeneration += 1

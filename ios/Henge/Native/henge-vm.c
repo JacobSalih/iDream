@@ -19,6 +19,8 @@
 #include "vm.h"
 #include "install.h"
 #include "snapshot.h"
+#include "audio_mac.h"
+#include "xhci.h"
 
 #include <fcntl.h>
 #include <errno.h>
@@ -444,7 +446,8 @@ void henge_vm_set_camera_callback(henge_cam_state_cb cb) {
 }
 int henge_vm_camera_push(const uint8_t *jpeg, uint32_t len) {
     pthread_rwlock_rdlock(&api_lock);
-    int r = (state == 1 && board.usb) ? hv_xhci_camera_push(board.usb, jpeg, len) : 0;
+    HvVmapple *b = (state == 1) ? hv_vm_board() : NULL;
+    int r = (b && b->usb) ? hv_xhci_camera_push(b->usb, jpeg, len) : 0;
     pthread_rwlock_unlock(&api_lock);
     return r;
 }

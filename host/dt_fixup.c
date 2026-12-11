@@ -188,6 +188,29 @@ static int identity_prop(const char *name, uint8_t *data, uint32_t len, uint32_t
     return 0;
 }
 
+static const char *board_for_model(const char *model, char *board_up, size_t up_sz, char *board_lo, size_t lo_sz) {
+    const char *board = "J714sAP";
+    if (model && !strcmp(model, "Mac17,3")) board = "J713sAP";
+    else if (model && !strcmp(model, "Mac17,4")) board = "J715sAP";
+    else if (model && !strcmp(model, "Mac17,5")) board = "J714cAP";
+    else if (model && !strcmp(model, "Mac13,1")) board = "J375cAP";
+    else if (model && !strcmp(model, "Macmini9,1")) board = "J274AP";
+    else if (model && !strcmp(model, "iMac21,1")) board = "J456AP";
+    if (board_up && up_sz) {
+        size_t i = 0;
+        for (; board[i] && i + 1 < up_sz; i++)
+            board_up[i] = (board[i] >= 'a' && board[i] <= 'z') ? (char)(board[i] - 32) : board[i];
+        board_up[i] = 0;
+    }
+    if (board_lo && lo_sz) {
+        size_t i = 0;
+        for (; board[i] && i + 1 < lo_sz; i++)
+            board_lo[i] = (board[i] >= 'A' && board[i] <= 'Z') ? (char)(board[i] + 32) : board[i];
+        board_lo[i] = 0;
+    }
+    return board;
+}
+
 /* Apple's ADT (m1n1 proxyclient/m1n1/adt.py): no magic. A node is {u32 prop_count,
    u32 child_count, prop_count properties, child_count child nodes}; a property is
    {char name[32], u32 size, u8 value[size & 0x7fffffff]}, each property 4-aligned.
@@ -199,13 +222,7 @@ static int replace_compatible(uint8_t *data, uint32_t len, const char *model) {
     static const char stock_prefix[] = "VMA2MACOSAP\0VirtualMac2,1";
     const uint32_t stock_len = sizeof stock_prefix;
     if (len < stock_len || memcmp(data, stock_prefix, stock_len) != 0) return 0;
-    const char *board = "J714sAP";
-    if (model && !strcmp(model, "Mac17,3")) board = "J713sAP";
-    else if (model && !strcmp(model, "Mac17,4")) board = "J715sAP";
-    else if (model && !strcmp(model, "Mac17,5")) board = "J714cAP";
-    else if (model && !strcmp(model, "Mac13,1")) board = "J375cAP";
-    else if (model && !strcmp(model, "Macmini9,1")) board = "J274AP";
-    else if (model && !strcmp(model, "iMac21,1")) board = "J456AP";
+    const char *board = board_for_model(model, NULL, 0, NULL, 0);
     const char *m = (model && *model) ? model : "Mac17,13";
     uint32_t blen = (uint32_t)strlen(board) + 1;
     uint32_t mlen = (uint32_t)strlen(m) + 1;
@@ -231,12 +248,22 @@ static uint64_t adt_walk(uint8_t *p, uint64_t avail, int depth, int *changed, in
         if (size > avail - off) return 0;
         uint32_t taken = size;
         if (apply && memchr(name, 0, 32)) {
-            /* target-type is the model identifier macOS 27's System Information shows
-               ("Model Identifier"), beside the root model that hw.model reads. Both are
-               this machine's model, so both follow the choice. */
-            if (want_model[0] && (!strcmp(name, "target-type") || (depth == 0 && !strcmp(name, "model"))))
+            char board_up[16], board_lo[16];
+            board_for_model(want_model, board_up, sizeof board_up, board_lo, sizeof board_lo);
+            /* target-type and /chosen product-type properties hold the model identifier
+               macOS 27's System Information and auth daemons read ("Model Identifier"). */
+            if (want_model[0] && (!strcmp(name, "target-type") || (depth == 0 && !strcmp(name, "model")) ||
+                                  !strcmp(name, "prtp") || !strcmp(name, "fdr-product-type") ||
+                                  !strcmp(name, "sub-product-type")))
                 *changed += patch_real ? replace_identity(p + off, size, name, want_model, &taken, 0)
                                        : replace(p + off, size, STOCK_MODEL, want_model);
+            else if (want_model[0] && (!strcmp(name, "target-sub-type") || !strcmp(name, "tagt") ||
+                                       !strcmp(name, "unique-model")))
+                *changed += patch_real ? replace_identity(p + off, size, name, board_up, &taken, 0)
+                                       : replace(p + off, size, "VMA2MACOSAP", board_up);
+            else if (want_model[0] && !strcmp(name, "tatp"))
+                *changed += patch_real ? replace_identity(p + off, size, name, board_lo, &taken, 0)
+                                       : replace(p + off, size, "vma2macos", board_lo);
             else if (depth == 0 && want_model[0] && !strcmp(name, "compatible"))
                 *changed += replace_compatible(p + off, size, want_model);
             else if (want_name[0] && !strcmp(name, "product-name"))
@@ -416,7 +443,9 @@ int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
         p += (len + 3) & ~3u;
         if (p > stop) break;
         const char *pname = (const char *)(strings + nameoff);
-        if (want_model[0] && (!strcmp(pname, "target-type") || (depth == 1 && !strcmp(pname, "model")))) {
+        if (want_model[0] && (!strcmp(pname, "target-type") || (depth == 1 && !strcmp(pname, "model")) ||
+                              !strcmp(pname, "prtp") || !strcmp(pname, "fdr-product-type") ||
+                              !strcmp(pname, "sub-product-type"))) {
             int r = patch_real ? replace_identity(data, len, pname, want_model, NULL, 0)
                                : replace(data, len, STOCK_MODEL, want_model);
             if (r) changed += r;

@@ -72,11 +72,42 @@ static void stop(void *opaque) {
     unit_running = 0;
 }
 
+
+static HvVirtioSnd *attached_snd;
+static hv_audio_mic_start_cb mic_start_cb;
+static hv_audio_mic_stop_cb mic_stop_cb;
+
+static int rx_start(void *opaque, unsigned channels, unsigned format, unsigned rate_hz) {
+    (void)opaque;
+    hv_audio_mic_start_cb cb = __atomic_load_n(&mic_start_cb, __ATOMIC_ACQUIRE);
+    return cb ? cb(channels, format, rate_hz) : -1;
+}
+
+static void rx_stop(void *opaque) {
+    (void)opaque;
+    hv_audio_mic_stop_cb cb = __atomic_load_n(&mic_stop_cb, __ATOMIC_ACQUIRE);
+    if (cb) cb();
+}
+
+void hv_audio_set_mic_callbacks(hv_audio_mic_start_cb start_cb, hv_audio_mic_stop_cb stop_cb) {
+    __atomic_store_n(&mic_start_cb, start_cb, __ATOMIC_RELEASE);
+    __atomic_store_n(&mic_stop_cb, stop_cb, __ATOMIC_RELEASE);
+}
+
+uint32_t hv_audio_push_mic(const void *pcm, uint32_t len) {
+    HvVirtioSnd *d = __atomic_load_n(&attached_snd, __ATOMIC_ACQUIRE);
+    return d ? hv_virtio_snd_push(d, pcm, len) : 0;
+}
+
 void hv_audio_attach(HvVirtioSnd *d) {
+    __atomic_store_n(&attached_snd, d, __ATOMIC_RELEASE);
     d->backend = (HvVirtioSndBackend){start, stop, d};
+    d->rx_backend = (HvVirtioSndBackend){rx_start, rx_stop, d};
 }
 
 void hv_audio_detach(void) {
+    __atomic_store_n(&attached_snd, NULL, __ATOMIC_RELEASE);
+    rx_stop(NULL);
     if (unit) {
         AudioOutputUnitStop(unit);
         AudioUnitUninitialize(unit);

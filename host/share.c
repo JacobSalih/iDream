@@ -15,6 +15,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <math.h>
 #include <pthread.h>
 #include <removefile.h>
 #include <stdint.h>
@@ -68,6 +69,29 @@ long hv_share_agent_seen(void) {
     long ago = agent_seen ? (long)(time(NULL) - agent_seen) : -1;
     pthread_mutex_unlock(&clip_mu);
     return ago;
+}
+
+/* ---- the location ---- */
+
+static pthread_mutex_t loc_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t loc_cond = PTHREAD_COND_INITIALIZER;
+static double loc_lat, loc_lon, loc_alt, loc_acc, loc_ts;
+static unsigned long loc_seq;
+static int loc_valid;
+
+void hv_share_set_location(double lat, double lon, double alt, double acc, double ts) {
+    if (!isfinite(lat) || !isfinite(lon) || !isfinite(alt) || !isfinite(acc) || !isfinite(ts)) return;
+    if (lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0 || acc < 0.0) return;
+    pthread_mutex_lock(&loc_mu);
+    loc_lat = lat;
+    loc_lon = lon;
+    loc_alt = alt;
+    loc_acc = acc;
+    loc_ts = ts;
+    loc_valid = 1;
+    loc_seq++;
+    pthread_cond_broadcast(&loc_cond);
+    pthread_mutex_unlock(&loc_mu);
 }
 
 /* ---- connections ---- */
@@ -707,6 +731,34 @@ static int clipboard_put(Conn *c, Request *r) {
     return respond_empty(c, r, 204, "No Content");
 }
 
+static int location_get(Conn *c, Request *r) {
+    if (body_discard(c, r) != 0) return -1;
+    unsigned long since = 0;
+    const char *q = strstr(r->query, "since=");
+    if (q) since = strtoul(q + 6, NULL, 10);
+    struct timespec until;
+    struct timeval now;
+    gettimeofday(&now, NULL);
+    until.tv_sec = now.tv_sec + 25;
+    until.tv_nsec = now.tv_usec * 1000;
+    pthread_mutex_lock(&loc_mu);
+    while ((!loc_valid || loc_seq <= since) && pthread_cond_timedwait(&loc_cond, &loc_mu, &until) != ETIMEDOUT) {}
+    unsigned long seq = loc_seq;
+    int has_new = (loc_valid && seq > since);
+    char payload[256];
+    int plen = 0;
+    if (has_new) {
+        plen = snprintf(payload, sizeof payload,
+                        "{\"latitude\":%.8f,\"longitude\":%.8f,\"altitude\":%.2f,\"horizontalAccuracy\":%.2f,\"timestamp\":%.3f}",
+                        loc_lat, loc_lon, loc_alt, loc_acc, loc_ts);
+    }
+    pthread_mutex_unlock(&loc_mu);
+    char headers[96];
+    snprintf(headers, sizeof headers, "Content-Type: application/json\r\nX-Henge-Seq: %lu\r\n", seq);
+    if (has_new && plen > 0) return respond(c, r, 200, "OK", headers, payload, (size_t)plen);
+    return respond(c, r, 204, "No Content", headers, NULL, 0);
+}
+
 static int serve_henge(Conn *c, Request *r) {
     const char *what = r->path + strlen("/.henge/");
     if (!strcmp(what, "install") && !strcmp(r->method, "GET")) {
@@ -721,6 +773,7 @@ static int serve_henge(Conn *c, Request *r) {
     if (!strcmp(what, "agent") && !strcmp(r->method, "GET")) return serve_agent(c, r);
     if (!strcmp(what, "clipboard") && !strcmp(r->method, "GET")) return clipboard_get(c, r);
     if (!strcmp(what, "clipboard") && !strcmp(r->method, "PUT")) return clipboard_put(c, r);
+    if (!strcmp(what, "location") && !strcmp(r->method, "GET")) return location_get(c, r);
     if (body_discard(c, r) != 0) return -1;
     return respond_empty(c, r, 404, "Not Found");
 }

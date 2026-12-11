@@ -432,6 +432,33 @@ void henge_vm_share(const char *folder, const char *socket_path, const char *age
 void henge_share_set_clipboard(const char *text) { hv_share_set_clipboard(text); }
 char *henge_share_take_clipboard(void) { return hv_share_take_clipboard(); }
 long henge_share_agent_seen(void) { return hv_share_agent_seen(); }
+void henge_vm_set_location(double lat, double lon, double alt, double acc, double ts) { hv_share_set_location(lat, lon, alt, acc, ts); }
+void henge_vm_set_mdns_handler(henge_mdns_tx_cb cb) {
+    hv_net_set_mdns_handler(cb);
+}
+void henge_vm_set_mic_callbacks(henge_mic_start_cb start_cb, henge_mic_stop_cb stop_cb) {
+    hv_audio_set_mic_callbacks(start_cb, stop_cb);
+}
+void henge_vm_set_camera_callback(henge_cam_state_cb cb) {
+    hv_xhci_set_cam_callback(cb);
+}
+int henge_vm_camera_push(const uint8_t *jpeg, uint32_t len) {
+    pthread_rwlock_rdlock(&api_lock);
+    int r = (state == 1 && board.usb) ? hv_xhci_camera_push(board.usb, jpeg, len) : 0;
+    pthread_rwlock_unlock(&api_lock);
+    return r;
+}
+
+uint32_t henge_vm_mic_push(const void *pcm, uint32_t len) {
+    return hv_audio_push_mic(pcm, len);
+}
+
+void henge_vm_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t src_ip_be, uint16_t src_port) {
+    pthread_rwlock_rdlock(&api_lock);
+    if (state == 1) hv_net_inject_mdns_ipv4(payload, len, src_ip_be, src_port);
+    pthread_rwlock_unlock(&api_lock);
+}
+
 
 void henge_vm_set_display(uint32_t width, uint32_t height) { hv_pvg_lite_set_mode(width, height); }
 void henge_vm_set_display_mm(uint32_t width_mm, uint32_t height_mm) { hv_pvg_lite_set_size_mm(width_mm, height_mm); }

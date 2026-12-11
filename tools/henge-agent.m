@@ -1,8 +1,11 @@
-// Runs inside macOS on a Henge virtual Mac, as a LaunchAgent. It keeps the clipboard in step with the device,
-// and keeps the shared folder mounted. It talks to host/share.c at 10.0.2.4, which only exists inside Henge.
+// Runs inside macOS on a Henge virtual Mac, as a LaunchAgent. It keeps the clipboard and GPS location
+// in step with the device, and keeps the shared folder mounted.
 #import <AppKit/AppKit.h>
+#import <CoreLocation/CoreLocation.h>
 #include <arpa/inet.h>
+#include <dlfcn.h>
 #include <netinet/in.h>
+#include <objc/message.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -20,7 +23,6 @@ static int send_all(int fd, const void *p, size_t n) {
     return 0;
 }
 
-// One request on its own connection. A plain socket: the server is ours, and URLSession refuses plain HTTP.
 static NSData *request(NSString *method, NSString *path, NSData *body, int *status, unsigned long *seq) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return nil;
@@ -61,7 +63,6 @@ static NSData *request(NSString *method, NSString *path, NSData *body, int *stat
 
 static NSInteger lastChange;
 
-// The device's clipboard, as it changes. The server holds each request until there is something new.
 static void followDevice(void) {
     unsigned long seq = 0;
     for (BOOL first = YES;; first = NO) {
@@ -73,7 +74,7 @@ static void followDevice(void) {
             continue;
         }
         BOOL news = !first && status == 200 && now != seq;
-        seq = now; // what the device had before this helper started isn't news
+        seq = now;
         if (!news) continue;
         NSString *text = [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding];
         if (!text) continue;
@@ -86,7 +87,62 @@ static void followDevice(void) {
     }
 }
 
-// The Mac's clipboard goes to the device, unless the app that copied it marked it as secret.
+static void applySimulatedLocation(double lat, double lon, double alt, double acc, double ts) {
+    static id sim = nil;
+    static Class clLocClass = Nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dlopen("/System/Library/Frameworks/CoreLocation.framework/CoreLocation", RTLD_LAZY);
+        clLocClass = NSClassFromString(@"CLLocation");
+        Class simClass = NSClassFromString(@"CLSimulationManager");
+        if (simClass) {
+            sim = ((id (*)(id, SEL))objc_msgSend)((id)simClass, sel_registerName("alloc"));
+            sim = ((id (*)(id, SEL))objc_msgSend)(sim, sel_registerName("init"));
+        }
+    });
+    if (!sim || !clLocClass) return;
+    NSDate *date = ts > 0 ? [NSDate dateWithTimeIntervalSince1970:ts] : [NSDate date];
+    CLLocationCoordinate2D coord = CLLocationCoordinate2DMake(lat, lon);
+    id loc = ((id (*)(id, SEL))objc_msgSend)((id)clLocClass, sel_registerName("alloc"));
+    loc = ((id (*)(id, SEL, CLLocationCoordinate2D, CLLocationDistance, CLLocationAccuracy, CLLocationAccuracy, NSDate *))objc_msgSend)(
+        loc,
+        sel_registerName("initWithCoordinate:altitude:horizontalAccuracy:verticalAccuracy:timestamp:"),
+        coord, alt, acc > 0 ? acc : 5.0, 10.0, date);
+    if (!loc) return;
+    ((void (*)(id, SEL))objc_msgSend)(sim, sel_registerName("stopLocationSimulation"));
+    ((void (*)(id, SEL))objc_msgSend)(sim, sel_registerName("clearSimulatedLocations"));
+    ((void (*)(id, SEL, id))objc_msgSend)(sim, sel_registerName("appendSimulatedLocation:"), loc);
+    ((void (*)(id, SEL))objc_msgSend)(sim, sel_registerName("flush"));
+    ((void (*)(id, SEL))objc_msgSend)(sim, sel_registerName("startLocationSimulation"));
+}
+
+static void followLocation(void) {
+    unsigned long seq = 0;
+    for (;;) {
+        int status = 0;
+        unsigned long now = seq;
+        NSData *body = request(@"GET", [NSString stringWithFormat:@"/.henge/location?since=%lu", seq], nil, &status, &now);
+        if (!body) {
+            sleep(5);
+            continue;
+        }
+        if (status == 200 && now > seq && body.length > 0) {
+            seq = now;
+            NSDictionary *dict = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
+            if ([dict isKindOfClass:[NSDictionary class]]) {
+                double lat = [dict[@"latitude"] doubleValue];
+                double lon = [dict[@"longitude"] doubleValue];
+                double alt = [dict[@"altitude"] doubleValue];
+                double acc = [dict[@"horizontalAccuracy"] doubleValue];
+                double ts = [dict[@"timestamp"] doubleValue];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    applySimulatedLocation(lat, lon, alt, acc, ts);
+                });
+            }
+        }
+    }
+}
+
 static void checkClipboard(void) {
     NSPasteboard *board = NSPasteboard.generalPasteboard;
     if (board.changeCount == lastChange) return;
@@ -103,13 +159,12 @@ static void checkClipboard(void) {
 
 static NSString *mountPoint(void) { return [NSHomeDirectory() stringByAppendingPathComponent:@"Henge"]; }
 
-// The shared folder, at ~/Henge. mount_webdav needs an empty folder it owns, and is a no-op failure if it is mounted.
 static void keepMounted(void) {
     NSString *point = mountPoint();
     [NSFileManager.defaultManager createDirectoryAtPath:point withIntermediateDirectories:YES attributes:nil error:NULL];
     struct stat folder, parent;
     if (stat(point.fileSystemRepresentation, &folder) != 0 || stat(NSHomeDirectory().fileSystemRepresentation, &parent) != 0) return;
-    if (folder.st_dev != parent.st_dev) return; // already something else's volume: mounted
+    if (folder.st_dev != parent.st_dev) return;
     NSTask *task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:@"/sbin/mount_webdav"];
     task.arguments = @[ @"-S", @"-v", @"Henge", @"http://" HOST "/", point ];
@@ -122,6 +177,7 @@ int main(void) {
     @autoreleasepool {
         lastChange = NSPasteboard.generalPasteboard.changeCount;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followDevice(); });
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followLocation(); });
         keepMounted();
         [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) { (void)timer; checkClipboard(); }];
         [NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(NSTimer *timer) { (void)timer; keepMounted(); }];

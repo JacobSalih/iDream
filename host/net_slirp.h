@@ -15,4 +15,8 @@ void hv_net_poll(void);
 
 extern uint64_t hv_net_tx_frames, hv_net_rx_frames;
 
+typedef void (*hv_net_mdns_tx_cb)(const uint8_t *payload, uint32_t len);
+void hv_net_set_mdns_handler(hv_net_mdns_tx_cb cb);
+void hv_net_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t src_ip_be, uint16_t src_port);
+
 #endif

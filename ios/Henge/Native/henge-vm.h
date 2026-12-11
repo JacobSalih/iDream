@@ -76,6 +76,20 @@ void henge_vm_share(const char *folder, const char *socket_path, const char *age
 void henge_share_set_clipboard(const char *text);
 char *henge_share_take_clipboard(void);
 long henge_share_agent_seen(void);
+void henge_vm_set_location(double lat, double lon, double alt, double acc, double ts);
+typedef void (*henge_mdns_tx_cb)(const uint8_t *payload, uint32_t len);
+void henge_vm_set_mdns_handler(henge_mdns_tx_cb cb);
+void henge_vm_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t src_ip_be, uint16_t src_port);
+typedef int (*henge_mic_start_cb)(unsigned channels, unsigned format, unsigned rate_hz);
+typedef void (*henge_mic_stop_cb)(void);
+void henge_vm_set_mic_callbacks(henge_mic_start_cb start_cb, henge_mic_stop_cb stop_cb);
+uint32_t henge_vm_mic_push(const void *pcm, uint32_t len);
+typedef void (*henge_cam_state_cb)(int active);
+void henge_vm_set_camera_callback(henge_cam_state_cb cb);
+int henge_vm_camera_push(const uint8_t *jpeg, uint32_t len);
+
+
+
 
 /* The size macOS is told its screen is. Before henge_vm_boot. */
 void henge_vm_set_display(uint32_t width, uint32_t height);

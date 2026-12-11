@@ -13,8 +13,8 @@
    any thread (hv_xhci_key, hv_xhci_touch); the CPU thread delivers them
    (hv_xhci_poll). */
 #define HV_XHCI_SLOTS 8
-#define HV_XHCI_PORTS 3
-#define HV_XHCI_DEVICES 3
+#define HV_XHCI_PORTS 4
+#define HV_XHCI_DEVICES 4
 #define HV_XHCI_INTRS 4
 #define HV_XHCI_EPS 32 /* device context index 1..31 */
 #define HV_XHCI_REPORTS 256
@@ -86,7 +86,21 @@ typedef struct HvXhci {
     uint32_t tp_multi_logs; /* multi-finger deliveries logged, capped */
     uint8_t tp_f1[8];   /* feature report 1: the header for the selected sensor register */
     int tp_f1_len;
+    /* UVC 1.1 front camera (port 4, bulk IN MJPEG 640x480) */
+    uint8_t uvc_probe[34];
+    int uvc_streaming;
+    uint8_t cam_fid;
+    uint8_t *cam_buf;
+    uint32_t cam_cap;
+    uint32_t cam_len;
+    uint32_t cam_off;
+    uint64_t cam_frames;
 } HvXhci;
+
+typedef void (*hv_xhci_cam_cb)(int active);
+void hv_xhci_set_cam_callback(hv_xhci_cam_cb cb);
+int hv_xhci_camera_push(HvXhci *x, const uint8_t *jpeg, uint32_t len);
+
 
 HvXhci *hv_xhci_create(HvMachine *m, HvPcie *bus);
 /* Validate the saved input payload before publishing it to the live controller. */

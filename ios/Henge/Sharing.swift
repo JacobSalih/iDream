@@ -1,3 +1,8 @@
+import CoreImage
+import AVFoundation
+import AVFAudio
+import Darwin
+import CoreLocation
 import SwiftUI
 import UIKit
 
@@ -58,5 +63,431 @@ enum Sharing {
     /// have gone to a chat.
     static func typeSetUpCommand() async {
         await Keys.typeSlowly(setUpCommand)
+    }
+}
+
+
+/// Forwards live iPad GPS coordinates into host/share.c for the guest Location agent.
+final class LocationForwarder: NSObject, CLLocationManagerDelegate {
+    static let shared = LocationForwarder()
+    private let manager = CLLocationManager()
+    private var active = false
+
+    private override init() {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.distanceFilter = 5
+    }
+
+    func start() {
+        DispatchQueue.main.async {
+            self.active = true
+            switch self.manager.authorizationStatus {
+            case .notDetermined:
+                self.manager.requestWhenInUseAuthorization()
+            case .authorizedWhenInUse, .authorizedAlways:
+                self.manager.startUpdatingLocation()
+                if let loc = self.manager.location { self.push(loc) }
+            default:
+                break
+            }
+        }
+    }
+
+    func stop() {
+        DispatchQueue.main.async {
+            self.active = false
+            self.manager.stopUpdatingLocation()
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        guard active else { return }
+        if manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways {
+            manager.startUpdatingLocation()
+            if let loc = manager.location { push(loc) }
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard active, let loc = locations.last else { return }
+        push(loc)
+    }
+
+    private func push(_ loc: CLLocation) {
+        guard loc.horizontalAccuracy >= 0 else { return }
+        henge_vm_set_location(
+            loc.coordinate.latitude,
+            loc.coordinate.longitude,
+            loc.altitude,
+            loc.horizontalAccuracy,
+            loc.timestamp.timeIntervalSince1970
+        )
+    }
+}
+
+
+/// Bridges mDNS / Bonjour UDP multicast (224.0.0.251:5353) between iPadOS LAN and the guest VM.
+final class MdnsBridge {
+    static let shared = MdnsBridge()
+    private let queue = DispatchQueue(label: "com.henge.mdns", qos: .utility)
+    private var fd: Int32 = -1
+    private var readSource: DispatchSourceRead?
+    private var recentHashes: [(hash: UInt64, time: UInt64)] = []
+    private let hashLock = NSLock()
+
+    private init() {}
+
+    private func fnv1a(_ data: Data) -> UInt64 {
+        var h: UInt64 = 14695981039346656037
+        for b in data {
+            h ^= UInt64(b)
+            h &*= 1099511628211
+        }
+        return h
+    }
+
+    private func rememberOutgoing(_ data: Data) {
+        let h = fnv1a(data)
+        let now = DispatchTime.now().uptimeNanoseconds
+        hashLock.lock()
+        recentHashes.append((h, now))
+        if recentHashes.count > 32 { recentHashes.removeFirst(recentHashes.count - 32) }
+        hashLock.unlock()
+    }
+
+    private func isRecentEcho(_ data: Data) -> Bool {
+        let h = fnv1a(data)
+        let now = DispatchTime.now().uptimeNanoseconds
+        hashLock.lock()
+        defer { hashLock.unlock() }
+        recentHashes.removeAll { now &- $0.time > 300_000_000 }
+        return recentHashes.contains { $0.hash == h }
+    }
+
+    func start() {
+        queue.async {
+            if self.fd >= 0 { return }
+            let sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+            guard sock >= 0 else { return }
+
+            var yes: Int32 = 1
+            setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+            setsockopt(sock, SOL_SOCKET, SO_REUSEPORT, &yes, socklen_t(MemoryLayout<Int32>.size))
+
+            var loop: UInt8 = 0
+            setsockopt(sock, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, socklen_t(MemoryLayout<UInt8>.size))
+
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = UInt16(5353).bigEndian
+            addr.sin_addr = in_addr(s_addr: INADDR_ANY.bigEndian)
+
+            let bindRes = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            guard bindRes == 0 else {
+                close(sock)
+                return
+            }
+
+            var mreq = ip_mreq(
+                imr_multiaddr: in_addr(s_addr: inet_addr("224.0.0.251")),
+                imr_interface: in_addr(s_addr: INADDR_ANY.bigEndian)
+            )
+            setsockopt(sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, socklen_t(MemoryLayout<ip_mreq>.size))
+
+            let flags = fcntl(sock, F_GETFL, 0)
+            _ = fcntl(sock, F_SETFL, flags | O_NONBLOCK)
+
+            self.fd = sock
+            let src = DispatchSource.makeReadSource(fileDescriptor: sock, queue: self.queue)
+            src.setEventHandler { [weak self] in
+                self?.drainIncoming()
+            }
+            src.setCancelHandler {
+                close(sock)
+            }
+            self.readSource = src
+            src.resume()
+
+            henge_vm_set_mdns_handler { ptr, len in
+                guard let ptr = ptr, len > 0 else { return }
+                let data = Data(bytes: ptr, count: Int(len))
+                MdnsBridge.shared.sendToNetwork(data)
+            }
+        }
+    }
+
+    func stop() {
+        henge_vm_set_mdns_handler(nil)
+        queue.async {
+            self.readSource?.cancel()
+            self.readSource = nil
+            self.fd = -1
+        }
+    }
+
+    func sendToNetwork(_ data: Data) {
+        rememberOutgoing(data)
+        queue.async {
+            guard self.fd >= 0 else { return }
+            var dst = sockaddr_in()
+            dst.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            dst.sin_family = sa_family_t(AF_INET)
+            dst.sin_port = UInt16(5353).bigEndian
+            dst.sin_addr = in_addr(s_addr: inet_addr("224.0.0.251"))
+            data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                withUnsafePointer(to: &dst) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        _ = sendto(self.fd, base, data.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    }
+                }
+            }
+        }
+    }
+
+    private func drainIncoming() {
+        guard fd >= 0 else { return }
+        var buf = [UInt8](repeating: 0, count: 1500)
+        var srcAddr = sockaddr_in()
+        var addrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        while true {
+            let n = withUnsafeMutablePointer(to: &srcAddr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    recvfrom(fd, &buf, buf.count, 0, $0, &addrLen)
+                }
+            }
+            if n <= 0 { break }
+            let data = Data(buf[0..<n])
+            if isRecentEcho(data) { continue }
+            let srcIP = srcAddr.sin_addr.s_addr
+            let srcPort = UInt16(bigEndian: srcAddr.sin_port)
+            data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                henge_vm_inject_mdns_ipv4(base, UInt32(data.count), srcIP, srcPort)
+            }
+        }
+    }
+}
+
+
+/// Captures live iPad microphone PCM when the macOS guest starts stream 1 on virtio-snd.
+final class MicForwarder {
+    static let shared = MicForwarder()
+    private let queue = DispatchQueue(label: "com.henge.mic", qos: .userInteractive)
+    private var engine: AVAudioEngine?
+    private var converter: AVAudioConverter?
+
+    private init() {}
+
+    func register() {
+        henge_vm_set_mic_callbacks(
+            { channels, format, rateHz in
+                MicForwarder.shared.start(channels: channels, format: format, rateHz: rateHz)
+                return 0
+            },
+            {
+                MicForwarder.shared.stop()
+            }
+        )
+    }
+
+    func unregister() {
+        henge_vm_set_mic_callbacks(nil, nil)
+        stop()
+    }
+
+    func start(channels: UInt32, format: UInt32, rateHz: UInt32) {
+        queue.async {
+            self.stopLocked()
+            AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                guard granted else { return }
+                self.queue.async {
+                    self.startLocked(channels: channels, format: format, rateHz: rateHz)
+                }
+            }
+        }
+    }
+
+    func stop() {
+        queue.async {
+            self.stopLocked()
+        }
+    }
+
+    private func startLocked(channels: UInt32, format: UInt32, rateHz: UInt32) {
+        stopLocked()
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+        try? session.setActive(true)
+
+        let eng = AVAudioEngine()
+        let input = eng.inputNode
+        let hwFormat = input.outputFormat(forBus: 0)
+        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else { return }
+
+        let commonFormat: AVAudioCommonFormat
+        switch format {
+        case 5: commonFormat = .pcmFormatInt16
+        case 17: commonFormat = .pcmFormatInt32
+        default: commonFormat = .pcmFormatFloat32
+        }
+        guard let dstFormat = AVAudioFormat(
+            commonFormat: commonFormat,
+            sampleRate: Double(rateHz),
+            channels: AVAudioChannelCount(max(1, min(2, channels))),
+            interleaved: true
+        ) else { return }
+
+        guard let conv = AVAudioConverter(from: hwFormat, to: dstFormat) else { return }
+        self.converter = conv
+        self.engine = eng
+
+        input.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) { [weak self] buffer, _ in
+            guard let self = self, let conv = self.converter else { return }
+            let ratio = dstFormat.sampleRate / hwFormat.sampleRate
+            let outFrames = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
+            guard let outBuf = AVAudioPCMBuffer(pcmFormat: dstFormat, frameCapacity: outFrames) else { return }
+            var error: NSError?
+            var consumed = false
+            conv.convert(to: outBuf, error: &error) { _, outStatus in
+                if consumed {
+                    outStatus.pointee = .noDataNow
+                    return nil
+                }
+                consumed = true
+                outStatus.pointee = .haveData
+                return buffer
+            }
+            guard error == nil, outBuf.frameLength > 0 else { return }
+            let byteCount = Int(outBuf.frameLength) * Int(dstFormat.streamDescription.pointee.mBytesPerFrame)
+            if let int16Ptr = outBuf.int16ChannelData?[0] {
+                _ = henge_vm_mic_push(int16Ptr, UInt32(byteCount))
+            } else if let int32Ptr = outBuf.int32ChannelData?[0] {
+                _ = henge_vm_mic_push(int32Ptr, UInt32(byteCount))
+            } else if let floatPtr = outBuf.floatChannelData?[0] {
+                _ = henge_vm_mic_push(floatPtr, UInt32(byteCount))
+            }
+        }
+
+        do {
+            try eng.start()
+        } catch {
+            stopLocked()
+        }
+    }
+
+    private func stopLocked() {
+        if let eng = engine {
+            eng.inputNode.removeTap(onBus: 0)
+            eng.stop()
+        }
+        engine = nil
+        converter = nil
+    }
+}
+
+
+/// Captures iPad front camera frames as MJPEG when macOS opens the UVC webcam.
+final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    static let shared = CameraForwarder()
+    private let queue = DispatchQueue(label: "com.henge.camera", qos: .userInitiated)
+    private var session: AVCaptureSession?
+    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private var lastFrameNs: UInt64 = 0
+
+    private override init() {
+        super.init()
+    }
+
+    func register() {
+        henge_vm_set_camera_callback { active in
+            if active != 0 {
+                CameraForwarder.shared.start()
+            } else {
+                CameraForwarder.shared.stop()
+            }
+        }
+    }
+
+    func unregister() {
+        henge_vm_set_camera_callback(nil)
+        stop()
+    }
+
+    func start() {
+        queue.async {
+            if self.session != nil { return }
+            let status = AVCaptureDevice.authorizationStatus(for: .video)
+            if status == .notDetermined {
+                AVCaptureDevice.requestAccess(for: .video) { granted in
+                    if granted {
+                        self.queue.async { self.startLocked() }
+                    }
+                }
+            } else if status == .authorized {
+                self.startLocked()
+            }
+        }
+    }
+
+    func stop() {
+        queue.async {
+            self.stopLocked()
+        }
+    }
+
+    private func startLocked() {
+        guard session == nil else { return }
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else { return }
+        guard let input = try? AVCaptureDeviceInput(device: device) else { return }
+
+        let cap = AVCaptureSession()
+        cap.beginConfiguration()
+        if cap.canSetSessionPreset(.vga640x480) {
+            cap.sessionPreset = .vga640x480
+        }
+        if cap.canAddInput(input) {
+            cap.addInput(input)
+        }
+        let out = AVCaptureVideoDataOutput()
+        out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        out.alwaysDiscardsLateVideoFrames = true
+        out.setSampleBufferDelegate(self, queue: queue)
+        if cap.canAddOutput(out) {
+            cap.addOutput(out)
+        }
+        if let conn = out.connection(with: .video), conn.isVideoOrientationSupported {
+            conn.videoOrientation = .landscapeRight
+        }
+        cap.commitConfiguration()
+        self.session = cap
+        cap.startRunning()
+    }
+
+    private func stopLocked() {
+        session?.stopRunning()
+        session = nil
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        if now &- lastFrameNs < 40_000_000 { return } /* cap at ~25 fps */
+        lastFrameNs = now
+
+        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let ciImage = CIImage(cvPixelBuffer: pb)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let jpeg = ciContext.jpegRepresentation(of: ciImage, colorSpace: cs, options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.65]) else { return }
+        jpeg.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            _ = henge_vm_camera_push(base, UInt32(jpeg.count))
+        }
     }
 }

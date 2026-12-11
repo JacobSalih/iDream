@@ -126,10 +126,81 @@ static const uint8_t tp_config_desc[34] = {
 
 static const char *const tp_strings[] = {NULL, "Apple Inc.", "Magic Trackpad 2", "HengeVM"};
 
+
+/* Port 4: USB Video Class (UVC 1.1) Front Camera (640x480 MJPEG, Bulk IN EP1) */
+static const uint8_t cam_device_desc[18] = {
+    18, 1, 0x00, 0x02, 0xef, 0x02, 0x01, 64, /* USB 2.0, Misc/IAD, EP0 64 bytes */
+    0xac, 0x05, 0x14, 0x85,                   /* Apple FaceTime HD Camera IDs */
+    0x00, 0x01, 1, 2, 3, 1,
+};
+
+static const uint8_t cam_config_desc[143] = {
+    /* Configuration Descriptor (9) */
+    9, 2, 143, 0, 2, 1, 0, 0x80, 250,
+    /* Interface Association Descriptor (8): VideoControl (0) + VideoStreaming (1) */
+    8, 11, 0, 2, 14, 3, 0, 2,
+    /* Standard VideoControl Interface 0, Alt 0 (9) */
+    9, 4, 0, 0, 0, 14, 1, 0, 2,
+    /* Class-Specific VC Header (13) - total VC CS = 40 */
+    13, 36, 1, 0x10, 0x01, 40, 0, 0x80, 0x8d, 0x5b, 0x00, 1, 1,
+    /* Input Terminal Descriptor - Camera ID 1 (18) */
+    18, 36, 2, 1, 0x01, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0,
+    /* Output Terminal Descriptor - USB Streaming ID 2 (9) */
+    9, 36, 3, 2, 0x01, 0x01, 0, 1, 0,
+    /* Standard VideoStreaming Interface 1, Alt 0 (9) - 1 Bulk IN EP */
+    9, 4, 1, 0, 1, 14, 2, 0, 2,
+    /* Class-Specific VS Input Header (14) - total VS CS = 61 */
+    14, 36, 1, 1, 61, 0, 0x81, 0, 2, 0, 0, 0, 1, 0,
+    /* VS MJPEG Format Descriptor (11) */
+    11, 36, 6, 1, 1, 1, 1, 0, 0, 0, 0,
+    /* VS MJPEG Frame Descriptor 640x480 @ 30fps (30) */
+    30, 36, 7, 1,
+    0x80, 0x02, 0xe0, 0x01,             /* 640 x 480 */
+    0x00, 0x00, 0x94, 0x00,             /* min bit rate */
+    0x00, 0x00, 0xca, 0x08,             /* max bit rate */
+    0x00, 0x60, 0x09, 0x00,             /* max frame buffer = 614400 */
+    0x15, 0x16, 0x05, 0x00,             /* default interval = 333333 (30 fps) */
+    1,
+    0x15, 0x16, 0x05, 0x00,             /* discrete interval 30 fps */
+    /* VS Color Matching Descriptor (6) */
+    6, 36, 13, 1, 1, 4,
+    /* Standard Bulk IN Endpoint Descriptor EP1 IN 0x81 (7) */
+    7, 5, 0x81, 2, 0x00, 0x02, 0,
+};
+
+static const char *const cam_strings[] = {NULL, "Apple Inc.", "iPad Front Camera", "HengeCAM1"};
+
+static hv_xhci_cam_cb cam_state_cb;
+
+void hv_xhci_set_cam_callback(hv_xhci_cam_cb cb) {
+    __atomic_store_n(&cam_state_cb, cb, __ATOMIC_RELEASE);
+}
+
+static void cam_notify_state(int active) {
+    hv_xhci_cam_cb cb = __atomic_load_n(&cam_state_cb, __ATOMIC_ACQUIRE);
+    if (cb) cb(active);
+}
+
+static void uvc_init_probe(uint8_t p[34]) {
+    memset(p, 0, 34);
+    p[0] = 0x01; p[1] = 0x00; /* bmHint = dwFrameInterval */
+    p[2] = 1;                 /* bFormatIndex = 1 (MJPEG) */
+    p[3] = 1;                 /* bFrameIndex = 1 (640x480) */
+    /* dwFrameInterval = 333333 (0x00051615) */
+    p[4] = 0x15; p[5] = 0x16; p[6] = 0x05; p[7] = 0x00;
+    /* dwMaxVideoFrameSize = 614400 (0x00096000) */
+    p[18] = 0x00; p[19] = 0x60; p[20] = 0x09; p[21] = 0x00;
+    /* dwMaxPayloadTransferSize = 16384 (0x00004000) */
+    p[22] = 0x00; p[23] = 0x40; p[24] = 0x00; p[25] = 0x00;
+    /* dwClockFrequency = 6000000 */
+    p[26] = 0x80; p[27] = 0x8d; p[28] = 0x5b; p[29] = 0x00;
+}
+
 struct HvXhciDev {
     const char *const *strings;
     const uint8_t *device_desc;
     const uint8_t *config_desc;
+    unsigned config_desc_len;
     const uint8_t *report_desc;
     unsigned report_desc_len;
 };
@@ -189,9 +260,10 @@ static const uint8_t abs_config_desc[34] = {
 };
 static const char *const abs_strings[] = {NULL, "iPac", "iPac Touch Pointer", "3"};
 static const struct HvXhciDev devs[HV_XHCI_DEVICES] = {
-    {kbd_strings, kbd_device_desc, kbd_config_desc, kbd_report_desc, sizeof kbd_report_desc},
-    {tp_strings, tp_device_desc, tp_config_desc, tp_report_desc, sizeof tp_report_desc},
-    {abs_strings, abs_device_desc, abs_config_desc, abs_report_desc, sizeof abs_report_desc},
+    {kbd_strings, kbd_device_desc, kbd_config_desc, sizeof kbd_config_desc, kbd_report_desc, sizeof kbd_report_desc},
+    {tp_strings, tp_device_desc, tp_config_desc, sizeof tp_config_desc, tp_report_desc, sizeof tp_report_desc},
+    {abs_strings, abs_device_desc, abs_config_desc, sizeof abs_config_desc, abs_report_desc, sizeof abs_report_desc},
+    {cam_strings, cam_device_desc, cam_config_desc, sizeof cam_config_desc, NULL, 0},
 };
 
 static int xlog(void) {
@@ -390,7 +462,7 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
     if (type == 0x80 && req == 6) { /* GET_DESCRIPTOR (device) */
         uint8_t dt = value >> 8, idx = value & 0xff;
         if (dt == 1) src = d->device_desc, len = 18;
-        else if (dt == 2) src = d->config_desc, len = 34;
+        else if (dt == 2) src = d->config_desc, len = (int)d->config_desc_len;
         else if (dt == 3) {
             if (idx == 0) {
                 tmp[0] = 4, tmp[1] = 3, tmp[2] = 0x09, tmp[3] = 0x04; /* English (US) */
@@ -424,6 +496,26 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
     } else if (type == 0x81 && req == 10) { /* GET_INTERFACE */
         tmp[0] = 0;
         src = tmp, len = 1;
+    } else if (x->slots[slot].dev == 3 && (type == 0xa1 || type == 0x21)) {
+        uint8_t iface = setup[4];
+        uint8_t cs = value >> 8;
+        if (type == 0x21) {
+            return 0; /* SET_CUR handled in TRB_DATA */
+        }
+        if (req == 0x86) { /* GET_INFO */
+            tmp[0] = 0x03;
+            src = tmp; len = 1;
+        } else if (req == 0x85) { /* GET_LEN */
+            tmp[0] = 26; tmp[1] = 0;
+            src = tmp; len = 2;
+        } else if (iface == 1 && (cs == 0x01 || cs == 0x02)) {
+            if (!x->uvc_probe[2]) uvc_init_probe(x->uvc_probe);
+            src = x->uvc_probe;
+            len = max >= 34 ? 34 : 26;
+        } else {
+            memset(out, 0, (size_t)max);
+            return max;
+        }
     } else if (type == 0xa1 && req == 1) { /* GET_REPORT: wValue is (type << 8) | report ID */
         if (x->slots[slot].dev == 0) src = x->state, len = 8;
         else if (x->slots[slot].dev == 2) {
@@ -523,6 +615,22 @@ static void run_ep0(HvXhci *x, int slot) {
                 if (n) wr(x, buf, reply, n);
             } else {
                 n = want; /* SET_REPORT and friends: take the data and ignore it */
+                if (x->slots[slot].dev == 3 && want >= 26) {
+                    uint8_t ubuf[34] = {0};
+                    uint32_t copy_n = want > 34 ? 34 : want;
+                    rd(x, buf, ubuf, copy_n);
+                    if (!x->uvc_probe[2]) uvc_init_probe(x->uvc_probe);
+                    memcpy(x->uvc_probe, ubuf, copy_n);
+                    /* Enforce fixed frame size & bulk payload size */
+                    x->uvc_probe[2] = 1;
+                    x->uvc_probe[3] = 1;
+                    x->uvc_probe[18] = 0x00; x->uvc_probe[19] = 0x60; x->uvc_probe[20] = 0x09; x->uvc_probe[21] = 0x00;
+                    x->uvc_probe[22] = 0x00; x->uvc_probe[23] = 0x40; x->uvc_probe[24] = 0x00; x->uvc_probe[25] = 0x00;
+                    if ((setup[3] == 0x02) && !x->uvc_streaming) {
+                        x->uvc_streaming = 1;
+                        cam_notify_state(1);
+                    }
+                }
                 if (x->slots[slot].dev == 1 && want >= 2) {
                     uint8_t data[2];
                     rd(x, buf, data, 2); /* the data lives in guest memory, at the TRB's pointer */
@@ -586,6 +694,32 @@ static void run_ep_in(HvXhci *x, int slot) {
             wr(x, buf, rep, n);
             x->abs_head++;
             transfer_event(x, at, n < want ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, dci);
+        }
+    } else if (s->dev == 3) {
+        while (x->cam_off < x->cam_len && ring_peek(x, r, trb, &at)) {
+            int type = (trb[3] >> 10) & 0x3f;
+            ring_advance(r);
+            if (type != TRB_NORMAL) continue;
+            uint64_t buf = (uint64_t)trb[1] << 32 | trb[0];
+            uint32_t want = trb[2] & 0x1ffff;
+            if (want <= 2) {
+                transfer_event(x, at, CC_SUCCESS, want, slot, dci);
+                continue;
+            }
+            uint32_t rem = x->cam_len - x->cam_off;
+            uint32_t chunk = want - 2;
+            if (chunk > rem) chunk = rem;
+            int eof = (x->cam_off + chunk == x->cam_len);
+            uint8_t hdr[2] = {0x02, (uint8_t)(0x80 | (eof ? 0x02 : 0x00) | (x->cam_fid & 1))};
+            wr(x, buf, hdr, 2);
+            wr(x, buf + 2, x->cam_buf + x->cam_off, chunk);
+            x->cam_off += chunk;
+            if (eof) {
+                x->cam_fid ^= 1;
+                x->cam_frames++;
+            }
+            uint32_t sent = 2 + chunk;
+            transfer_event(x, at, sent < want ? CC_SHORT_PACKET : CC_SUCCESS, want - sent, slot, dci);
         }
     } else {
         while (x->tp_rhead != x->tp_rtail && ring_peek(x, r, trb, &at)) {
@@ -718,6 +852,7 @@ static void run_commands(HvXhci *x) {
         }
         case TRB_DISABLE_SLOT:
             if (slot >= 1 && slot <= HV_XHCI_SLOTS) {
+                if (x->slots[slot].dev == 3 && x->uvc_streaming) { x->uvc_streaming = 0; cam_notify_state(0); }
                 x->slot_used[slot] = 0;
                 x->slots[slot].dev = -1;
                 memset(x->slots[slot].ep_running, 0, sizeof x->slots[slot].ep_running);
@@ -761,6 +896,7 @@ static void run_commands(HvXhci *x) {
             break;
         }
         case TRB_RESET_DEVICE: {
+            if (x->slots[slot].dev == 3 && x->uvc_streaming) { x->uvc_streaming = 0; cam_notify_state(0); }
             for (int dci = 2; dci < HV_XHCI_EPS; dci++) x->slots[slot].ep_running[dci] = 0;
             uint32_t dw3 = (uint32_t)1 << 27; /* default state, address 0 */
             wr(x, out_ctx(x, slot) + 12, &dw3, 4);
@@ -784,7 +920,7 @@ static void run_commands(HvXhci *x) {
    Magic Trackpad 2 is. */
 static void port_connect(HvXhci *x) {
     for (int p = 0; p < HV_XHCI_PORTS; p++) {
-        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)(p ? SPEED_HIGH : SPEED_FULL) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
+        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)((p == 1 || p == 3) ? SPEED_HIGH : SPEED_FULL) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
         port_event(x, p);
     }
 }
@@ -844,8 +980,12 @@ static void reset(HvXhci *x) {
     x->tp_db = 0;
     x->tp_multi_logs = 0;
     x->tp_f1_len = 0;
+    if (x->uvc_streaming) { x->uvc_streaming = 0; cam_notify_state(0); }
+    x->cam_len = x->cam_off = 0;
+    x->cam_fid = 0;
+    uvc_init_probe(x->uvc_probe);
     for (int p = 0; p < HV_XHCI_PORTS; p++)
-        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)(p == 1 ? SPEED_HIGH : SPEED_FULL) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
+        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)((p == 1 || p == 3) ? SPEED_HIGH : SPEED_FULL) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
     update_irq(x);
 }
 
@@ -1354,17 +1494,49 @@ void hv_xhci_scroll(HvXhci *x, int dx, int dy) {
     if (x->m) hv_machine_wake(x->m);
 }
 
+
+int hv_xhci_camera_push(HvXhci *x, const uint8_t *jpeg, uint32_t len) {
+    if (!x || !jpeg || len == 0 || len > 500000) return 0;
+    pthread_mutex_lock(&x->mu);
+    if (!x->uvc_streaming) {
+        pthread_mutex_unlock(&x->mu);
+        return 0;
+    }
+    if (x->cam_off < x->cam_len) {
+        /* Previous frame still draining; drop to keep latency zero */
+        pthread_mutex_unlock(&x->mu);
+        return 0;
+    }
+    if (len > x->cam_cap) {
+        uint8_t *nb = realloc(x->cam_buf, len);
+        if (!nb) {
+            pthread_mutex_unlock(&x->mu);
+            return 0;
+        }
+        x->cam_buf = nb;
+        x->cam_cap = len;
+    }
+    memcpy(x->cam_buf, jpeg, len);
+    x->cam_len = len;
+    x->cam_off = 0;
+    pthread_mutex_unlock(&x->mu);
+    if (x->m) hv_machine_wake(x->m);
+    return 1;
+}
+
 void hv_xhci_poll(HvXhci *x) {
     if (!x) return;
     int have_kbd = __atomic_load_n(&x->rhead, __ATOMIC_RELAXED) != __atomic_load_n(&x->rtail, __ATOMIC_ACQUIRE);
     int have_tp = __atomic_load_n(&x->tp_rhead, __ATOMIC_RELAXED) != __atomic_load_n(&x->tp_rtail, __ATOMIC_ACQUIRE);
     int have_abs = __atomic_load_n(&x->abs_head, __ATOMIC_RELAXED) != __atomic_load_n(&x->abs_tail, __ATOMIC_ACQUIRE);
-    if (!have_kbd && !have_tp && !have_abs) return;
+    int have_cam = x->uvc_streaming && (x->cam_off < x->cam_len);
+    if (!have_kbd && !have_tp && !have_abs && !have_cam) return;
     for (int slot = 1; slot <= HV_XHCI_SLOTS; slot++) {
         int dev = x->slots[slot].dev;
         if (dev == 0 && have_kbd) run_ep_in(x, slot);
         else if (dev == 1 && have_tp) run_ep_in(x, slot);
         else if (dev == 2 && have_abs) run_ep_in(x, slot);
+        else if (dev == 3 && have_cam) run_ep_in(x, slot);
     }
 }
 

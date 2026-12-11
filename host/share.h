@@ -16,4 +16,6 @@ char *hv_share_take_clipboard(void);
 /* Seconds since the helper in macOS was last heard from, or -1 if it never has been. */
 long hv_share_agent_seen(void);
 
+void hv_share_set_location(double lat, double lon, double alt, double acc, double ts);
+
 #endif

@@ -11,10 +11,6 @@
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
-	<key>CFBundleLocalizations</key>
-	<array>
-		<string>en</string>
-	</array>
 	<key>CFBundleDisplayName</key>
 	<string>iDream</string>
 	<key>CFBundleExecutable</key>
@@ -23,6 +19,10 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
@@ -42,6 +42,10 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>GCSupportsGameMode</key>
+	<true/>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.games</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>stikjit</string>
@@ -52,13 +56,9 @@
 		<string>sidestore</string>
 		<string>altstore</string>
 	</array>
-	<key>LSApplicationCategoryType</key>
-	<string>public.app-category.games</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>LSSupportsGameMode</key>
-	<true/>
-	<key>GCSupportsGameMode</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
@@ -68,9 +68,13 @@
 		<string>_remotepairing._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>iDream can use the volume buttons as left and right trackpad mouse buttons. Intercepting volume button events requires enabling the camera pipeline, but no video is ever recorded, saved, or displayed.</string>
+	<string>iDream uses the front camera to forward video into your virtual Mac and can also intercept volume buttons as mouse clicks.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>iDream needs Local Network access to pair with this device and enable computer-free JIT acceleration.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>iDream needs Location access to forward your iPad GPS coordinates to Find My and Maps in your virtual Mac.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>iDream needs Microphone access to pass live audio input into your virtual Mac.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -299,6 +299,10 @@ struct SessionView: View {
             HardwareMouse.shared.stop()
             henge_vm_absolute_cancel()
             VolumeClicks.shared.stop()
+            LocationForwarder.shared.stop()
+            MdnsBridge.shared.stop()
+            MicForwarder.shared.unregister()
+            CameraForwarder.shared.unregister()
         }
         .modifier(ExternalMacDisplayModifier(presentation: MacPresentation(display: display, aspect: mac.aspect)))
         .task(id: bootAttempt) { await run() }
@@ -829,6 +833,10 @@ struct SessionView: View {
         var buffer = [CChar](repeating: 0, count: 256)
         JITBootstrap.releaseLingeringDebugger()
         Sharing.prepare()
+        LocationForwarder.shared.start()
+        MdnsBridge.shared.start()
+        MicForwarder.shared.register()
+        CameraForwarder.shared.register()
         EngineTuning.apply()
         applyHostHeat(ProcessInfo.processInfo.thermalState)
         henge_vm_set_display(UInt32(liveMac.screen.width), UInt32(liveMac.screen.height))

@@ -130,23 +130,25 @@ static const char *const tp_strings[] = {NULL, "Apple Inc.", "Magic Trackpad 2",
 /* Port 4: USB Video Class (UVC 1.1) Front Camera (640x480 MJPEG, Bulk IN EP1) */
 static const uint8_t cam_device_desc[18] = {
     18, 1, 0x00, 0x02, 0xef, 0x02, 0x01, 64, /* USB 2.0, Misc/IAD, EP0 64 bytes */
-    0xac, 0x05, 0x14, 0x85,                   /* Apple FaceTime HD Camera IDs */
+    0x6d, 0x04, 0x25, 0x08,                   /* Standard UVC Camera IDs */
     0x00, 0x01, 1, 2, 3, 1,
 };
 
-static const uint8_t cam_config_desc[143] = {
+static const uint8_t cam_config_desc[155] = {
     /* Configuration Descriptor (9) */
-    9, 2, 143, 0, 2, 1, 0, 0x80, 250,
+    9, 2, 155, 0, 2, 1, 0, 0x80, 250,
     /* Interface Association Descriptor (8): VideoControl (0) + VideoStreaming (1) */
     8, 11, 0, 2, 14, 3, 0, 2,
     /* Standard VideoControl Interface 0, Alt 0 (9) */
     9, 4, 0, 0, 0, 14, 1, 0, 2,
-    /* Class-Specific VC Header (13) - total VC CS = 40 */
-    13, 36, 1, 0x10, 0x01, 40, 0, 0x80, 0x8d, 0x5b, 0x00, 1, 1,
+    /* Class-Specific VC Header (13) - total VC CS = 52 */
+    13, 36, 1, 0x10, 0x01, 52, 0, 0x80, 0x8d, 0x5b, 0x00, 1, 1,
     /* Input Terminal Descriptor - Camera ID 1 (18) */
     18, 36, 2, 1, 0x01, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0,
-    /* Output Terminal Descriptor - USB Streaming ID 2 (9) */
-    9, 36, 3, 2, 0x01, 0x01, 0, 1, 0,
+    /* Processing Unit Descriptor - ID 3, source 1 (12) */
+    12, 36, 5, 3, 1, 0, 0, 2, 0x01, 0x00, 0, 0,
+    /* Output Terminal Descriptor - USB Streaming ID 2, source 3 (9) */
+    9, 36, 3, 2, 0x01, 0x01, 0, 3, 0,
     /* Standard VideoStreaming Interface 1, Alt 0 (9) - 1 Bulk IN EP */
     9, 4, 1, 0, 1, 14, 2, 0, 2,
     /* Class-Specific VS Input Header (14) - total VS CS = 61 */
@@ -168,7 +170,7 @@ static const uint8_t cam_config_desc[143] = {
     7, 5, 0x81, 2, 0x00, 0x02, 0,
 };
 
-static const char *const cam_strings[] = {NULL, "Apple Inc.", "iPad Front Camera", "HengeCAM1"};
+static const char *const cam_strings[] = {NULL, "Henge", "iPad Front Camera", "HengeCAM1"};
 
 static hv_xhci_cam_cb cam_state_cb;
 
@@ -506,7 +508,7 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
             tmp[0] = 0x03;
             src = tmp; len = 1;
         } else if (req == 0x85) { /* GET_LEN */
-            tmp[0] = 26; tmp[1] = 0;
+            tmp[0] = 34; tmp[1] = 0;
             src = tmp; len = 2;
         } else if (iface == 1 && (cs == 0x01 || cs == 0x02)) {
             if (!x->uvc_probe[2]) uvc_init_probe(x->uvc_probe);
@@ -789,10 +791,15 @@ static int configure_endpoints(HvXhci *x, int slot, uint64_t input, int deconfig
     struct HvXhciSlot *s = &x->slots[slot];
     uint64_t out = out_ctx(x, slot);
     if (deconfigure) {
+        if (s->dev == 3 && x->uvc_streaming) { x->uvc_streaming = 0; cam_notify_state(0); }
         for (int dci = 2; dci < HV_XHCI_EPS; dci++) s->ep_running[dci] = 0;
         return CC_SUCCESS;
     }
     uint32_t drop = rd32(x, input), add = rd32(x, input + 4);
+    if (s->dev == 3 && (drop & (1u << 3)) && !(add & (1u << 3)) && x->uvc_streaming) {
+        x->uvc_streaming = 0;
+        cam_notify_state(0);
+    }
     for (int dci = 2; dci < HV_XHCI_EPS; dci++) {
         if (drop & (1u << dci)) {
             s->ep_running[dci] = 0;
@@ -880,6 +887,10 @@ static void run_commands(HvXhci *x) {
         }
         case TRB_STOP_EP: {
             int dci = (trb[3] >> 16) & 0x1f;
+            if (x->slots[slot].dev == 3 && dci == 3 && x->uvc_streaming) {
+                x->uvc_streaming = 0;
+                cam_notify_state(0);
+            }
             x->slots[slot].ep_running[dci] = 0;
             set_ep_state(x, slot, dci, 3);
             /* The dequeue pointer goes back into the context for the driver to read. */

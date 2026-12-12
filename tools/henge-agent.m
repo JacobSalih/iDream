@@ -111,6 +111,14 @@ static void applySimulatedLocation(double lat, double lon, double alt, double ac
     if (!loc) return;
     ((void (*)(id, SEL))objc_msgSend)(sim, sel_registerName("stopLocationSimulation"));
     ((void (*)(id, SEL))objc_msgSend)(sim, sel_registerName("clearSimulatedLocations"));
+    SEL setRepeat = sel_registerName("setLocationRepeatBehavior:");
+    if ([sim respondsToSelector:setRepeat]) {
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(sim, setRepeat, 1);
+    }
+    SEL setDelivery = sel_registerName("setLocationDeliveryBehavior:");
+    if ([sim respondsToSelector:setDelivery]) {
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(sim, setDelivery, 2);
+    }
     ((void (*)(id, SEL, id))objc_msgSend)(sim, sel_registerName("appendSimulatedLocation:"), loc);
     ((void (*)(id, SEL))objc_msgSend)(sim, sel_registerName("flush"));
     ((void (*)(id, SEL))objc_msgSend)(sim, sel_registerName("startLocationSimulation"));
@@ -126,7 +134,7 @@ static void followLocation(void) {
             sleep(5);
             continue;
         }
-        if (status == 200 && now > seq && body.length > 0) {
+        if (status == 200 && now != seq && body.length > 0) {
             seq = now;
             NSDictionary *dict = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
             if ([dict isKindOfClass:[NSDictionary class]]) {

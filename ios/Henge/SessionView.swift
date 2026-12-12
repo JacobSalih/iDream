@@ -13,7 +13,7 @@ struct SessionView: View {
     @State private var error: String?
     @State private var state: Int32 = 0
     @State private var bootAttempt = 0
-    @State private var bootInRecovery = false
+    @State private var recoveryBootHops = 0
     @State private var retainedSnapshot = false
     @State private var confirmDiscard = false
     @State private var cpusOn: Int32 = 0
@@ -695,7 +695,7 @@ struct SessionView: View {
                     if state == 1 {
                         Button(L10n.text("Reboot to Recovery"), role: .destructive) {
                             showDetails = false
-                            bootInRecovery = true
+                            recoveryBootHops = 2
                             let currentMac = runningMac ?? mac
                             InstantResume.forceStop(currentMac)
                         }
@@ -874,8 +874,10 @@ struct SessionView: View {
             self.error = L10n.format("Could not verify snapshot, VM not started: %@", error.localizedDescription)
             return
         }
-        let wantRecovery = bootInRecovery
-        bootInRecovery = false
+        let wantRecovery = recoveryBootHops > 0
+        if recoveryBootHops > 0 {
+            recoveryBootHops -= 1
+        }
         henge_vm_set_recovery(wantRecovery ? 1 : 0)
         let rc: Int32
         if hasSnapshot && !wantRecovery {
@@ -958,7 +960,7 @@ struct SessionView: View {
                 henge_vm_absolute_cancel()
                 UIApplication.shared.isIdleTimerDisabled = false
                 HengeLog.log("session", "showing stopped Mac: \(String(cString: henge_vm_exit_reason()))")
-                if (henge_vm_exit_outcome() == Int32(HENGE_VM_OUTCOME_RESTART.rawValue) || bootInRecovery) && henge_vm_can_start() != 0 {
+                if (henge_vm_exit_outcome() == Int32(HENGE_VM_OUTCOME_RESTART.rawValue) || recoveryBootHops > 0) && henge_vm_can_start() != 0 {
                     bootAttempt += 1
                 }
                 break

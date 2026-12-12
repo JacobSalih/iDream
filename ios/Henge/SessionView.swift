@@ -741,7 +741,7 @@ struct SessionView: View {
                 }
                 Section(L10n.text("Terminal Commands")) {
                     Button {
-                        UIPasteboard.general.string = "sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticCheckEnabled -bool false && sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticDownload -bool false && sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticallyInstallMacOSUpdates -bool false && sudo defaults write /Library/Preferences/com.apple.commerce AutoUpdate -bool false && echo \"Auto-updates disabled\""
+                        UIPasteboard.general.string = "sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticCheckEnabled -bool false; sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticDownload -bool false; sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticallyInstallMacOSUpdates -bool false; sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate ConfigDataInstall -bool false; sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate CriticalUpdateInstall -bool false; sudo defaults write /Library/Preferences/com.apple.commerce AutoUpdate -bool false; echo \"Auto-updates disabled\""
                         copiedTerminalTag = "updates"
                     } label: {
                         HStack {
@@ -777,7 +777,7 @@ struct SessionView: View {
                     }
 
                     Button {
-                        UIPasteboard.general.string = "rm -rf ~/Library/Caches/com.apple.akd* ~/Library/Caches/com.apple.authkit* ~/Library/Caches/com.apple.AppleMediaServices* ~/Library/Caches/CloudKit/com.apple.akd* && killall -9 akd accountsd apsd cloudd 2>/dev/null && echo \"akd cache cleared\""
+                        UIPasteboard.general.string = "rm -rf ~/Library/Caches/com.apple.akd* ~/Library/Caches/com.apple.authkit* ~/Library/Caches/com.apple.AppleMediaServices* ~/Library/Caches/CloudKit/com.apple.akd* 2>/dev/null; killall -9 akd accountsd apsd cloudd 2>/dev/null; echo \"akd cache cleared\""
                         copiedTerminalTag = "appleid"
                     } label: {
                         HStack {

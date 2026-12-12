@@ -446,7 +446,30 @@ struct InstallView: View {
     private func versionRow(_ r: MacOSRelease) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(r.name).font(.system(size: 16, weight: .medium)).foregroundStyle(Desk.text)
+                HStack(spacing: 6) {
+                    Text(r.name).font(.system(size: 16, weight: .medium)).foregroundStyle(Desk.text)
+                    if r.id == "26B123" || r.name.contains("27.2") {
+                        Text(L10n.text("Recommended"))
+                            .font(.system(size: 10, weight: .bold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Desk.accent.opacity(0.22), in: Capsule())
+                            .foregroundStyle(Desk.accentLight)
+                        Text(L10n.text("Tested • Apple ID"))
+                            .font(.system(size: 10, weight: .bold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Desk.good.opacity(0.2), in: Capsule())
+                            .foregroundStyle(Desk.good)
+                    } else {
+                        Text(L10n.text("Untested"))
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Desk.raised.opacity(0.8), in: Capsule())
+                            .foregroundStyle(Desk.dim)
+                    }
+                }
                 if let size = Installer.imageSize(r) {
                     Text(L10n.format("Downloaded, %@", String(describing: ByteText.string(UInt64(size))))).font(.system(size: 13)).foregroundStyle(Desk.good)
                 } else if let part = Installer.partSize(r) {

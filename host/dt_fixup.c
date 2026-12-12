@@ -55,18 +55,19 @@ static uint64_t final_ba_off;
 static int have_final_ba_off, ba_cmd_logged;
 
 static void patch_boot_args_cmdline(uint64_t ba_off) {
-    if (ba_off + 112 + 608 > ram_size) return;
-    char *cmd = (char *)(ram + ba_off + 112);
-    size_t len = strnlen(cmd, 607);
+    if (ba_off + 108 + 1024 > ram_size) return;
+    char *cmd = (char *)(ram + ba_off + 108);
+    size_t len = strnlen(cmd, 1023);
     cmd[len] = 0;
     if (strstr(cmd, "amfi_get_out_of_my_way")) return;
     const char *arg = len > 0 ? " amfi_get_out_of_my_way=1" : "amfi_get_out_of_my_way=1";
     size_t alen = strlen(arg);
-    if (len + alen >= 607) return;
+    if (len + alen >= 1023) return;
     memcpy(cmd + len, arg, alen + 1);
     if (!ba_cmd_logged) {
         ba_cmd_logged = 1;
-        fprintf(stderr, "hengevm: device tree: injected amfi_get_out_of_my_way=1 into boot_args at RAM +%llx\n",
+        fprintf(stderr, "hengevm: device tree: injected amfi_get_out_of_my_way=1 into boot_args at RAM +%llx
+",
                 (unsigned long long)ba_off);
     }
 }
@@ -694,6 +695,7 @@ static int looks_like_tree(const uint8_t *b, uint64_t avail) {
 }
 
 static void find_boot_args_tree(void) {
+    if (have_final_ba_off) patch_boot_args_cmdline(final_ba_off);
     if (have_final) return;
     for (uint64_t off = 0; off + 0x1000 <= ram_size; off += 0x4000) {
         const uint64_t *q = (const uint64_t *)(ram + off);

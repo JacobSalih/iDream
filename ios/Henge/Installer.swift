@@ -19,23 +19,23 @@ struct MacOSRelease: Identifiable, Hashable {
            but its GPU driver (protocol 0x1f) never starts WindowServer's GPU work under Henge yet: not offered until it does. */
         MacOSRelease(id: "22G120", name: "macOS Ventura 13.6",
                      url: URL(string: "https://updates.cdn-apple.com/2023FallFCS/fullrestores/042-55833/C0830847-A2F8-458F-B680-967991820931/UniversalMac_13.6_22G120_Restore.ipsw")!,
-                     bytes: 12_297 << 20, note: "Smallest download (~35 GB total), best for devices with limited free storage.", macBytes: 23 << 30),
+                     bytes: 12_297 << 20, note: "Compatibility not guaranteed (not actively tested).", macBytes: 23 << 30),
         MacOSRelease(id: "23G93", name: "macOS Sonoma 14.6.1",
                      url: URL(string: "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw")!,
-                     bytes: 14_106 << 20, note: "Smaller download than Sequoia (~40 GB total).", macBytes: 26 << 30),
+                     bytes: 14_106 << 20, note: "Compatibility not guaranteed (not actively tested).", macBytes: 26 << 30),
         MacOSRelease(id: "24G90", name: "macOS Sequoia 15.6.1",
                      url: URL(string: "https://updates.cdn-apple.com/2025SummerFCS/fullrestores/093-10809/CFD6DD38-DAF0-40DA-854F-31AAD1294C6F/UniversalMac_15.6.1_24G90_Restore.ipsw")!,
-                     bytes: 16_035 << 20, note: "Recommended: Best tested compatibility with iDream."),
+                     bytes: 16_035 << 20, note: "Compatibility not guaranteed (not actively tested)."),
         MacOSRelease(id: "25G83", name: "macOS Tahoe 26.6.2",
                      url: URL(string: "https://updates.cdn-apple.com/2026SummerFCS/fullrestores/140-75212/A2A24B94-1FC1-45A3-93F7-C51B02AF1F4D/UniversalMac_26.6.2_25G83_Restore.ipsw")!,
-                     bytes: 18_856 << 20, note: "Installs and runs, though initial account setup is slow (may take ~10 minutes)."),
+                     bytes: 18_856 << 20, note: "Compatibility not guaranteed (not actively tested)."),
         MacOSRelease(id: "26B123", name: "macOS 27.2",
                      url: URL(string: "https://updates.cdn-apple.com/2026FallFCS/c9671975-52db-4fb5-9af2-00217169ba8d/UniversalMac_27.2_26B123_Restore.ipsw")!,
-                     bytes: 24_409 << 20, note: "Latest release; currently runs slower and Safari pages may render blank."),
+                     bytes: 24_409 << 20, note: "Primary tested version with full Apple ID, iCloud & feature support. Most demanding — best suited for iPad Pro."),
     ]
 
-    /// Selected in the Install tab when nothing is downloaded yet: the one Henge is tested with most.
-    static let recommended = all.first { $0.id == "24G90" } ?? all[0]
+    /// Selected in the Install tab when nothing is downloaded yet: primary tested build.
+    static let recommended = all.first { $0.id == "26B123" } ?? all[0]
 }
 
 /// Downloads a restore image and installs it on a new virtual Mac, on the

@@ -260,6 +260,17 @@ struct SettingsView: View {
                     ShareLink(item: HengeLog.logFileURL) { Label(L10n.text("Share henge.log"), systemImage: "square.and.arrow.up") }
                 }
                 .listRowBackground(Desk.card)
+                Section(L10n.text("About iDream")) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("iDream — macOS Virtualization for iPadOS & iOS")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("© 2026 Jacob Salih (@JacobSalih) • Powered by Henge Engine")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                }
+                .listRowBackground(Desk.card)
             }
             .scrollContentBackground(.hidden)
             .background(Desk.page)

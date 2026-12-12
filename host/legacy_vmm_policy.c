@@ -64,7 +64,7 @@ int hv_legacy_vmm_process_at(const uint8_t *proc, size_t size, size_t off, const
         /* Cloud data, Find My, and encrypted-account services. */
         "cloudd", "bird", "CloudKeychainProxy", "TrustedPeersHelper", "securityd",
         "cdpd", "secd", "Passwords", "com.apple.sbd", "dataaccessd",
-        "FindMy", "findmydeviced", "fmfd", "searchpartyd",
+        "FindMy", "findmydeviced", "fmfd", "searchpartyd", "locationd", "CoreLocationAgent", "findmylocateagent", "findmybeaconingd", "geod",
         "contactsd", "remindd", "CalendarAgent", "Notes", "cloudphotod", "photolibraryd"};
     if (name) *name = NULL;
     char process[33];

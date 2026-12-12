@@ -94,6 +94,7 @@ typedef struct HvXhci {
     uint32_t cam_cap;
     uint32_t cam_len;
     uint32_t cam_off;
+    uint32_t cam_pkt_rem;
     uint64_t cam_frames;
 } HvXhci;
 

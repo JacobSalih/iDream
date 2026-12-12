@@ -694,9 +694,11 @@ static int looks_like_tree(const uint8_t *b, uint64_t avail) {
 }
 
 static void find_boot_args_tree(void) {
-    if (have_final_ba_off) patch_boot_args_cmdline(final_ba_off);
-    if (have_final) return;
-    for (uint64_t off = 0; off + 0x1000 <= ram_size; off += 0x4000) {
+    if (have_final_ba_off) {
+        patch_boot_args_cmdline(final_ba_off);
+        return;
+    }
+    for (uint64_t off = 0; off + 0x1000 <= ram_size; off += 0x1000) {
         const uint64_t *q = (const uint64_t *)(ram + off);
         const uint16_t *h = (const uint16_t *)(ram + off);
         if (h[0] < 2 || h[0] > 3 || h[1] < 1 || h[1] > 3) continue; /* revision, version */

@@ -651,6 +651,9 @@ static void run_ep0(HvXhci *x, int slot) {
                     x->uvc_probe[22] = 0x00; x->uvc_probe[23] = 0x40; x->uvc_probe[24] = 0x00; x->uvc_probe[25] = 0x00;
                     if ((setup[3] == 0x02) && !x->uvc_streaming) {
                         x->uvc_streaming = 1;
+                        x->cam_off = 0;
+                        x->cam_len = 0;
+                        x->cam_pkt_rem = 0;
                         cam_notify_state(1);
                     }
                 }
@@ -719,30 +722,61 @@ static void run_ep_in(HvXhci *x, int slot) {
             transfer_event(x, at, n < want ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, dci);
         }
     } else if (s->dev == 3) {
+        uint32_t max_payload = (uint32_t)x->uvc_probe[22] | ((uint32_t)x->uvc_probe[23] << 8) |
+                               ((uint32_t)x->uvc_probe[24] << 16) | ((uint32_t)x->uvc_probe[25] << 24);
+        if (max_payload < 64 || max_payload > 65536) max_payload = 16384;
         while (x->cam_off < x->cam_len && ring_peek(x, r, trb, &at)) {
             int type = (trb[3] >> 10) & 0x3f;
+            int ch = (trb[3] >> 4) & 1;
+            int ioc = (trb[3] >> 5) & 1;
+            int isp = (trb[3] >> 2) & 1;
             ring_advance(r);
             if (type != TRB_NORMAL) continue;
             uint64_t buf = (uint64_t)trb[1] << 32 | trb[0];
             uint32_t want = trb[2] & 0x1ffff;
-            if (want <= 2) {
-                transfer_event(x, at, CC_SUCCESS, want, slot, dci);
-                continue;
+            uint32_t sent = 0;
+            if (x->cam_pkt_rem == 0) {
+                if (want <= 2) {
+                    if (ioc) transfer_event(x, at, CC_SUCCESS, want, slot, dci);
+                    continue;
+                }
+                uint32_t rem = x->cam_len - x->cam_off;
+                uint32_t pkt_data = max_payload - 2;
+                if (pkt_data > rem) pkt_data = rem;
+                int eof = (x->cam_off + pkt_data == x->cam_len);
+                uint8_t hdr[2] = {0x02, (uint8_t)(0x80 | (eof ? 0x02 : 0x00) | (x->cam_fid & 1))};
+                wr(x, buf, hdr, 2);
+                uint32_t chunk = want - 2;
+                if (chunk > pkt_data) chunk = pkt_data;
+                wr(x, buf + 2, x->cam_buf + x->cam_off, chunk);
+                x->cam_off += chunk;
+                x->cam_pkt_rem = pkt_data - chunk;
+                sent = 2 + chunk;
+            } else {
+                uint32_t chunk = want;
+                if (chunk > x->cam_pkt_rem) chunk = x->cam_pkt_rem;
+                if (chunk > 0) wr(x, buf, x->cam_buf + x->cam_off, chunk);
+                x->cam_off += chunk;
+                x->cam_pkt_rem -= chunk;
+                sent = chunk;
             }
-            uint32_t rem = x->cam_len - x->cam_off;
-            uint32_t chunk = want - 2;
-            if (chunk > rem) chunk = rem;
-            int eof = (x->cam_off + chunk == x->cam_len);
-            uint8_t hdr[2] = {0x02, (uint8_t)(0x80 | (eof ? 0x02 : 0x00) | (x->cam_fid & 1))};
-            wr(x, buf, hdr, 2);
-            wr(x, buf + 2, x->cam_buf + x->cam_off, chunk);
-            x->cam_off += chunk;
-            if (eof) {
+            if (x->cam_off == x->cam_len && x->cam_pkt_rem == 0) {
                 x->cam_fid ^= 1;
                 x->cam_frames++;
             }
-            uint32_t sent = 2 + chunk;
-            transfer_event(x, at, sent < want ? CC_SHORT_PACKET : CC_SUCCESS, want - sent, slot, dci);
+            int is_short = (sent < want);
+            if (is_short) {
+                uint64_t short_at = at;
+                int had_ioc = ioc;
+                while (ch && ring_peek(x, r, trb, &at)) {
+                    ch = (trb[3] >> 4) & 1;
+                    if ((trb[3] >> 5) & 1) had_ioc = 1;
+                    ring_advance(r);
+                }
+                if (isp || had_ioc) transfer_event(x, short_at, CC_SHORT_PACKET, want - sent, slot, dci);
+            } else if (ioc) {
+                transfer_event(x, at, CC_SUCCESS, 0, slot, dci);
+            }
         }
     } else {
         while (x->tp_rhead != x->tp_rtail && ring_peek(x, r, trb, &at)) {
@@ -1528,7 +1562,7 @@ void hv_xhci_scroll(HvXhci *x, int dx, int dy) {
 
 
 int hv_xhci_camera_push(HvXhci *x, const uint8_t *jpeg, uint32_t len) {
-    if (!x || !jpeg || len == 0 || len > 500000) return 0;
+    if (!x || !jpeg || len == 0 || len > 1048576) return 0;
     pthread_mutex_lock(&x->mu);
     if (!x->uvc_streaming) {
         pthread_mutex_unlock(&x->mu);
@@ -1551,6 +1585,7 @@ int hv_xhci_camera_push(HvXhci *x, const uint8_t *jpeg, uint32_t len) {
     memcpy(x->cam_buf, jpeg, len);
     x->cam_len = len;
     x->cam_off = 0;
+    x->cam_pkt_rem = 0;
     pthread_mutex_unlock(&x->mu);
     if (x->m) hv_machine_wake(x->m);
     return 1;

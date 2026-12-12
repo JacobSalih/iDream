@@ -793,32 +793,6 @@ struct SessionView: View {
                                 .foregroundStyle(copiedTerminalTag == "appleid" ? Color.green : Color.accentColor)
                         }
                     }
-                } label: {
-                        Label(
-                            copiedTerminalTag == "setup" ? L10n.text("Copied Setup Command") : L10n.text("Copy Setup Helper Command"),
-                            systemImage: copiedTerminalTag == "setup" ? "checkmark.circle.fill" : "doc.on.doc"
-                        )
-                    }
-                    Button {
-                        UIPasteboard.general.string = "sysctl kern.bootargs; pgrep -fl henge-agent || echo 'agent not running'"
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        copiedTerminalTag = "gps"
-                    } label: {
-                        Label(
-                            copiedTerminalTag == "gps" ? L10n.text("Copied GPS & BootArgs Check") : L10n.text("Copy GPS & BootArgs Check"),
-                            systemImage: copiedTerminalTag == "gps" ? "checkmark.circle.fill" : "location.viewfinder"
-                        )
-                    }
-                    Button {
-                        UIPasteboard.general.string = "system_profiler SPUSBDataType SPCameraDataType"
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        copiedTerminalTag = "usb"
-                    } label: {
-                        Label(
-                            copiedTerminalTag == "usb" ? L10n.text("Copied USB & Camera Check") : L10n.text("Copy USB & Camera Check"),
-                            systemImage: copiedTerminalTag == "usb" ? "checkmark.circle.fill" : "camera.viewfinder"
-                        )
-                    }
                 }
                 Section(L10n.text("Clipboard & Folder Sharing")) {
                     LabeledContent(L10n.text("Status"), value: helperRunning ? L10n.text("Active") : L10n.text("Not Configured"))

@@ -777,7 +777,7 @@ struct SessionView: View {
                     }
 
                     Button {
-                        UIPasteboard.general.string = "rm -rf ~/Library/Caches/com.apple.akd* ~/Library/Caches/com.apple.authkit* ~/Library/Caches/com.apple.AppleMediaServices* ~/Library/Caches/CloudKit/com.apple.akd* 2>/dev/null; killall -9 akd accountsd apsd cloudd 2>/dev/null; echo \"akd cache cleared\""
+                        UIPasteboard.general.string = "ADID_U=$(ps -eo user,comm | awk '/adid$/{print $1; exit}'); sudo rm -rf /Users/Shared/adi && sudo mkdir -p /Users/Shared/adi && sudo chown \"${ADID_U:-_fpsd}\" /Users/Shared/adi && sudo chmod 775 /Users/Shared/adi && rm -rf ~/Library/Caches/com.apple.akd* ~/Library/Caches/com.apple.authkit* ~/Library/Caches/com.apple.AppleMediaServices* ~/Library/Caches/CloudKit/com.apple.akd* 2>/dev/null; sudo killall -9 adid akd accountsd apsd cloudd 2>/dev/null; echo \"done\""
                         copiedTerminalTag = "appleid"
                     } label: {
                         HStack {

@@ -986,7 +986,7 @@ static void run_commands(HvXhci *x) {
    Magic Trackpad 2 is. */
 static void port_connect(HvXhci *x) {
     for (int p = 0; p < HV_XHCI_PORTS; p++) {
-        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)((p == 1 || p == 3) ? SPEED_HIGH : SPEED_FULL) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
+        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)(p == 3 ? 3 : (p == 1 ? SPEED_HIGH : SPEED_FULL)) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
         port_event(x, p);
     }
 }
@@ -1051,7 +1051,7 @@ static void reset(HvXhci *x) {
     x->cam_fid = 0;
     uvc_init_probe(x->uvc_probe);
     for (int p = 0; p < HV_XHCI_PORTS; p++)
-        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)((p == 1 || p == 3) ? SPEED_HIGH : SPEED_FULL) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
+        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)(p == 3 ? 3 : (p == 1 ? SPEED_HIGH : SPEED_FULL)) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
     update_irq(x);
 }
 

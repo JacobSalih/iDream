@@ -21,7 +21,7 @@
 
 <p align="center">
   <a href="https://github.com/jacobsalih/idream/releases"><img src="https://img.shields.io/github/downloads/jacobsalih/idream/total?style=flat-square&color=2E6BFF&labelColor=111111" alt="Downloads"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/jacobsalih/idream?style=flat-square&color=2E6BFF&labelColor=111111" alt="GPL-2.0-or-later"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/jacobsalih/idream?style=flat-square&color=2E6BFF&labelColor=111111" alt="GPL-3.0-or-later"></a>
 </p>
 
 ---
@@ -213,6 +213,9 @@ HENGE_IPA_OUT=./iDream.ipa ios/scripts/package_ipa.sh
 
 ## License & Copyright
 
-Released under the **GNU General Public License v2.0 or later ([GPL-2.0-or-later](LICENSE))**, derived from [`Leviidev/Henge`](https://github.com/Leviidev/Henge), [`BlkDev9/Henge`](https://github.com/BlkDev9/Henge), and [`iancheng64-cmd/ipac`](https://github.com/iancheng64-cmd/ipac). Because compiled binaries link `usbmuxd` and GPL components from `Husk`, distributed builds are also governed by the GPL; see [docs/licensing.md](docs/licensing.md) for details. Built-in high-memory entitlement provisioning references [`hugeBlack/GetMoreRam`](https://github.com/hugeBlack/GetMoreRam) and [`NexSideloading/iRAM-Plus`](https://github.com/NexSideloading/iRAM-Plus), utilizing the [`stossy11/StosSign`](https://github.com/stossy11/StosSign) SwiftPM package.
+Released under the **GNU General Public License v3.0 or later ([GPL-3.0-or-later](LICENSE))**, derived from [`Leviidev/Henge`](https://github.com/Leviidev/Henge), [`BlkDev9/Henge`](https://github.com/BlkDev9/Henge), and [`iancheng64-cmd/ipac`](https://github.com/iancheng64-cmd/ipac). Because compiled binaries link `usbmuxd` and GPL components from `Husk`, distributed builds are also governed by the GPL; see [docs/licensing.md](docs/licensing.md) for details. Built-in high-memory entitlement provisioning references [`hugeBlack/GetMoreRam`](https://github.com/hugeBlack/GetMoreRam) and [`NexSideloading/iRAM-Plus`](https://github.com/NexSideloading/iRAM-Plus), utilizing the [`stossy11/StosSign`](https://github.com/stossy11/StosSign) SwiftPM package.
 
 **Apple Copyright Notice**: Neither this repository nor any compiled `.ipa` releases contain any Apple macOS operating system images or boot firmware (`AVPBooter.vmapple2.bin`); all required system files are downloaded directly from Apple's official CDN by the user's device during installation.
+
+
+**Attribution & UI Legal Notice (GPL-3.0 Sections 5(d) & 7):** Any redistribution, fork, or derivative work incorporating code from this repository must preserve clear attribution to **iDream** by **Yakiv Salih** (https://github.com/JacobSalih/iDream) both in source/documentation and within the application's interactive user interface (Settings/About) alongside upstream Henge credits.

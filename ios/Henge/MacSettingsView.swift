@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 
 /// One Mac: what it has, and what can be done with it.
 struct MacSettingsView: View {
+    @AppStorage(CameraForwarder.qualityKey) private var cameraQuality = "1080p"
+    @State private var customWidthText = ""
+    @State private var customHeightText = ""
     @Environment(\.locale) private var interfaceLocale
     private enum ManageDialog {
         case confirmEject
@@ -383,44 +386,125 @@ struct MacSettingsView: View {
                 .padding(17)
                 .deskCard()
 
-                if Device.fittingScreen.height != 1080 {
+                if true {
+                    DeskHeading(L10n.text("Camera"))
+                    VStack(alignment: .leading, spacing: 10) {
+                        Picker(L10n.text("Camera Quality"), selection: $cameraQuality) {
+                            Text("480p").tag("480p")
+                            Text("720p").tag("720p")
+                            Text("1080p").tag("1080p")
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: cameraQuality) { _ in
+                            CameraForwarder.shared.restartIfRunning()
+                        }
+                        Text(L10n.text("Front UVC webcam capture quality passed to macOS (480p, 720p, or 1080p Full HD)."))
+                            .font(.system(size: 13))
+                            .foregroundStyle(Desk.dim)
+                    }
+                    .padding(17)
+                    .deskCard()
+
                     DeskHeading(L10n.text("Display"))
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 14) {
                         if mac.adaptsToHost {
                             if Device.isPad {
                                 Toggle(L10n.text("Retina High Resolution"), isOn: Binding(get: { mac.isRetina }, set: { mac.retina = $0; save() }))
                                     .font(.system(size: 16))
                                     .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
                             }
-                            Text(L10n.format("Auto-configured for this %@ at %@ × %@. Turn off \"Portable SSD Auto-Adapt\" above to lock resolution manually. Applies on next boot.", String(describing: Device.name), String(describing: mac.screen.width), String(describing: mac.screen.height)))
+                            Text(L10n.format("Auto-configured for this %@ at %@ × %@. Turn off \"Portable SSD Auto-Adapt\" above to choose manual presets or custom resolution. Applies on next boot.", String(describing: Device.name), String(describing: mac.screen.width), String(describing: mac.screen.height)))
                                 .font(.system(size: 13)).foregroundStyle(Desk.dim)
                         } else {
-                            Picker(L10n.text("Screen Resolution"), selection: Binding(get: {
-                                if mac.isRetina { return "retina" }
-                                if mac.screen.width == Device.performanceScreen.width,
-                                   mac.screen.height == Device.performanceScreen.height { return "performance" }
-                                if mac.screen.width == 1920, mac.screen.height == 1080 { return "wide" }
-                                return "fit"
-                            }, set: { choice in
-                                mac.retina = choice == "retina"
-                                switch choice {
-                                case "retina": break
-                                case "performance": (mac.screenWidth, mac.screenHeight) = Device.performanceScreen
-                                case "wide": (mac.screenWidth, mac.screenHeight) = (1920, 1080)
-                                default: (mac.screenWidth, mac.screenHeight) = Device.fittingScreen
+                            let resolutionGroups: [(String, [(String, Int, Int)])] = [
+                                ("iPad Pro 13″ (M5)", [("100%", 2752, 2064), ("60%", 1652, 1238), ("50%", 1376, 1032)]),
+                                ("iPad Pro 11″ (M5)", [("100%", 2420, 1668), ("60%", 1452, 1002), ("50%", 1210, 834)]),
+                                ("iPad mini (A20 Pro)", [("100%", 2316, 1512), ("60%", 1390, 908), ("50%", 1158, 756)]),
+                                ("iPhone Duo (Unfolded)", [("100%", 2670, 1878), ("60%", 1602, 1128), ("50%", 1336, 940)]),
+                                ("iPhone 18 Pro", [("100%", 2622, 1206), ("60%", 1574, 724), ("50%", 1312, 604)]),
+                                ("iPhone 18 Pro Max", [("100%", 2868, 1320), ("60%", 1720, 792), ("50%", 1434, 660)])
+                            ]
+
+                            ForEach(resolutionGroups, id: \.0) { group in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(group.0)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(Desk.dim)
+                                    HStack(spacing: 8) {
+                                        ForEach(group.1, id: \.0) { step in
+                                            let isMatch = !mac.isRetina && mac.screen.width == step.1 && mac.screen.height == step.2
+                                            Button {
+                                                mac.retina = false
+                                                mac.screenWidth = step.1
+                                                mac.screenHeight = step.2
+                                                customWidthText = "\(step.1)"
+                                                customHeightText = "\(step.2)"
+                                                save()
+                                            } label: {
+                                                VStack(spacing: 2) {
+                                                    Text(step.0)
+                                                        .font(.system(size: 12, weight: .bold))
+                                                    Text("\(step.1)×\(step.2)")
+                                                        .font(.system(size: 11, design: .monospaced))
+                                                }
+                                                .frame(maxWidth: .infinity)
+                                                .padding(.vertical, 8)
+                                                .background(isMatch ? Desk.accent : Desk.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                                .foregroundStyle(isMatch ? Color.white : Desk.text)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
+                                        }
+                                    }
                                 }
-                                save()
-                            })) {
-                                if Device.isPad {
-                                    Text("Retina").tag("retina")
-                                    Text(L10n.text("Performance")).tag("performance")
-                                }
-                                Text(L10n.text("Fit Screen")).tag("fit")
-                                Text("16:9").tag("wide")
                             }
-                            .pickerStyle(.segmented)
-                            .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
-                            Text(L10n.format("%@ × %@. %@Applies on next boot.", String(describing: mac.screen.width), String(describing: mac.screen.height), String(describing: Device.isPad ? L10n.text("\"Performance\" reduces GPU load by ~30%. ") : "")))
+
+                            divider.padding(.vertical, 2)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(L10n.text("Custom Resolution"))
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(Desk.dim)
+                                HStack(spacing: 8) {
+                                    TextField("Width", text: $customWidthText)
+                                        .keyboardType(.numberPad)
+                                        .font(.system(size: 14, design: .monospaced))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 8)
+                                        .background(Desk.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    Text("×")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(Desk.dim)
+                                    TextField("Height", text: $customHeightText)
+                                        .keyboardType(.numberPad)
+                                        .font(.system(size: 14, design: .monospaced))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 8)
+                                        .background(Desk.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    Button(L10n.text("Apply")) {
+                                        if let w = Int(customWidthText.trimmingCharacters(in: .whitespaces)),
+                                           let h = Int(customHeightText.trimmingCharacters(in: .whitespaces)),
+                                           w >= 640, w <= 5120, h >= 480, h <= 3200 {
+                                            mac.retina = false
+                                            mac.screenWidth = w
+                                            mac.screenHeight = h
+                                            save()
+                                        }
+                                    }
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(Desk.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    .foregroundStyle(Color.white)
+                                    .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
+                                }
+                            }
+                            .onAppear {
+                                if customWidthText.isEmpty { customWidthText = "\(mac.screen.width)" }
+                                if customHeightText.isEmpty { customHeightText = "\(mac.screen.height)" }
+                            }
+
+                            Text(L10n.format("Active resolution: %@ × %@. Applies on next boot.", String(describing: mac.screen.width), String(describing: mac.screen.height)))
                                 .font(.system(size: 13)).foregroundStyle(Desk.dim)
                         }
                     }

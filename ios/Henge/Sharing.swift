@@ -61,6 +61,10 @@ enum Sharing {
     /// Henge can't see what has the keyboard, so it must not submit anything by itself. Opening Terminal for them
     /// through Spotlight was tried: when Spotlight was slow the text went to a web search, and it could as easily
     /// have gone to a chat.
+    static var setUpCommandText: String {
+        "osascript -e 'do shell script \"mkdir -p /usr/local/bin && curl -fsSL http://192.168.64.1:8765/henge-agent -o /usr/local/bin/henge-agent && chmod +x /usr/local/bin/henge-agent && nohup /usr/local/bin/henge-agent >/tmp/henge-agent.log 2>&1 &\" with administrator privileges'"
+    }
+
     static func typeSetUpCommand() async {
         await Keys.typeSlowly(setUpCommand)
     }
@@ -397,6 +401,7 @@ final class MicForwarder {
 /// Captures iPad front camera frames as MJPEG when macOS opens the UVC webcam.
 final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     static let shared = CameraForwarder()
+    static let qualityKey = "henge.camera.quality"
     private let queue = DispatchQueue(label: "com.henge.camera", qos: .userInitiated)
     private var session: AVCaptureSession?
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
@@ -445,6 +450,26 @@ final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         }
     }
 
+    func restartIfRunning() {
+        queue.async {
+            guard self.session != nil else { return }
+            self.stopLocked()
+            self.startLocked()
+        }
+    }
+
+    private func selectedPreset() -> (AVCaptureSession.Preset, CGFloat) {
+        let q = UserDefaults.standard.string(forKey: Self.qualityKey) ?? "1080p"
+        switch q {
+        case "480p":
+            return (.vga640x480, 0.70)
+        case "720p":
+            return (.hd1280x720, 0.74)
+        default:
+            return (.hd1920x1080, 0.78)
+        }
+    }
+
     private func startLocked() {
         guard session == nil else { return }
         let discovery = AVCaptureDevice.DiscoverySession(
@@ -460,7 +485,12 @@ final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
 
         let cap = AVCaptureSession()
         cap.beginConfiguration()
-        if cap.canSetSessionPreset(.vga640x480) {
+        let (desiredPreset, _) = selectedPreset()
+        if cap.canSetSessionPreset(desiredPreset) {
+            cap.sessionPreset = desiredPreset
+        } else if cap.canSetSessionPreset(.hd1280x720) {
+            cap.sessionPreset = .hd1280x720
+        } else if cap.canSetSessionPreset(.vga640x480) {
             cap.sessionPreset = .vga640x480
         }
         if cap.canAddInput(input) {
@@ -488,13 +518,14 @@ final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         let now = DispatchTime.now().uptimeNanoseconds
-        if now &- lastFrameNs < 40_000_000 { return } /* cap at ~25 fps */
+        if now &- lastFrameNs < 35_000_000 { return } /* cap at ~28 fps */
         lastFrameNs = now
 
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let ciImage = CIImage(cvPixelBuffer: pb)
         let cs = CGColorSpaceCreateDeviceRGB()
-        guard let jpeg = ciContext.jpegRepresentation(of: ciImage, colorSpace: cs, options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.65]) else { return }
+        let (_, jpegQuality) = selectedPreset()
+        guard let jpeg = ciContext.jpegRepresentation(of: ciImage, colorSpace: cs, options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: jpegQuality]) else { return }
         jpeg.withUnsafeBytes { raw in
             guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
             _ = henge_vm_camera_push(base, UInt32(jpeg.count))

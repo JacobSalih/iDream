@@ -43,7 +43,7 @@ enum { CC_SUCCESS = 1, CC_TRB_ERROR = 5, CC_STALL = 6, CC_SLOTS_FULL = 9, CC_SLO
 #define PORT_CEC (1u << 23)
 #define PORT_CHANGES (PORT_CSC | PORT_PEC | PORT_WRC | PORT_OCC | PORT_PRC | PORT_PLC | PORT_CEC)
 #define SPEED_FULL 1
-#define SPEED_HIGH 3 /* xHCI PSIV 3 = High-Speed (480 Mbps) */
+#define SPEED_HIGH 2
 
 /* ---- the devices' descriptors ---- */
 
@@ -127,50 +127,60 @@ static const uint8_t tp_config_desc[34] = {
 static const char *const tp_strings[] = {NULL, "Apple Inc.", "Magic Trackpad 2", "HengeVM"};
 
 
-/* Port 4: USB Video Class (UVC 1.1) Front Camera (640x480 MJPEG, Bulk IN EP1) */
+/* Port 4: USB Video Class (UVC 1.1) Front Camera (1080p/720p/480p MJPEG, Bulk IN EP1) */
 static const uint8_t cam_device_desc[18] = {
     18, 1, 0x00, 0x02, 0xef, 0x02, 0x01, 64, /* USB 2.0, Misc/IAD, EP0 64 bytes */
-    0x6d, 0x04, 0x25, 0x08,                   /* Standard UVC Camera IDs */
+    0xac, 0x05, 0x14, 0x85,                   /* Apple FaceTime HD Camera IDs */
     0x00, 0x01, 1, 2, 3, 1,
 };
 
-static const uint8_t cam_config_desc[155] = {
-    /* Configuration Descriptor (9) */
-    9, 2, 155, 0, 2, 1, 0, 0x80, 250,
+static const uint8_t cam_config_desc[203] = {
+    /* Configuration Descriptor (9) - wTotalLength = 203 */
+    9, 2, 203, 0, 2, 1, 0, 0x80, 250,
     /* Interface Association Descriptor (8): VideoControl (0) + VideoStreaming (1) */
     8, 11, 0, 2, 14, 3, 0, 2,
     /* Standard VideoControl Interface 0, Alt 0 (9) */
     9, 4, 0, 0, 0, 14, 1, 0, 2,
-    /* Class-Specific VC Header (13) - total VC CS = 52 */
-    13, 36, 1, 0x10, 0x01, 52, 0, 0x80, 0x8d, 0x5b, 0x00, 1, 1,
+    /* Class-Specific VC Header (13) - total VC CS = 40 */
+    13, 36, 1, 0x10, 0x01, 40, 0, 0x80, 0x8d, 0x5b, 0x00, 1, 1,
     /* Input Terminal Descriptor - Camera ID 1 (18) */
     18, 36, 2, 1, 0x01, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0,
-    /* Processing Unit Descriptor - ID 3, source 1 (12) */
-    12, 36, 5, 3, 1, 0, 0, 2, 0x01, 0x00, 0, 0,
-    /* Output Terminal Descriptor - USB Streaming ID 2, source 3 (9) */
-    9, 36, 3, 2, 0x01, 0x01, 0, 3, 0,
+    /* Output Terminal Descriptor - USB Streaming ID 2, source 1 (9) */
+    9, 36, 3, 2, 0x01, 0x01, 0, 1, 0,
     /* Standard VideoStreaming Interface 1, Alt 0 (9) - 1 Bulk IN EP */
     9, 4, 1, 0, 1, 14, 2, 0, 2,
-    /* Class-Specific VS Input Header (14) - total VS CS = 61 */
-    14, 36, 1, 1, 61, 0, 0x81, 0, 2, 0, 0, 0, 1, 0,
-    /* VS MJPEG Format Descriptor (11) */
-    11, 36, 6, 1, 1, 1, 1, 0, 0, 0, 0,
-    /* VS MJPEG Frame Descriptor 640x480 @ 30fps (30) */
-    30, 36, 7, 1,
-    0x80, 0x02, 0xe0, 0x01,             /* 640 x 480 */
-    0x00, 0x00, 0x94, 0x00,             /* min bit rate */
-    0x00, 0x00, 0xca, 0x08,             /* max bit rate */
-    0x00, 0x60, 0x09, 0x00,             /* max frame buffer = 614400 */
-    0x15, 0x16, 0x05, 0x00,             /* default interval = 333333 (30 fps) */
-    1,
-    0x15, 0x16, 0x05, 0x00,             /* discrete interval 30 fps */
-    /* VS Color Matching Descriptor (6) */
+    /* Class-Specific VS Input Header (14) - total VS CS = 121 */
+    14, 36, 1, 1, 121, 0, 0x81, 0, 2, 0, 0, 0, 1, 0,
+    /* Class-Specific VS Format MJPEG (11) - Format 1, 3 frame descriptors */
+    11, 36, 6, 1, 3, 1, 1, 0, 0, 0, 0,
+    /* Class-Specific VS Frame MJPEG (30) - Frame 1: 1920x1080 @ 30fps */
+    30, 36, 7, 1, 0x00,
+    0x80, 0x07, 0x38, 0x04,                         /* 1920 x 1080 */
+    0x00, 0x00, 0xca, 0x08, 0x00, 0x00, 0xca, 0x08, /* min/max bit rate */
+    0x00, 0x48, 0x3f, 0x00,                         /* max frame buffer = 4147200 */
+    0x15, 0x16, 0x05, 0x00,                         /* default interval = 333333 (30fps) */
+    1, 0x15, 0x16, 0x05, 0x00,
+    /* Class-Specific VS Frame MJPEG (30) - Frame 2: 1280x720 @ 30fps */
+    30, 36, 7, 2, 0x00,
+    0x00, 0x05, 0xd0, 0x02,                         /* 1280 x 720 */
+    0x00, 0x00, 0xca, 0x08, 0x00, 0x00, 0xca, 0x08,
+    0x00, 0x20, 0x1c, 0x00,                         /* max frame buffer = 1843200 */
+    0x15, 0x16, 0x05, 0x00,
+    1, 0x15, 0x16, 0x05, 0x00,
+    /* Class-Specific VS Frame MJPEG (30) - Frame 3: 640x480 @ 30fps */
+    30, 36, 7, 3, 0x00,
+    0x80, 0x02, 0xe0, 0x01,                         /* 640 x 480 */
+    0x00, 0x00, 0xca, 0x08, 0x00, 0x00, 0xca, 0x08,
+    0x00, 0x60, 0x09, 0x00,                         /* max frame buffer = 614400 */
+    0x15, 0x16, 0x05, 0x00,
+    1, 0x15, 0x16, 0x05, 0x00,
+    /* Color Matching Descriptor (6) */
     6, 36, 13, 1, 1, 4,
-    /* Standard Bulk IN Endpoint Descriptor EP1 IN 0x81 (7) */
+    /* Standard Endpoint Descriptor (7) - Bulk IN EP1, 512 bytes */
     7, 5, 0x81, 2, 0x00, 0x02, 0,
 };
 
-static const char *const cam_strings[] = {NULL, "Henge", "iPad Front Camera", "HengeCAM1"};
+static const char *const cam_strings[] = {NULL, "Apple Inc.", "iPad Front Camera", "HengeCAM1"};
 
 static hv_xhci_cam_cb cam_state_cb;
 
@@ -187,11 +197,11 @@ static void uvc_init_probe(uint8_t p[34]) {
     memset(p, 0, 34);
     p[0] = 0x01; p[1] = 0x00; /* bmHint = dwFrameInterval */
     p[2] = 1;                 /* bFormatIndex = 1 (MJPEG) */
-    p[3] = 1;                 /* bFrameIndex = 1 (640x480) */
+    p[3] = 1;                 /* bFrameIndex = 1 (1920x1080) */
     /* dwFrameInterval = 333333 (0x00051615) */
     p[4] = 0x15; p[5] = 0x16; p[6] = 0x05; p[7] = 0x00;
-    /* dwMaxVideoFrameSize = 614400 (0x00096000) */
-    p[18] = 0x00; p[19] = 0x60; p[20] = 0x09; p[21] = 0x00;
+    /* dwMaxVideoFrameSize = 4147200 (0x003f4800) */
+    p[18] = 0x00; p[19] = 0x48; p[20] = 0x3f; p[21] = 0x00;
     /* dwMaxPayloadTransferSize = 16384 (0x00004000) */
     p[22] = 0x00; p[23] = 0x40; p[24] = 0x00; p[25] = 0x00;
     /* dwClockFrequency = 6000000 */
@@ -628,10 +638,16 @@ static void run_ep0(HvXhci *x, int slot) {
                     rd(x, buf, ubuf, copy_n);
                     if (!x->uvc_probe[2]) uvc_init_probe(x->uvc_probe);
                     memcpy(x->uvc_probe, ubuf, copy_n);
-                    /* Enforce fixed frame size & bulk payload size */
+                    /* Honor negotiated frame index (1=1080p, 2=720p, 3=480p) & bulk payload size */
+                    uint8_t fidx = x->uvc_probe[3];
+                    if (fidx < 1 || fidx > 3) fidx = 1;
                     x->uvc_probe[2] = 1;
-                    x->uvc_probe[3] = 1;
-                    x->uvc_probe[18] = 0x00; x->uvc_probe[19] = 0x60; x->uvc_probe[20] = 0x09; x->uvc_probe[21] = 0x00;
+                    x->uvc_probe[3] = fidx;
+                    uint32_t max_frame = (fidx == 1) ? 4147200u : (fidx == 2 ? 1843200u : 614400u);
+                    x->uvc_probe[18] = (uint8_t)(max_frame & 0xff);
+                    x->uvc_probe[19] = (uint8_t)((max_frame >> 8) & 0xff);
+                    x->uvc_probe[20] = (uint8_t)((max_frame >> 16) & 0xff);
+                    x->uvc_probe[21] = (uint8_t)((max_frame >> 24) & 0xff);
                     x->uvc_probe[22] = 0x00; x->uvc_probe[23] = 0x40; x->uvc_probe[24] = 0x00; x->uvc_probe[25] = 0x00;
                     if ((setup[3] == 0x02) && !x->uvc_streaming) {
                         x->uvc_streaming = 1;

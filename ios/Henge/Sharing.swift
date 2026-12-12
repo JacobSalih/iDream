@@ -406,6 +406,8 @@ final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     private var session: AVCaptureSession?
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private var lastFrameNs: UInt64 = 0
+    private var negotiatedFrameIndex: Int = 1
+    private var pushedFrames: UInt64 = 0
 
     private override init() {
         super.init()
@@ -414,7 +416,7 @@ final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     func register() {
         henge_vm_set_camera_callback { active in
             if active != 0 {
-                CameraForwarder.shared.start()
+                CameraForwarder.shared.start(frameIndex: Int(active))
             } else {
                 CameraForwarder.shared.stop()
             }
@@ -426,8 +428,11 @@ final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         stop()
     }
 
-    func start() {
+    func start(frameIndex: Int = 1) {
         queue.async {
+            if (1...3).contains(frameIndex) {
+                self.negotiatedFrameIndex = frameIndex
+            }
             if self.session != nil { return }
             let status = AVCaptureDevice.authorizationStatus(for: .video)
             HengeLog.log("camera", "UVC stream requested; auth status = \(status.rawValue)")
@@ -484,6 +489,7 @@ final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         guard let input = try? AVCaptureDeviceInput(device: device) else { return }
 
         let cap = AVCaptureSession()
+        cap.automaticallyConfiguresApplicationAudioSession = false
         cap.beginConfiguration()
         let (desiredPreset, _) = selectedPreset()
         if cap.canSetSessionPreset(desiredPreset) {
@@ -522,13 +528,34 @@ final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         lastFrameNs = now
 
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let ciImage = CIImage(cvPixelBuffer: pb)
+        var ciImage = CIImage(cvPixelBuffer: pb)
+        let targetSize: CGSize
+        switch negotiatedFrameIndex {
+        case 2: targetSize = CGSize(width: 1280, height: 720)
+        case 3: targetSize = CGSize(width: 640, height: 480)
+        default: targetSize = CGSize(width: 1920, height: 1080)
+        }
+        let srcExtent = ciImage.extent
+        if srcExtent.width > 0 && srcExtent.height > 0 &&
+            (Int(srcExtent.width) != Int(targetSize.width) || Int(srcExtent.height) != Int(targetSize.height)) {
+            let scale = max(targetSize.width / srcExtent.width, targetSize.height / srcExtent.height)
+            let scaled = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            let cropX = scaled.extent.origin.x + (scaled.extent.width - targetSize.width) * 0.5
+            let cropY = scaled.extent.origin.y + (scaled.extent.height - targetSize.height) * 0.5
+            ciImage = scaled.cropped(to: CGRect(x: cropX, y: cropY, width: targetSize.width, height: targetSize.height))
+                .transformed(by: CGAffineTransform(translationX: -cropX, y: -cropY))
+        }
         let cs = CGColorSpaceCreateDeviceRGB()
         let (_, jpegQuality) = selectedPreset()
         guard let jpeg = ciContext.jpegRepresentation(of: ciImage, colorSpace: cs, options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: jpegQuality]) else { return }
         jpeg.withUnsafeBytes { raw in
             guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-            _ = henge_vm_camera_push(base, UInt32(jpeg.count))
+            if henge_vm_camera_push(base, UInt32(jpeg.count)) != 0 {
+                pushedFrames &+= 1
+                if pushedFrames == 1 {
+                    HengeLog.log("camera", "first UVC frame pushed (\(Int(targetSize.width))x\(Int(targetSize.height)), \(jpeg.count) B)")
+                }
+            }
         }
     }
 }

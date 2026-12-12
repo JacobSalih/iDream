@@ -649,12 +649,12 @@ static void run_ep0(HvXhci *x, int slot) {
                     x->uvc_probe[20] = (uint8_t)((max_frame >> 16) & 0xff);
                     x->uvc_probe[21] = (uint8_t)((max_frame >> 24) & 0xff);
                     x->uvc_probe[22] = 0x00; x->uvc_probe[23] = 0x40; x->uvc_probe[24] = 0x00; x->uvc_probe[25] = 0x00;
-                    if ((setup[3] == 0x02) && !x->uvc_streaming) {
+                    if (setup[3] == 0x02) {
                         x->uvc_streaming = 1;
                         x->cam_off = 0;
                         x->cam_len = 0;
                         x->cam_pkt_rem = 0;
-                        cam_notify_state(1);
+                        cam_notify_state((int)fidx);
                     }
                 }
                 if (x->slots[slot].dev == 1 && want >= 2) {

@@ -66,8 +66,7 @@ static void patch_boot_args_cmdline(uint64_t ba_off) {
     memcpy(cmd + len, arg, alen + 1);
     if (!ba_cmd_logged) {
         ba_cmd_logged = 1;
-        fprintf(stderr, "hengevm: device tree: injected amfi_get_out_of_my_way=1 into boot_args at RAM +%llx
-",
+        fprintf(stderr, "hengevm: device tree: injected amfi_get_out_of_my_way=1 into boot_args at RAM +%llx\n",
                 (unsigned long long)ba_off);
     }
 }

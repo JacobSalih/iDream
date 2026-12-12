@@ -218,4 +218,4 @@ Released under the **GNU General Public License v3.0 or later ([GPL-3.0-or-later
 **Apple Copyright Notice**: Neither this repository nor any compiled `.ipa` releases contain any Apple macOS operating system images or boot firmware (`AVPBooter.vmapple2.bin`); all required system files are downloaded directly from Apple's official CDN by the user's device during installation.
 
 
-**Attribution & UI Legal Notice (GPL-3.0 Sections 5(d) & 7):** Any redistribution, fork, or derivative work incorporating code from this repository must preserve clear attribution to **iDream** by **Yakiv Salih** (https://github.com/JacobSalih/iDream) both in source/documentation and within the application's interactive user interface (Settings/About) alongside upstream Henge credits.
+**Attribution & UI Legal Notice (GPL-3.0 Sections 5(d) & 7):** Any redistribution, fork, or derivative work incorporating code from this repository must preserve clear attribution to **iDream** by **Jacob Salih** (https://github.com/JacobSalih/iDream) both in source/documentation and within the application's interactive user interface (Settings/About) alongside upstream Henge credits.

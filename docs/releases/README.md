@@ -4,7 +4,7 @@ Default local output directory for packaged builds is `~/Downloads/iDream-Releas
 
 | Version | Notes | Status |
 | --- | --- | --- |
-| [0.0.3](v0.0.3.md) | Live iPad GPS / Location forwarding (Find My & Maps), Bonjour / mDNS local network bridge (`224.0.0.251:5353`), live Microphone input (`virtio-snd` capture stream), UVC 1.1 Front Camera passthrough (`xHCI` port 4), and LiveContainer JIT / StikDebug polish | Active Release |
+| [0.0.3](v0.0.3.md) | UVC 1.1 Front Camera passthrough (480p/720p/1080p) with multi-TRB MJPEG fixes, live Microphone input (`virtio-snd`), Bonjour / mDNS local network bridge (`224.0.0.251:5353`), expanded Display presets, redesigned Session Details UI with one-tap Terminal commands, and LiveContainer JIT / stability polish | Active Release |
 | [0.0.2](v0.0.2.md) | Full native Apple Account (iCloud) & Family Sharing on macOS 27.2 (Golden Gate), live `IODeviceTree` root `compatible` spoofing (`dt_fixup`) bypassing `MobileGestalt` VM checks, GSA / Anisette provisioning fix (`VMM=0`), MacBook Pro 14-inch (`Mac17,13`, M5 Pro) preset & unified ECID identity | Previous Release |
 | [0.0.1](v0.0.1.md) | Initial public iDream release: full rebrand preserving `com.henge.app`, Apple Silicon M5 hardware identity spoofing, 512 GB virtual SSD expansion, fixed Apple Developer auth & live Anisette overrides, built-in StikJIT & GetMoreRam (`No-Footprint` RAM), 120 Hz Metal GPU tuning, portable USB-C SSD support, Sill trackpad/direct touch & standalone Mac app mode | Previous Release |
 

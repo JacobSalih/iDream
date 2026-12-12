@@ -51,6 +51,25 @@ static uint64_t final_off, final_len; /* the tree boot_args names, once known */
 static int have_final, final_adt; /* final_adt: Apple's magic-less ADT, not an FDT blob */
 static uint64_t passes, magic_seen, magic_valid, string_hits; /* what the scan saw, for the stop summary */
 static int magic_logged, ba_logged;
+static uint64_t final_ba_off;
+static int have_final_ba_off, ba_cmd_logged;
+
+static void patch_boot_args_cmdline(uint64_t ba_off) {
+    if (ba_off + 112 + 608 > ram_size) return;
+    char *cmd = (char *)(ram + ba_off + 112);
+    size_t len = strnlen(cmd, 607);
+    cmd[len] = 0;
+    if (strstr(cmd, "amfi_get_out_of_my_way")) return;
+    const char *arg = len > 0 ? " amfi_get_out_of_my_way=1" : "amfi_get_out_of_my_way=1";
+    size_t alen = strlen(arg);
+    if (len + alen >= 607) return;
+    memcpy(cmd + len, arg, alen + 1);
+    if (!ba_cmd_logged) {
+        ba_cmd_logged = 1;
+        fprintf(stderr, "hengevm: device tree: injected amfi_get_out_of_my_way=1 into boot_args at RAM +%llx\n",
+                (unsigned long long)ba_off);
+    }
+}
 static uint64_t final_span; /* the held ADT's walked size; a short slot can grow it */
 static uint64_t final_pub_len; /* DeviceTree length as boot_args publishes it */
 static uint64_t final_len_off; /* RAM offset of that length field, if boot_args named the tree */
@@ -496,6 +515,8 @@ int hv_dt_fixup_start(uint8_t *r, uint64_t size, uint64_t base, const char *prod
     property_scan_at = 0;
     passes = magic_seen = magic_valid = string_hits = 0;
     magic_logged = ba_logged = 0;
+    final_ba_off = 0;
+    have_final_ba_off = ba_cmd_logged = 0;
     started = last_pass = 0;
     if (!r) return 0;
     if (product_name && *product_name) {
@@ -508,7 +529,7 @@ int hv_dt_fixup_start(uint8_t *r, uint64_t size, uint64_t base, const char *prod
             fprintf(stderr, "hengevm: device tree: \"%s\" is longer than the model slot; leaving it\n", model_id);
         else snprintf(want_model, sizeof want_model, "%s", model_id);
     }
-    active = want_name[0] || want_model[0] || have_identity;
+    active = 1; /* always watch boot_args for amfi_get_out_of_my_way=1 */
     if (active) {
         started = now();
         fprintf(stderr, "hengevm: device tree: watching for the guest's tree (name \"%s\", model \"%s\")\n",
@@ -555,6 +576,7 @@ static int in_tracked_adt(uint64_t hoff) {
 
 /* Rewrite the held final tree in its own format. */
 static int patch_final(void) {
+    if (have_final_ba_off) patch_boot_args_cmdline(final_ba_off);
     patch_real = 1; /* the final tree is this machine's, named by boot_args */
     if (final_adt) {
         uint64_t span = final_span;
@@ -700,6 +722,9 @@ static void find_boot_args_tree(void) {
                 dt_pa - ram_base + dt_len > ram_size) continue;
             uint64_t dt_off = dt_pa - ram_base;
             if (looks_like_tree(ram + dt_off, dt_len) && hv_dt_fixup_tree(dt_off, dt_len)) {
+                final_ba_off = off;
+                have_final_ba_off = 1;
+                patch_boot_args_cmdline(off);
                 if (c == 0) { /* the length field patch_final republishs after a grow */
                     final_len_off = off + 104;
                     have_final_len_off = 1;

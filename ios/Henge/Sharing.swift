@@ -425,8 +425,10 @@ final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         queue.async {
             if self.session != nil { return }
             let status = AVCaptureDevice.authorizationStatus(for: .video)
+            HengeLog.log("camera", "UVC stream requested; auth status = \(status.rawValue)")
             if status == .notDetermined {
                 AVCaptureDevice.requestAccess(for: .video) { granted in
+                    HengeLog.log("camera", "camera access prompt result: \(granted)")
                     if granted {
                         self.queue.async { self.startLocked() }
                     }
@@ -445,7 +447,15 @@ final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
 
     private func startLocked() {
         guard session == nil else { return }
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else { return }
+        let discovery = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInWideAngleCamera, .builtInUltraWideCamera],
+            mediaType: .video,
+            position: .front
+        )
+        guard let device = discovery.devices.first ?? AVCaptureDevice.default(for: .video) else {
+            HengeLog.log("camera", "no front camera device available")
+            return
+        }
         guard let input = try? AVCaptureDeviceInput(device: device) else { return }
 
         let cap = AVCaptureSession()

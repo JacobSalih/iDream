@@ -43,7 +43,7 @@ enum { CC_SUCCESS = 1, CC_TRB_ERROR = 5, CC_STALL = 6, CC_SLOTS_FULL = 9, CC_SLO
 #define PORT_CEC (1u << 23)
 #define PORT_CHANGES (PORT_CSC | PORT_PEC | PORT_WRC | PORT_OCC | PORT_PRC | PORT_PLC | PORT_CEC)
 #define SPEED_FULL 1
-#define SPEED_HIGH 2
+#define SPEED_HIGH 3 /* xHCI PSIV 3 = High-Speed (480 Mbps) */
 
 /* ---- the devices' descriptors ---- */
 
@@ -570,6 +570,11 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
     } else if ((type & 0x60) == 0x20 || (type == 0x00 && (req == 1 || req == 3)) || (type == 0x01 && req == 11) ||
                (type == 0x02 && (req == 1 || req == 3)) ||
                ((type & 0x60) == 0x40 && x->slots[slot].dev == 1)) {
+        if (x->slots[slot].dev == 3 && x->uvc_streaming &&
+            ((type == 0x02 && req == 1 && setup[4] == 0x81) || (type == 0x01 && req == 11 && setup[4] == 1 && value == 0))) {
+            x->uvc_streaming = 0;
+            cam_notify_state(0);
+        }
         /* SET_IDLE, SET_PROTOCOL, SET_REPORT (the trackpad's multitouch switch and friends): accepted.
            Vendor requests to the trackpad too: stalling one may be what stops the guest's
            driver handshake cold, and we cannot tell what it wants yet. */

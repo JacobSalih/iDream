@@ -759,7 +759,7 @@ struct SessionView: View {
                     }
 
                     Button {
-                        UIPasteboard.general.string = "sudo diskutil apfs resizeContainer disk0s2 0"
+                        UIPasteboard.general.string = "yes | sudo diskutil repairDisk disk0; sudo diskutil apfs resizeContainer disk0s2 0"
                         copiedTerminalTag = "resize"
                     } label: {
                         HStack {

@@ -376,7 +376,11 @@ final class Installer: NSObject, ObservableObject {
                                                            validating: driveTarget)
                 return dest
             } catch {
-                if error is RestoreDownloadError || (error as? RangedDownload.Failure)?.shouldRestartPartialDownload == true {
+                if error is RestoreDownloadError {
+                    HengeLog.log("install", "validation failed for \(part.lastPathComponent): \(error.localizedDescription)")
+                    throw error
+                }
+                if (error as? RangedDownload.Failure)?.shouldRestartPartialDownload == true {
                     guard RestoreImageValidation.isManagedFile(part, in: directory) else { throw error }
                     _ = try MachineStorageSafety.removeRegularFile(part, approvedRoot: approvedRoot, validating: driveTarget)
                 }

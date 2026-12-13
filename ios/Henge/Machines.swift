@@ -211,10 +211,40 @@ final class Machines: ObservableObject {
         }
     }
 
-    nonisolated static var root: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("Machines", isDirectory: true)
-    }
+    nonisolated static let root: URL = {
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let visibleRoot = docs.appendingPathComponent("Machines", isDirectory: true)
+        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let legacyRoot = appSupport.appendingPathComponent("Machines", isDirectory: true)
+
+        if fm.fileExists(atPath: legacyRoot.path) {
+            if !fm.fileExists(atPath: visibleRoot.path) {
+                try? fm.createDirectory(at: docs, withIntermediateDirectories: true)
+                try? fm.moveItem(at: legacyRoot, to: visibleRoot)
+            } else if let entries = try? fm.contentsOfDirectory(at: legacyRoot, includingPropertiesForKeys: nil) {
+                for src in entries {
+                    let dst = visibleRoot.appendingPathComponent(src.lastPathComponent, isDirectory: true)
+                    if !fm.fileExists(atPath: dst.path) {
+                        try? fm.moveItem(at: src, to: dst)
+                    } else if src.lastPathComponent == "Restore images",
+                              let images = try? fm.contentsOfDirectory(at: src, includingPropertiesForKeys: nil) {
+                        for img in images {
+                            let imgDst = dst.appendingPathComponent(img.lastPathComponent)
+                            if !fm.fileExists(atPath: imgDst.path) {
+                                try? fm.moveItem(at: img, to: imgDst)
+                            }
+                        }
+                        try? fm.removeItem(at: src)
+                    }
+                }
+                if (try? fm.contentsOfDirectory(atPath: legacyRoot.path))?.isEmpty == true {
+                    try? fm.removeItem(at: legacyRoot)
+                }
+            }
+        }
+        return visibleRoot
+    }()
     nonisolated static func directory(for id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }
     nonisolated static func unmountedDirectory(for id: UUID) -> URL {
         URL(fileURLWithPath: NSTemporaryDirectory())

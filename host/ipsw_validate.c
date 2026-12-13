@@ -1,7 +1,9 @@
 #include "ipsw_validate.h"
 
+#include <errno.h>
 #include <plist/plist.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -77,17 +79,30 @@ static int has_valid_manifest(zip_t *archive, plist_t manifest, const char *expe
 
 int hv_ipsw_validate(const char *path, const char *expected_build) {
     struct stat file_stat;
-    if (!path || stat(path, &file_stat) != 0 || !S_ISREG(file_stat.st_mode) || file_stat.st_size < 32) return -1;
+    if (!path || stat(path, &file_stat) != 0 || !S_ISREG(file_stat.st_mode) || file_stat.st_size < 32) {
+        fprintf(stderr, "[ipsw-validate] stat/size failed for %s (errno=%d)\n", path ? path : "(null)", errno);
+        return -1;
+    }
     int zip_error = 0;
     zip_t *archive = zip_open(path, ZIP_RDONLY | ZIP_CHECKCONS, &zip_error);
-    if (!archive) return -1;
+    if (!archive) {
+        zip_error_t ze;
+        zip_error_init_with_code(&ze, zip_error);
+        fprintf(stderr, "[ipsw-validate] zip_open failed for %s: code=%d (%s)\n", path, zip_error, zip_error_strerror(&ze));
+        zip_error_fini(&ze);
+        return -1;
+    }
     int result = -1;
     zip_int64_t entries = zip_get_num_entries(archive, 0);
     zip_stat_t st;
     zip_stat_init(&st);
     if (entries < 2 || entries > MAX_ARCHIVE_ENTRIES ||
         zip_stat(archive, "BuildManifest.plist", 0, &st) != 0 || !(st.valid & ZIP_STAT_SIZE) ||
-        st.size == 0 || st.size > MAX_MANIFEST_BYTES) goto done;
+        st.size == 0 || st.size > MAX_MANIFEST_BYTES) {
+        fprintf(stderr, "[ipsw-validate] manifest stat failed for %s (entries=%lld, size=%llu)\n",
+                path, (long long)entries, (unsigned long long)st.size);
+        goto done;
+    }
     char *data = malloc((size_t)st.size);
     if (!data) goto done;
     zip_file_t *manifest_file = zip_fopen(archive, "BuildManifest.plist", 0);
@@ -106,9 +121,19 @@ int hv_ipsw_validate(const char *path, const char *expected_build) {
     if (zip_fclose(manifest_file) != 0) complete = 0;
     if (complete) {
         plist_t manifest = NULL;
-        if (plist_from_memory(data, (uint32_t)st.size, &manifest, NULL) == PLIST_ERR_SUCCESS &&
-            has_valid_manifest(archive, manifest, expected_build)) result = 0;
+        if (plist_from_memory(data, (uint32_t)st.size, &manifest, NULL) == PLIST_ERR_SUCCESS) {
+            if (has_valid_manifest(archive, manifest, expected_build)) {
+                result = 0;
+            } else {
+                fprintf(stderr, "[ipsw-validate] has_valid_manifest rejected %s (expected_build=%s)\n",
+                        path, expected_build ? expected_build : "any");
+            }
+        } else {
+            fprintf(stderr, "[ipsw-validate] plist_from_memory failed for %s\n", path);
+        }
         if (manifest) plist_free(manifest);
+    } else {
+        fprintf(stderr, "[ipsw-validate] incomplete read of BuildManifest.plist in %s\n", path);
     }
     free(data);
 done:

@@ -576,6 +576,12 @@ HENGE_EXPORT int henge_ios_take_high_room(void **base, size_t *bytes)
 
 static HengeDualMapping henge_prewarmed;
 static bool henge_prewarm_done;
+static bool g_jit_above_low_limit;
+
+HENGE_EXPORT bool henge_ios_jit_failed_above_low_limit(void)
+{
+    return g_jit_above_low_limit;
+}
 
 HENGE_EXPORT bool henge_ios_jit_prewarm(size_t bytes)
 {
@@ -583,6 +589,7 @@ HENGE_EXPORT bool henge_ios_jit_prewarm(size_t bytes)
         return henge_prewarmed.rw_addr != NULL;
     }
     henge_prewarm_done = true;
+    g_jit_above_low_limit = false;
     henge_ios_hold_high();
     henge_prewarmed = henge_ios_jit_allocate_real(bytes);
     fprintf(stderr, "[henge-jit] prewarm %s: %zu bytes\n",
@@ -743,6 +750,7 @@ static HengeDualMapping henge_ios_jit_allocate_real(size_t bytes)
     henge_ios_jit_log_map("after");
     if (rx != NULL && (uint64_t)(uintptr_t)rx + bytes > HENGE_JIT_LOW_LIMIT) {
         /* Calling into it would hang the app with the debugger still attached. */
+        g_jit_above_low_limit = true;
         HENGE_LOG("#%llu: the JIT region came back at %p, above %#llx where generated code does not run; "
                   "giving it back. Quit Henge and open it again.", (unsigned long long)n, rx, HENGE_JIT_LOW_LIMIT);
         vm_deallocate(mach_task_self(), (vm_address_t)rx, bytes);
@@ -1003,6 +1011,7 @@ HengeDualMapping henge_ios_jit_allocate(size_t bytes)
 int henge_ios_take_high_room(void **base, size_t *bytes) { (void)base, (void)bytes; return 0; }
 void henge_ios_release_high_hold(void) {}
 bool henge_ios_jit_prewarm(size_t bytes) { (void)bytes; return false; }
+bool henge_ios_jit_failed_above_low_limit(void) { return false; }
 bool henge_ios_jit_prewarm_self(size_t bytes) { (void)bytes; return false; }
 bool henge_ios_jit_reserve_bottom(size_t end) { (void)end; return true; }
 void henge_ios_jit_release(HengeDualMapping *m) { (void)m; }

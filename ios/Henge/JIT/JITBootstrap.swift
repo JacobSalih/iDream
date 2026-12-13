@@ -154,7 +154,14 @@ enum JITBootstrap {
             lastFailure = nil
             detachIfDone()
         }
-        else if mapJITWorks {
+        else if henge_ios_jit_failed_above_low_limit() {
+            let mb = jitBytes / (1024 * 1024)
+            if isLiveContainer {
+                lastFailure = "JIT code cache (\(mb) MB) does not fit in LiveContainer (max ~1400 MB below 0x7000000000). Do not set more than 1 GB: open Settings > Performance > Code cache, set it to 512 MB or 1 GB, and restart the app."
+            } else {
+                lastFailure = "Not enough low address space for a \(mb) MB JIT code cache. Open Settings > Performance > Code cache, lower it to 512 MB or 1 GB, and restart iDream."
+            }
+        } else if mapJITWorks {
             // Not a failure worth reporting: this is the ordinary shape of an
             // iOS that does not need a trap servicer. QEMU maps its own buffer
             // with MAP_JIT a moment later and runs exactly as well.

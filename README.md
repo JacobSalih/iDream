@@ -34,7 +34,7 @@
 
 iDream supports **two execution modes**:
 
-1. **Full Desktop macOS Emulation**: Computer-free macOS installation directly from Apple's CDN via high-speed JIT CPU emulation / dynamic binary translation, featuring realistic Mac hardware identity spoofing (**iCloud, Family Sharing, Mac App Store, iMessage/FaceTime, and Steam**), up to **16 GB RAM** and **8 CPU cores**, **dynamic virtual SSD expansion**, **portable external USB-C SSD plug-and-play**, **camera/microphone passthrough**, **mDNS local network discovery**, and **Sill multi-touch trackpad and gesture controls**.
+1. **Full Desktop macOS Emulation**: Computer-free macOS installation directly from Apple's CDN via high-speed JIT CPU emulation / dynamic binary translation, featuring realistic Mac hardware identity spoofing (**iCloud, Family Sharing, Mac App Store, iMessage/FaceTime, and Steam**), full **Xcode** support (compiling apps and running device simulators), up to **16 GB RAM** and **8 CPU cores**, **dynamic virtual SSD expansion**, **portable external USB-C SSD plug-and-play**, **camera/microphone passthrough**, **mDNS local network discovery**, and **Sill multi-touch trackpad and gesture controls**.
 2. **Standalone Mac App Mode (Experimental)**: Tap the **`+`** button on the iDream home screen to launch supported `.app` bundles and `.dmg` installers directly on top of macOS system daemons, userland ABI/syscall translation, and direct **Metal GPU bridging** without booting the full macOS desktop—drastically lowering device overhead and boosting FPS for demanding apps and 3D games.
 
 ### Henge vs. iDream
@@ -71,6 +71,10 @@ iDream supports **two execution modes**:
 | :---: |
 | ![6 Cores 6GB RAM Ecosystem Test](Screenshots/IMG_1010.png) |
 
+| Xcode Running with 12 GB RAM: App Compilation & Device Simulators |
+| :---: |
+| ![Xcode 12GB RAM & Simulators](Screenshots/IMG_1029.png) |
+
 ---
 
 ## Core Features
@@ -94,6 +98,8 @@ iDream supports **two execution modes**:
   - Once the JIT debugger attaches, emulated Mac memory uses iOS kernel `mach_memory_entry_ownership(..., LEDGER_NO_FOOTPRINT)` to bypass per-app memory quota accounting, fixing duplicate JIT cache deductions and removing local free-storage bottlenecks on no-footprint guest RAM (allowing up to **16 GB RAM** / 12 GB+ guest RAM on 16 GB devices).
 - **Per-Machine RAM & CPU Core Adjustment When Powered Off**:
   - Inside any Mac's **Settings** page (including portable Macs stored on an external SSD), whenever the machine is powered off you can adjust **RAM capacity** (from 4 GB up to 16 GB / `Allocate All Physical RAM`) and **dedicated CPU core count (up to 8 cores)**. Changes save immediately, clear stale Instant Resume snapshots, and apply cleanly on the next boot.
+- **Full Xcode Support (App Compilation & Device Simulators)**:
+  - With high-memory configurations (such as **12 GB RAM** allocated), iDream can launch **Xcode**, compile applications directly on-device, and even run device simulators inside the emulated macOS environment.
 
 ### Camera, Microphone, Resolution Selector, mDNS Networking & Maintenance Tools
 

@@ -4,17 +4,19 @@
 
 <h1 align="center">iDream</h1>
 
-<p align="center">Run 3D macOS apps and games on iPad &amp; iPhone with direct Metal GPU acceleration, system library translation, and lightweight background service shims</p>
-<p align="center">Native Apple Silicon graphics performance and desktop macOS compatibility on iOS &amp; iPadOS — with portable USB-C external SSD plug-and-play.</p>
+<p align="center">Run full ARM64 macOS emulation and standalone 3D macOS apps/games on iPad &amp; iPhone with direct Metal GPU translation, system library bridging, and lightweight background service shims</p>
+<p align="center">Native Apple Silicon graphics performance and desktop macOS compatibility on iOS &amp; iPadOS — with working iCloud/App Store/Steam and portable USB-C external SSD plug-and-play.</p>
 
 <p align="center">
+  <a href="#what-is-idream--how-does-it-differ-from-henge">iDream vs. Henge</a>
+  ·
   <a href="#installation--download">Download / Install</a>
   ·
   <a href="#portable-macos-on-external-usb-c-ssd">External SSD Guide</a>
   ·
   <a href="#upgrading-over-legacy-henge--esign-signing-guide">Upgrade &amp; ESign Signing</a>
   ·
-  <a href="docs/architecture.md">Architecture</a>
+  <a href="#support--donations">Donate</a>
   ·
   <a href="https://github.com/jacobsalih/idream/releases">Releases</a>
 </p>
@@ -26,9 +28,24 @@
 
 ---
 
-**iDream** is built to run 3D macOS applications and games on iOS and iPadOS without the heavy overhead of emulating an entire operating system. Through direct **Metal GPU translation**, userland ABI and syscall bridging, native macOS system libraries (`dylibs` and frameworks), and lightweight background service shims, it unlocks desktop-class graphics and software execution right on your iPad or iPhone.
+## What Is iDream & How Does It Differ from Henge?
 
-When a full desktop workspace is needed, iDream also includes computer-free macOS installation directly from Apple's CDN, **Mac hardware identity spoofing**, **dynamic virtual SSD expansion**, **portable external USB-C SSD plug-and-play**, **cross-device hardware auto-adaptation**, and **Sill multi-touch trackpad and gesture controls**.
+**iDream** is an open-source **ARM64 macOS emulator** and userland translation environment for iOS and iPadOS, built on top of [**Henge**](https://github.com/Leviidev/Henge). Its goal is to push modern Apple Silicon to its full potential and turn the dream of running fast, full-fledged desktop macOS and 3D Mac software on an iPhone or iPad into reality.
+
+iDream supports **two execution modes**:
+
+1. **Full Desktop macOS Emulation**: Computer-free macOS installation directly from Apple's CDN via high-speed JIT CPU emulation / dynamic binary translation, featuring realistic Mac hardware identity spoofing (**iCloud, Family Sharing, Mac App Store, iMessage/FaceTime, and Steam**), up to **16 GB RAM** and **8 CPU cores**, **dynamic virtual SSD expansion**, **portable external USB-C SSD plug-and-play**, **camera/microphone passthrough**, **mDNS local network discovery**, and **Sill multi-touch trackpad and gesture controls**.
+2. **Standalone Mac App Mode (Experimental)**: Tap the **`+`** button on the iDream home screen to launch supported `.app` bundles and `.dmg` installers directly on top of macOS system daemons, userland ABI/syscall translation, and direct **Metal GPU bridging** without booting the full macOS desktop—drastically lowering device overhead and boosting FPS for demanding apps and 3D games.
+
+### Henge vs. iDream
+
+| Aspect | Henge (Upstream Core) | iDream (Performance & Feature Fork) |
+| :--- | :--- | :--- |
+| **Role & Focus** | Clean, rock-solid upstream core—ideal for universal everyday use, lightweight stock setups, and testing across a wide variety of devices and all supported macOS versions (including macOS 27.2). | Built on top of Henge as a high-performance playground with unlocked hardware limits, Apple ecosystem fixes, and experimental standalone `.app`/`.dmg` execution—shining on flagship Apple Silicon while still running smoothly on tighter configs (e.g., 6 CPU cores / 6 GB RAM). |
+| **RAM, CPU & JIT Limits** | Conservative default resource limits. | Unlocked up to **16 GB RAM**, **8 CPU cores**, **1.5 GB+ JIT cache**, and **CPU core thread reprioritization**. |
+| **Memory Entitlements & JIT** | Requires external setup (`GetMoreRam` / `StikDebug`). | Built-in **GetMoreRam / iRAM+** auto-provisioning on launch, built-in computer-free **StikJIT**, and **fixed StikDebug JIT interception inside LiveContainer**. |
+| **Apple Ecosystem & Stores** | Basic emulated hardware identity. | Automatic or custom **Serial / MLB / Product Name / ECID / MAC** spoofing for working **iCloud (Family Sharing)**, **Mac App Store**, **iMessage/FaceTime**, and **Steam**. |
+| **I/O, Network & Maintenance** | Standard virtual display and NAT. | **Camera (1080p/720p/480p) & mic passthrough**, **display resolution picker**, **mDNS/Bonjour local network bridge**, **Magic Keyboard & floating keyboard fixes**, and **one-tap UI maintenance commands**. |
 
 ---
 
@@ -50,41 +67,61 @@ When a full desktop workspace is needed, iDream also includes computer-free macO
 | :---: | :---: |
 | ![Standalone Mac App](Screenshots/IMG_0947.png) | ![Apple Account & Family Sharing](Screenshots/IMG_1003.png) |
 
+| 6-Core / 6 GB RAM Test: iCloud, App Store, Apple TV & Steam Running Together |
+| :---: |
+| ![6 Cores 6GB RAM Ecosystem Test](Screenshots/IMG_1010.png) |
+
 ---
 
 ## Core Features
 
-### Mac Hardware Identity Spoofing & Virtual SSD Expansion
+### Mac Hardware Identity Spoofing, Ecosystem Support & Virtual SSD Expansion
 
-- **Apple Silicon Hardware Identity Spoofing**:
-  - Choose from built-in presets (**MacBook Air 13" M5**, **MacBook Air 15" M5**, **MacBook Pro 14" M5**) or customize `Model ID`, `Board ID`, `Processor / Chip`, `Serial Number`, `Board Serial (MLB)`, and `Ethernet MAC (en0)` while keeping your `ECID` boot signature intact.
-  - Identifiers are injected into the guest Device Tree and configuration region at boot, reporting authentic Apple Silicon hardware details in **About This Mac** and **System Information**.
-- **Dynamic Virtual SSD Expansion (Up to 512 GB)**:
-  - Expand your VM's `disk.img` up to **512 GB** directly from the VM settings screen while powered off, complete with a one-tap copy button for `sudo diskutil apfs resizeContainer disk0s2 0` to claim the new space inside macOS.
+- **Apple Silicon Hardware Identity Spoofing & Store Compatibility**:
+  - Choose from built-in presets (**MacBook Air 13" M5**, **MacBook Air 15" M5**, **MacBook Pro 14" M5**) or manually enter custom/real Mac values for `Model ID`, `Board ID`, `Product Name`, `Processor / Chip`, `Serial Number`, `Board Serial (MLB)`, and `Ethernet MAC (en0)` while keeping your `ECID` boot signature intact.
+  - Identifiers are injected into the guest Device Tree and configuration region at boot, reporting authentic Apple Silicon details in **About This Mac** and **System Information** and enabling full **iCloud (including Family Sharing)**, **Mac App Store**, **iMessage / FaceTime**, and **Steam** support inside the emulated macOS environment.
+- **Dynamic Virtual SSD Expansion (Up to 512 GB) & Re-Hashing**:
+  - Expand your existing machine's `disk.img` up to **512 GB** directly from the machine settings screen while powered off without reinstalling macOS from scratch, complete with a one-tap copy button for `sudo diskutil apfs resizeContainer disk0s2 0` and built-in **virtual SSD re-hashing** after resizing.
 
-### Automatic Max Memory Unlock (GetMoreRam / iRAM+ Integration) & Per-VM RAM / CPU Tuning
+### Automatic Max Memory Unlock (GetMoreRam / iRAM+), LiveContainer JIT Fix & Per-Machine Tuning
 
 - **Automatic startup check & background max-memory unlock (zero manual steps)**:
-  - Integrates Apple Developer Services capability provisioning inspired by `StosSign`, `GetMoreRam`, and `iRAM+`: if signed with a full-entitlement or high-memory certificate, **iDream launches with maximum available memory immediately** without popping up any login or setup dialogs.
+  - Integrates Apple Developer Services capability provisioning inspired by `StosSign`, `GetMoreRam`, and `iRAM+`: if signed with a full-entitlement or high-memory certificate, **iDream launches with maximum available memory immediately** without popping up any login or setup dialogs—no separate **GetMoreRam** or **StikDebug** apps needed for standalone installs (just **LocalDevVPN / WireGuard** + **iDream**).
   - When sideloaded via SideStore / AltStore with a free Apple ID where `INCREASED_MEMORY_LIMIT` is not yet registered on your account: simply sign in with your Apple ID or import your SideStore `.json` account file once from the home prompt (or **Settings › Memory Quota**). iDream **automatically detects your current Bundle ID and enables the entitlement** (paid developer teams also request `EXTENDED_VIRTUAL_ADDRESSING`, falling back automatically to `INCREASED_MEMORY_LIMIT` if unsupported), then lets you jump straight to **SideStore / AltStore** for a single Refresh to make it permanent. Subsequent launches and reinstalls verify and maintain it automatically in the background.
+- **Fixed StikDebug JIT Interception in LiveContainer**:
+  - Built-in JIT does not work directly inside **LiveContainer**, so external **StikDebug** is still used when running inside a container. iDream fixes JIT interception so **LiveContainer** passes debugger attachment cleanly through to iDream.
 - **No-Footprint Kernel Allocation Optimization**:
-  - Once the JIT debugger attaches, virtual Mac memory uses iOS kernel `mach_memory_entry_ownership(..., LEDGER_NO_FOOTPRINT)` to bypass per-app memory quota accounting, fixing duplicate JIT cache deductions and removing local free-storage bottlenecks on no-footprint virtual RAM (allowing 12 GB+ guest RAM on 16 GB devices).
-- **Per-VM RAM & CPU Core Adjustment When Powered Off**:
-  - Inside any Mac's **Settings** page (including portable Macs stored on an external SSD), whenever the VM is powered off you can adjust **RAM capacity** (from 4 GB up to 12 GB+ / `Allocate All Physical RAM`) and **dedicated CPU core count (up to 8 cores)**. Changes save immediately, clear stale Instant Resume snapshots, and apply cleanly on the next boot.
+  - Once the JIT debugger attaches, emulated Mac memory uses iOS kernel `mach_memory_entry_ownership(..., LEDGER_NO_FOOTPRINT)` to bypass per-app memory quota accounting, fixing duplicate JIT cache deductions and removing local free-storage bottlenecks on no-footprint guest RAM (allowing up to **16 GB RAM** / 12 GB+ guest RAM on 16 GB devices).
+- **Per-Machine RAM & CPU Core Adjustment When Powered Off**:
+  - Inside any Mac's **Settings** page (including portable Macs stored on an external SSD), whenever the machine is powered off you can adjust **RAM capacity** (from 4 GB up to 16 GB / `Allocate All Physical RAM`) and **dedicated CPU core count (up to 8 cores)**. Changes save immediately, clear stale Instant Resume snapshots, and apply cleanly on the next boot.
+
+### Camera, Microphone, Resolution Selector, mDNS Networking & Maintenance Tools
+
+- **Camera & Microphone Passthrough with Quality Selector**:
+  - Full microphone and camera passthrough (including the front-facing camera for FaceTime and video calls) with a **camera resolution selector (`1080p`, `720p`, or `480p`)**.
+- **Display Resolution Selector**:
+  - Built-in screen resolution selector to match various iPad and iPhone aspect ratios cleanly.
+- **Local Network & Device Discovery (mDNS / DNS-SD)**:
+  - Since Wi-Fi cannot be enabled directly inside guest macOS, internet access routes through a virtual Ethernet interface. iDream implements **mDNS / DNS-SD (Bonjour) passthrough** over this virtual Ethernet bridge so macOS inside iDream can discover and communicate with all local devices connected to your router even with guest Wi-Fi off.
+- **Built-In System Maintenance Commands**:
+  - Quick one-tap maintenance actions built straight into the UI (no manual Terminal typing required):
+    - **Reset / clear the iCloud cache** to resolve Apple ID sync hiccups.
+    - **Stop and reset macOS automatic updates** to prevent unwanted background downloads.
+    - **Cleanly re-hash the virtual SSD** after resizing an existing disk image.
 
 ### Portable macOS on External USB-C SSD
 
-Install a complete macOS virtual machine onto an external USB-C SSD, plug it into any other iPad running iDream, and boot directly (**no need to copy or move a 64 GB disk image onto local iPad storage**).
+Install a complete macOS environment onto an external USB-C SSD, plug it into any other iPad running iDream, and boot directly (**no need to copy or move a 64 GB disk image onto local iPad storage**).
 
 iDream offers three installation storage modes in the **Install** tab:
 
-| Mode | Installer / Temp Files Location | Final VM Storage Location | Best For |
+| Mode | Installer / Temp Files Location | Final Machine Storage Location | Best For |
 | --- | --- | --- | --- |
 | **Local Storage (Default)** | This iPad / iPhone | This iPad / iPhone | Devices with plenty of free internal storage (≥ 43 GB) |
 | **External Install → Save Locally** | External USB-C SSD (`HengeInstall/`, auto-cleaned after install) | This iPad / iPhone | Devices with tight internal storage (e.g., 64 GB iPad); unplug SSD once finished |
 | **Full External SSD (Portable Mode)** | External USB-C SSD (`HengeInstall/`, auto-cleaned after install) | External USB-C SSD (`HengeMachines/<UUID>/`) | **True portability**: uses almost zero local iPad space; plug into another iPad and boot via *"Open Portable Mac from External Drive…"* |
 
-- **Two-Way Migration Between Local & External Storage**: From any Mac's **Settings** page, move a VM to an external SSD or back to local iPad storage at any time using a safe copy-to-`.moving` and `disk.img` verification workflow before switching paths.
+- **Two-Way Migration Between Local & External Storage**: From any Mac's **Settings** page, move a machine to an external SSD or back to local iPad storage at any time using a safe copy-to-`.moving` and `disk.img` verification workflow before switching paths.
 - **Filesystem Recommendations (APFS vs. exFAT)**:
   - **APFS (Recommended)**: Supports sparse files—a 64 GB virtual disk only consumes actual written blocks (~20–25 GB on a fresh install) and creates instantaneously.
   - **exFAT**: Does not support sparse files, pre-allocating the full 64 GB upfront (taking several minutes), though both APFS and exFAT work seamlessly across devices (read-only NTFS is not supported).
@@ -94,7 +131,7 @@ iDream offers three installation storage modes in the **Install** tab:
 
 When plugging an external SSD into iPads of different generations or RAM capacities, enabling **Portable SSD Auto-Adaptation** (on by default for external Macs) preserves the exact same macOS system identity, ECID, and user data while automatically adapting on boot to the host device:
 
-- **Safe RAM Cap**: Automatically applies a host-safe memory ceiling based on physical device RAM (e.g., 16 GB host → 8 GB VM, 12 GB → 6 GB, 8 GB → 4 GB, 6 GB → 3 GB, 4 GB → 2 GB) to prevent out-of-memory crashes.
+- **Safe RAM Cap**: Automatically applies a host-safe memory ceiling based on physical device RAM (e.g., 16 GB host → 8 GB guest, 12 GB → 6 GB, 8 GB → 4 GB, 6 GB → 3 GB, 4 GB → 2 GB) to prevent out-of-memory crashes.
 - **Safe CPU Core Cap**: Automatically clamps active cores to a safe limit for the host chip.
 - **Aspect Ratio & Refresh Rate**: Automatically matches the current iPad's native aspect ratio (no black bars) and Retina scaling, capping refresh rate at 60 Hz on non-ProMotion displays.
 
@@ -106,23 +143,23 @@ To keep personal files on your external SSD completely safe, iDream provides two
    - Verifies that no macOS session or disk move/export/install task is currently running.
    - Releases iPadOS `Security-Scoped Bookmark` sandbox permissions and clears mount records.
    - **Never deletes** macOS disk images or any personal files on the drive—replug into the same or another iPad at any time to resume.
-   - If multiple VMs are mounted from the same drive, ejecting the last active VM automatically releases the sandbox lock for the entire SSD.
+   - If multiple Macs are mounted from the same drive, ejecting the last active machine automatically releases the sandbox lock for the entire SSD.
 2. **Erase iDream / Henge Data on SSD (Strict Whitelist)**
-   - Calculates total space to be freed along with the exact count of VMs and `HengeInstall/` temp folders before asking for confirmation.
-   - Deletes **only** known VM files (`disk.img`, `disk.img.hvsparse`, `AVPBooter.vmapple2.bin`, `auxiliary.bin`, `machine.json`, `installed`, `.installing`, `preview.jpg`, `resume.hsnap`, `resume.hsnap.part`, `restore/`) and `HengeInstall/`.
+   - Calculates total space to be freed along with the exact count of machines and `HengeInstall/` temp folders before asking for confirmation.
+   - Deletes **only** known machine files (`disk.img`, `disk.img.hvsparse`, `AVPBooter.vmapple2.bin`, `auxiliary.bin`, `machine.json`, `installed`, `.installing`, `preview.jpg`, `resume.hsnap`, `resume.hsnap.part`, `restore/`) and `HengeInstall/`.
    - **Never touches the volume root or any unrelated folders/personal files on the SSD**.
 
 ### Interface, Sill Controls, Standalone Mac Apps & Engine Tuning
 
-- **Full English Localization**: Covers the home screen, installation flow, hardware/storage settings, VM details, Instant Resume, standalone Mac app launching (experimental), the built-in JIT wizard & on-device pairing (iOS / iPadOS 27), and system permission prompts.
-- **Sill Touch Gestures & Floating Adjustable Keyboard**:
+- **Full English Localization**: Covers the home screen, installation flow, hardware/storage settings, machine details, Instant Resume, standalone Mac app launching (experimental), the built-in JIT wizard & on-device pairing (iOS / iPadOS 27), and system permission prompts.
+- **Sill Touch Gestures, Magic Keyboard & Floating Adjustable Keyboard**:
   - Top capsule toolbar: **four-finger tap** or **four-finger long-press** toggles toolbar visibility.
   - Built-in dual-mode toggle inside the capsule bar:
-    - **Sill Multi-Touch Trackpad Mode**: Native Magic Trackpad 2 two-finger scroll/zoom, **macOS Three-Finger Drag**, single-finger tap to left-click, and two-finger tap to right-click.
+    - **Sill Multi-Touch Trackpad Mode**: Native Magic Trackpad 2 two-finger scroll/zoom, **macOS Three-Finger Drag**, single-finger tap to left-click, and two-finger tap to right-click—plus refined physical trackpad input and gestures on the **Magic Keyboard**.
     - **Sill Direct Gesture Touch Mode**: Uses a dedicated USB absolute-coordinate pointer device for 1:1 full-screen touch—tap directly where you touch, long-press for right-click, long-press and drag 1:1 under your finger, smooth one- or two-finger scrolling, and two-finger tap right-click.
-  - **Floating Resizable Keyboard**: Opens without shrinking or reflowing the macOS display; drag the top handle to reposition (double-tap to reset), drag the bottom-right corner handle or tap `A-` / `A+` (or pinch) to resize, and collapse anytime, complete with full SF Symbols modifier keys and inverted-T arrow keys.
-- **120 Hz & Performance Engine Tuning**: Configure display refresh rate (**30 Hz / 60 Hz / 120 Hz**), JIT code cache size (up to **1.5 GB+**), **Boost Virtual CPU Scheduling Priority**, **Faster Virtual Disk Writes**, **Faster Idle Wakeup**, **Superblocks Translation Optimization**, and **Compact JIT Metadata** directly in **Settings**.
-- **Standalone Mac App Mode (Experimental)**: Import `.dmg` or `.app` bundles from the Files app to run supported macOS command-line tools and windowed applications directly via iDream's userland translation layer without booting a full VM.
+  - **Floating Resizable Keyboard**: Opens without shrinking or reflowing the macOS display; drag the top handle to reposition (double-tap to reset), drag the bottom-right corner handle or tap `A-` / `A+` (or pinch) to resize, and collapse anytime, complete with full SF Symbols modifier keys, inverted-T arrow keys, and improved layout responsiveness.
+- **120 Hz & Performance Engine Tuning**: Configure display refresh rate (**30 Hz / 60 Hz / 120 Hz**), JIT code cache size (up to **1.5 GB+**), **Boost Virtual CPU Scheduling Priority** (CPU core thread reprioritization), **Faster Virtual Disk Writes**, **Faster Idle Wakeup**, **Superblocks Translation Optimization**, **Compact JIT Metadata**, and trimmed background logging overhead directly in **Settings**.
+- **Standalone Mac App Mode (Experimental)**: Import `.dmg` or `.app` bundles from the Files app via the home screen **`+`** button to run supported macOS command-line tools and windowed applications directly via iDream's userland translation layer without booting a full desktop environment.
 - **Clipboard & Shared Folder**: Run the auto-typed setup command (`curl -s http://10.0.2.4/.henge/install | sh`) in macOS Terminal and press Return to link **Files › iDream / Henge › Shared** to the `Henge` folder in your Mac home directory. Text copied in macOS syncs to the iPad clipboard automatically, and tapping the third button (Paste) in the top capsule toolbar types iPad clipboard text directly at the Mac cursor.
 - **External Display Support**: Connecting a USB-C / HDMI monitor automatically switches to dual-screen mode—rendering macOS on the external display while keeping trackpad and keyboard controls on the iPad.
 
@@ -136,33 +173,33 @@ Download the latest `.ipa` from the [**Releases page**](https://github.com/jacob
 
 - **OS Version**: iOS / iPadOS 17.0 or later (built-in StikJIT helper and computer-free on-device pairing require iOS / iPadOS 26 / 27+).
 - **Chip**: Apple A14, M1, or newer.
-- **JIT Access (Required)**: Supports **Built-in StikJIT** (iOS 26+ with LocalDevVPN), **StikDebug**, **TrollStore** (iOS 14.0–17.0), or **Jailbreak (Dopamine)**.
-- **Storage**: ~**43 GB** free space recommended for local installation (using macOS Sequoia as reference: ~16 GB installer image auto-deletes after setup, leaving a ~24–26 GB VM); use *"External Install → Save Locally"* or *"Full External SSD"* to drastically cut local storage requirements.
+- **JIT Access (Required)**: Supports **Built-in StikJIT** (iOS 26+ with LocalDevVPN / WireGuard), **StikDebug** (including inside **LiveContainer**), **TrollStore** (iOS 14.0–17.0), or **Jailbreak (Dopamine)**.
+- **Storage**: ~**43 GB** free space recommended for local installation (using macOS Sequoia as reference: ~16 GB installer image auto-deletes after setup, leaving a ~24–26 GB disk image); use *"External Install → Save Locally"* or *"Full External SSD"* to drastically cut local storage requirements.
 
 ---
 
 ## Upgrading Over Legacy Henge & ESign Signing Guide
 
-To allow existing Henge / iPac users to **upgrade seamlessly without losing installed macOS virtual machines**, iDream preserves the compatible Bundle ID (`com.henge.app`), `UserDefaults` keys, and `machines.json` schema (all new fields are optional and backward-compatible).
+To allow existing Henge / iPac users to **upgrade seamlessly without losing installed macOS environments**, iDream preserves the compatible Bundle ID (`com.henge.app`), `UserDefaults` keys, and `machines.json` schema (all new fields are optional and backward-compatible).
 
 ### 1. Can I install directly over an existing version without losing my Mac data?
 
 - **Yes, as long as both conditions below are met:**
-  1. **Do NOT uninstall the old app first**: Deleting an iOS app wipes its sandbox (`Application Support/Machines` and `Documents/`), including all local VMs (VMs stored on an external SSD are unaffected).
+  1. **Do NOT uninstall the old app first**: Deleting an iOS app wipes its sandbox (`Application Support/Machines` and `Documents/`), including all local machines (machines stored on an external SSD are unaffected).
   2. **Sign with the same signing method / developer certificate (same Team ID + `com.henge.app`)**.
-- If you previously signed with AltStore, SideStore, or your personal Apple ID, overwrite-install using the same Apple ID and tool—all VMs, settings, and caches remain intact.
+- If you previously signed with AltStore, SideStore, or your personal Apple ID, overwrite-install using the same Apple ID and tool—all machines, settings, and caches remain intact.
 
 ### 2. Can I sign with ESign? Are there any compatibility issues?
 
 **Yes, you can sign and install with ESign**, provided you follow these four requirements:
 
 1. **Certificate must include `get-task-allow` (Development Certificate)**:
-   - Running a macOS VM on iOS / iPadOS requires attaching a debugger for **JIT**. Standard enterprise certificates or Ad-Hoc Distribution profiles lacking `get-task-allow` **cannot** attach StikDebug or built-in StikJIT.
+   - Running emulated macOS on iOS / iPadOS requires attaching a debugger for **JIT**. Standard enterprise certificates or Ad-Hoc Distribution profiles lacking `get-task-allow` **cannot** attach StikDebug or built-in StikJIT.
    - **Fix**: Use a Development `.p12` + `.mobileprovision` pair and ensure ESign preserves/injects `get-task-allow`.
 2. **Keep the App Extension (`PlugIns/HengeJITHelper.appex`)**:
    - When importing and signing in ESign, **do NOT enable "Remove all PlugIns / Extensions"**, or built-in computer-free StikJIT will fail and fall back to external StikDebug.
 3. **Bundle ID & Overwriting Existing Data**:
-   - Keep the default Bundle ID `com.henge.app`. However, if your existing install was signed by a different Team ID (e.g., personal free SideStore cert) and you switch to a different ESign cert, **iOS blocks cross-Team-ID overwrites**. In that case, move your VM to an external SSD or export it out of `Documents/Exports/` first, then import it back after installing the newly signed build.
+   - Keep the default Bundle ID `com.henge.app`. However, if your existing install was signed by a different Team ID (e.g., personal free SideStore cert) and you switch to a different ESign cert, **iOS blocks cross-Team-ID overwrites**. In that case, move your Mac to an external SSD or export it out of `Documents/Exports/` first, then import it back after installing the newly signed build.
 4. **Memory Entitlements (`increased-memory-limit` / `extended-virtual-addressing`)**:
    - If your provisioning profile does not authorize `com.apple.developer.kernel.increased-memory-limit` and `com.apple.developer.kernel.extended-virtual-addressing`, ESign will strip them during signing.
    - **Impact**: The app **still launches and runs**, automatically falling back to local APFS file-backed memory mapping (`ram.tmp`) when needed (slightly slower than builds holding full memory entitlements).
@@ -171,15 +208,15 @@ To allow existing Henge / iPac users to **upgrade seamlessly without losing inst
 
 ## Quick Usage Guides
 
-### Enabling JIT Acceleration (Computer-Free or with StikDebug)
+### Enabling JIT Acceleration (Computer-Free, LiveContainer, or StikDebug)
 
-- **iOS / iPadOS 26+ (Built-in StikJIT)**: Open the **Setup JIT** wizard, choose on-device pairing (iOS 27+) or import a `pairingFile.plist`, turn on **LocalDevVPN** from the App Store, and tap **Check Environment** → **Enable JIT**.
-- **Using StikDebug**: Launch JIT from the **Enable JIT** button inside iDream so it passes the custom debugger script automatically, rather than launching directly from StikDebug's app list.
+- **iOS / iPadOS 26+ (Built-in StikJIT)**: Open the **Setup JIT** wizard, choose on-device pairing (iOS 27+) or import a `pairingFile.plist`, turn on **LocalDevVPN** (or **WireGuard**) from the App Store, and tap **Check Environment** → **Enable JIT**.
+- **Using StikDebug / LiveContainer**: Launch JIT from the **Enable JIT** button inside iDream so it passes the custom debugger script automatically, rather than launching directly from StikDebug's app list. Inside **LiveContainer**, StikDebug JIT interception is supported out of the box.
 - **TrollStore / Dopamine**: Supported natively on iOS 14–17.0 or jailbroken setups with no VPN required.
 
-### Sharing Clipboard & Files Between iPad and Virtual macOS
+### Sharing Clipboard & Files Between iPad and Emulated macOS
 
-1. Boot your virtual Mac, open **Terminal**, and ensure the macOS input source is set to **English (ABC)**.
+1. Boot your emulated Mac, open **Terminal**, and ensure the macOS input source is set to **English (ABC)**.
 2. Open iDream's top capsule toolbar **Info (i) › Clipboard & Folder Sharing › Auto-Type Setup Command**, switch back to macOS Terminal, press **Return**, and allow Local Network access if prompted.
 3. Once configured:
    - iPad's **Files › iDream (or Henge) › Shared** maps directly to `~/Henge` inside macOS.
@@ -205,9 +242,23 @@ HENGE_IPA_OUT=./iDream.ipa ios/scripts/package_ipa.sh
 
 ## Known Limitations
 
-- After shutting down or restarting a virtual Mac, completely swipe-close iDream from the iOS App Switcher before booting another VM so iOS can reserve a fresh single-session JIT memory region.
+- After shutting down or restarting an emulated Mac, completely swipe-close iDream from the iOS App Switcher before booting another machine so iOS can reserve a fresh single-session JIT memory region.
 - iPadOS intercepts certain system-wide keyboard shortcuts (such as `⌘ + Tab`).
 - Due to dynamic binary translation overhead, performance is lower than native Apple Silicon hardware.
+
+---
+
+## Support & Donations
+
+If **iDream** helps you run desktop macOS or Mac games on your iPad or iPhone and you want to support ongoing development, device testing, and standalone Metal translation research, crypto contributions are greatly appreciated:
+
+| Asset | Network | Wallet Address |
+| :--- | :--- | :--- |
+| **USDT** | **TRC20** (Tron) | `TENJrs7EDAo1MDWQCVwW93p8jKgXgHqh7j` |
+| **USDT** | **ERC20** (Ethereum) | `0x254e59E09234316851b7e63Bc00e523F8aC5cb88` |
+| **USDC** | **ERC20** (Ethereum) | `0x2ca4862C257bE5E5b2314CF0F659E4cF861BA357` |
+
+*(Please double-check the network before sending.)*
 
 ---
 
@@ -216,6 +267,5 @@ HENGE_IPA_OUT=./iDream.ipa ios/scripts/package_ipa.sh
 Released under the **GNU General Public License v3.0 or later ([GPL-3.0-or-later](LICENSE))**, derived from [`Leviidev/Henge`](https://github.com/Leviidev/Henge), [`BlkDev9/Henge`](https://github.com/BlkDev9/Henge), and [`iancheng64-cmd/ipac`](https://github.com/iancheng64-cmd/ipac). Because compiled binaries link `usbmuxd` and GPL components from `Husk`, distributed builds are also governed by the GPL; see [docs/licensing.md](docs/licensing.md) for details. Built-in high-memory entitlement provisioning references [`hugeBlack/GetMoreRam`](https://github.com/hugeBlack/GetMoreRam) and [`NexSideloading/iRAM-Plus`](https://github.com/NexSideloading/iRAM-Plus), utilizing the [`stossy11/StosSign`](https://github.com/stossy11/StosSign) SwiftPM package.
 
 **Apple Copyright Notice**: Neither this repository nor any compiled `.ipa` releases contain any Apple macOS operating system images or boot firmware (`AVPBooter.vmapple2.bin`); all required system files are downloaded directly from Apple's official CDN by the user's device during installation.
-
 
 **Attribution & UI Legal Notice (GPL-3.0 Sections 5(d) & 7):** Any redistribution, fork, or derivative work incorporating code from this repository must preserve clear attribution to **iDream** by **Jacob Salih** (https://github.com/JacobSalih/iDream) both in source/documentation and within the application's interactive user interface (Settings/About) alongside upstream Henge credits.

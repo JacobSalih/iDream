@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.png" width="120" height="120" alt="iDream">
+  <img src="docs/icon.png?v=2" width="120" height="120" alt="iDream">
 </p>
 
 <h1 align="center">iDream</h1>

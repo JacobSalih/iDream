@@ -9,7 +9,7 @@ struct HengeApp: App {
 
     init() {
         // Order matters: HengeLog takes over stderr, so the engine's and the JIT
-        // allocator's first lines land in Documents/henge.log too.
+        // allocator's first lines land in Documents/idream.log too.
         HengeLog.start()
         HengeLog.log("boot", "address space: \(henge_largest_reservation_gb()) GB can be reserved in one piece")
         EngineTuning.apply()

@@ -17,6 +17,6 @@ Measures the display path stage by stage, so a colour complaint is settled by nu
 
 ## Gotchas
 
-- The syslog relay behind `probe.sh watch` can stall silently. `Documents/henge.log` is the authoritative record: `probe.sh follow` or `probe.sh log`.
+- The syslog relay behind `probe.sh watch` can stall silently. `Documents/idream.log` is the authoritative record: `probe.sh follow` or `probe.sh log`.
 - The pointer is drawn after the screen shader, so `post_check` reports a pointer-sized box; `verdict=matches_except_pointer_sized_box` is a pass.
 - Captures hold whatever the user's screen showed. Analyse numbers; open the PNG previews only when the numbers cannot answer.

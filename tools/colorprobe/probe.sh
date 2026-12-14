@@ -10,11 +10,11 @@
 #   probe.sh trigger         ask the running probe for one capture (pushes Documents/colorprobe/trigger)
 #   probe.sh mode encoded|linear   switch how the half-float display is shown, live (encoded = pass-through, the fix;
 #                            linear = the old sRGB encode, for ACES-like linear profiles). Logged as event=color_mode.
-#   probe.sh follow [secs]   follow the probe lines by pulling Documents/henge.log every few seconds (default 5). Slower than watch but
-#                            does not depend on the syslog relay, which can stall; henge.log is the authoritative record.
+#   probe.sh follow [secs]   follow the probe lines by pulling Documents/idream.log every few seconds (default 5). Slower than watch but
+#                            does not depend on the syslog relay, which can stall; idream.log is the authoritative record.
 #   probe.sh capture         trigger, wait until the capture is done, pull the files, print the summary
 #   probe.sh pull            copy every file in Documents/colorprobe from the phone to $COLORPROBE_OUT
-#   probe.sh log             pull henge.log and keep only the colorprobe lines ($COLORPROBE_OUT/colorprobe.log)
+#   probe.sh log             pull idream.log and keep only the colorprobe lines ($COLORPROBE_OUT/colorprobe.log)
 #   probe.sh summary [dir]   analyse the latest pull (tools/colorprobe/analyze.py)
 #   probe.sh status          is the phone reachable, is Henge running
 # Environment: HENGE_DEVICE (udid), HENGE_BUNDLE, COLORPROBE_OUT (where pulls go).
@@ -78,9 +78,9 @@ pull)
     echo "pulled $n files to $dest"
     ;;
 log)
-    dc copy from --device "$DEV" --domain-type appDataContainer --domain-identifier "$BID" --source Documents/henge.log --destination "$OUT/henge.log" >/dev/null 2>&1 \
-        || { echo "could not pull henge.log"; exit 1; }
-    grep 'colorprobe: v=' "$OUT/henge.log" | sed 's/^.*\(colorprobe: v=\)/\1/' > "$OUT/colorprobe.log"
+    dc copy from --device "$DEV" --domain-type appDataContainer --domain-identifier "$BID" --source Documents/idream.log --destination "$OUT/idream.log" >/dev/null 2>&1 \
+        || { echo "could not pull idream.log"; exit 1; }
+    grep 'colorprobe: v=' "$OUT/idream.log" | sed 's/^.*\(colorprobe: v=\)/\1/' > "$OUT/colorprobe.log"
     echo "$(wc -l < "$OUT/colorprobe.log") probe lines in $OUT/colorprobe.log"
     ;;
 summary)
@@ -99,7 +99,7 @@ follow)
     every=${1:-5}; seen=0; f="$OUT/follow.log"
     echo "following $REMOTE-side probe lines every ${every}s (Ctrl-C to stop)"
     while true; do
-        if dc copy from --device "$DEV" --domain-type appDataContainer --domain-identifier "$BID" --source Documents/henge.log --destination "$f" >/dev/null 2>&1; then
+        if dc copy from --device "$DEV" --domain-type appDataContainer --domain-identifier "$BID" --source Documents/idream.log --destination "$f" >/dev/null 2>&1; then
             total=$(grep -c 'colorprobe: v=' "$f")
             if [ "$total" -lt "$seen" ]; then seen=0; fi   # a new run: the log started over
             if [ "$total" -gt "$seen" ]; then grep 'colorprobe: v=' "$f" | sed 's/^.*\(colorprobe: v=\)/\1/' | tail -n +$((seen+1)); seen=$total; fi

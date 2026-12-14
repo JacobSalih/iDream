@@ -119,8 +119,8 @@ jobs:
           if [ -z "$VERSION" ]; then
             LATEST_TAG="$(gh release list --repo "${{ github.repository }}" --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || true)"
             LATEST_TAG="${LATEST_TAG#v}"
-            if [[ "$LATEST_TAG" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then
-              VERSION="$LATEST_TAG"
+            if [[ "$LATEST_TAG" =~ ^([0-9]+(\.[0-9]+){1,2})(-[A-Za-z0-9._-]+)?$ ]]; then
+              VERSION="${BASH_REMATCH[1]}"
             else
               VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ios/Henge/Info.plist)"
             fi

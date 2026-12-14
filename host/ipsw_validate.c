@@ -9,7 +9,7 @@
 #include <sys/stat.h>
 #include <zip.h>
 
-enum { MAX_MANIFEST_BYTES = 16 << 20, MAX_ARCHIVE_ENTRIES = 100000, MAX_BUILD_IDENTITIES = 512 };
+enum { MAX_MANIFEST_BYTES = 128 << 20, MAX_ARCHIVE_ENTRIES = 100000, MAX_BUILD_IDENTITIES = 1024 };
 
 static int has_mac_product(plist_t manifest) {
     plist_t types = plist_dict_get_item(manifest, "SupportedProductTypes");

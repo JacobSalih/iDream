@@ -345,6 +345,19 @@ final class Installer: NSObject, ObservableObject {
         // Into a .part file next to where it ends up: an interrupted download (no network, Henge closed or killed)
         // goes on from where it stopped next time, and Install's trash button deletes a partial one too (#58).
         let part = RestoreImageValidation.partialImage(in: directory, build: r.id)
+        if MachineStorageSafety.isRegularFile(part, within: approvedRoot),
+           RestoreImageValidation.shared.validatedSize(of: part, expectedBuild: r.id) != nil {
+            if FileManager.default.fileExists(atPath: dest.path) {
+                guard RestoreImageValidation.isManagedFile(dest, in: directory) else {
+                    throw message("The image destination is not a regular file managed by iDream; the existing file was kept.")
+                }
+                _ = try MachineStorageSafety.removeRegularFile(dest, approvedRoot: approvedRoot, validating: driveTarget)
+            }
+            try MachineStorageSafety.promoteRegularFile(from: part, to: dest, approvedRoot: approvedRoot,
+                                                       validating: driveTarget)
+            HengeLog.log("install", "finalized already-downloaded \(r.name)")
+            return dest
+        }
         received = RangedDownload.size(of: part)
         expected = r.bytes
         if received > 0 { HengeLog.log("install", "going on with \(r.name)'s download from \(ByteText.string(UInt64(received)))") }
@@ -379,6 +392,20 @@ final class Installer: NSObject, ObservableObject {
                 if error is RestoreDownloadError {
                     HengeLog.log("install", "validation failed for \(part.lastPathComponent): \(error.localizedDescription)")
                     throw error
+                }
+                if case RangedDownload.Failure.rejectedRange = error,
+                   MachineStorageSafety.isRegularFile(part, within: approvedRoot),
+                   RestoreImageValidation.shared.validatedSize(of: part, expectedBuild: r.id) != nil {
+                    if FileManager.default.fileExists(atPath: dest.path) {
+                        guard RestoreImageValidation.isManagedFile(dest, in: directory) else {
+                            throw message("The image destination is not a regular file managed by iDream; the existing file was kept.")
+                        }
+                        _ = try MachineStorageSafety.removeRegularFile(dest, approvedRoot: approvedRoot, validating: driveTarget)
+                    }
+                    try MachineStorageSafety.promoteRegularFile(from: part, to: dest, approvedRoot: approvedRoot,
+                                                               validating: driveTarget)
+                    HengeLog.log("install", "finalized completed \(part.lastPathComponent) after range end")
+                    return dest
                 }
                 if (error as? RangedDownload.Failure)?.shouldRestartPartialDownload == true {
                     guard RestoreImageValidation.isManagedFile(part, in: directory) else { throw error }

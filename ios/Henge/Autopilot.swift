@@ -20,10 +20,10 @@ import UIKit
 ///   env NAME [VALUE]   set (or unset) an engine environment setting for the next Mac started
 ///   balloon MB         ask the Mac for that much of its memory back (HV_BALLOON set), log what it gave
 ///   snap [NAME]        the Mac's screen (1920x1080) into Documents/NAME.jpg (snap.jpg)
-///   log TEXT           a marker in henge.log
+///   log TEXT           a marker in idream.log
 ///   stop               stop the Mac
 ///   exit               quit Henge
-/// Each command is written to henge.log as it runs, so the log has the timeline.
+/// Each command is written to idream.log as it runs, so the log has the timeline.
 enum Autopilot {
     private static let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
 

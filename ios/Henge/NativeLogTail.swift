@@ -16,7 +16,7 @@ final class NativeLogTail {
         self.fd = fd
         self.onDrain = onDrain
         self.onLine = onLine
-        let queue = DispatchQueue(label: "com.henge.log.reader", qos: .utility)
+        let queue = DispatchQueue(label: "com.idream.log.reader", qos: .utility)
         source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .extend], queue: queue)
         // Drain after registration: data written before the source became active cannot be lost.
         source.setRegistrationHandler { [weak self] in self?.drain() }

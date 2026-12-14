@@ -13,7 +13,7 @@
      5. how the layer is set up                  (pixel format, colour space, EDR)
    A sixth stage lives outside this file: what the glass shows, from a screenshot of the phone.
 
-   Every line goes to stderr, so it lands in Documents/henge.log (authoritative; the syslog relay can stall) and in os_log. One event per line,
+   Every line goes to stderr, so it lands in Documents/idream.log (authoritative; the syslog relay can stall) and in os_log. One event per line,
    key=value, greppable:   colorprobe: v=1 src=engine seq=17 t=93.412 event=metrics ...
    v is the schema version, seq counts lines, t is seconds since the probe started. Events:
      probe_start   settings of this run, incl. the colour mode

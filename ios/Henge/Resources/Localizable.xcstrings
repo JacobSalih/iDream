@@ -2619,19 +2619,19 @@
         }
       }
     },
-    "分享 henge.log 紀錄檔": {
+    "分享 idream.log 紀錄檔": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Share henge.log"
+            "value": "Share idream.log"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "分享 henge.log 紀錄檔"
+            "value": "分享 idream.log 紀錄檔"
           }
         }
       }
@@ -9810,19 +9810,19 @@
         }
       }
     },
-    "系統還原安裝失敗，詳細原因請檢視日誌（設定 → 分享 henge.log）。": {
+    "系統還原安裝失敗，詳細原因請檢視日誌（設定 → 分享 idream.log）。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "System restoration failed. See the log for details (Settings → Share henge.log)."
+            "value": "System restoration failed. See the log for details (Settings → Share idream.log)."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "系統還原安裝失敗，詳細原因請檢視日誌（設定 → 分享 henge.log）。"
+            "value": "系統還原安裝失敗，詳細原因請檢視日誌（設定 → 分享 idream.log）。"
           }
         }
       }

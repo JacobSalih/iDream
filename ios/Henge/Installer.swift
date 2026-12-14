@@ -544,7 +544,7 @@ final class Installer: NSObject, ObservableObject {
             step = Int(henge_install_step())
             stepProgress = henge_install_progress()
             if step == 100 { break }
-            if step == 101 { throw message("System restore installation failed. Check the log for details (Settings → Share henge.log).") }
+            if step == 101 { throw message("System restore installation failed. Check the log for details (Settings → Share idream.log).") }
             if henge_vm_state() == 2 && step < 100 {
                 // The restore ends with the machine restarting, and idevicerestore finishes a
                 // little after; a stop with no result after that is a failure.

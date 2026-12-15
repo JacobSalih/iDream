@@ -30,6 +30,7 @@
 #include "platform.h"
 #include "net_slirp.h"
 #include "sysreg.h"
+#include "native_touch.h"
 
 static HvMachine m;
 static HvCpu cpus[HV_MAX_CPUS]; /* the board takes them as an array */

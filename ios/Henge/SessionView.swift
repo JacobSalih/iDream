@@ -59,6 +59,7 @@ struct SessionView: View {
     @State private var map: UIImage?
     @State private var zoomFollowing: Task<Void, Never>?
     @State private var helperRunning = false
+    @State private var nativeTouch = NativeTouchSession()
     @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
     @Environment(\.scenePhase) private var scenePhase
 
@@ -143,6 +144,9 @@ struct SessionView: View {
                     }
                     .position(x: layout.screen.midX, y: layout.screen.midY)
                 if state != 2 {
+                    if nativeTouch.ready && !display.isExternal {
+                        NativeTouchSurface(imageRect: layout.screen.offsetBy(dx: -layout.touch.minX, dy: -layout.touch.minY), revealsControls: controlsHidden).frame(width: layout.touch.width, height: layout.touch.height).position(x: layout.touch.midX, y: layout.touch.midY)
+                    } else {
                     Trackpad(
                         touchMode: touchMode,
                         screenRect: layout.screen.offsetBy(dx: -layout.touch.minX, dy: -layout.touch.minY),
@@ -153,6 +157,7 @@ struct SessionView: View {
                     )
                     .frame(width: layout.touch.width, height: layout.touch.height)
                     .position(x: layout.touch.midX, y: layout.touch.midY)
+                    }
                     if inputMode == .volumeButtons && volumeMode == .intercept {
                         // The capture interaction must live in the SwiftUI hierarchy to receive
                         // the volume-button events; it passes touches through to the trackpad.
@@ -261,7 +266,9 @@ struct SessionView: View {
             zoomFollowing?.cancel()
             zoomFollowing = on ? Task { await followPointer() } : nil
         }
-        .onChange(of: pointerNeeded) { PointerLock.set(!$0) }
+        .onChange(of: pointerNeeded) { PointerLock.set(!$0); if $0 { nativeTouch.stop() } }
+        .onChange(of: display.isExternal) { if $0 { nativeTouch.stop() } }
+        .onChange(of: nativeTouch.requested) { nativeTouch.changedRequest() }
         .onChange(of: scenePhase) { phase in
             let currentMac = runningMac ?? mac
             guard phase != .active else {
@@ -305,10 +312,12 @@ struct SessionView: View {
             MdnsBridge.shared.stop()
             MicForwarder.shared.unregister()
             CameraForwarder.shared.unregister()
+            nativeTouch.stop()
         }
         .modifier(ExternalMacDisplayModifier(presentation: MacPresentation(display: display, aspect: mac.aspect)))
         .task(id: bootAttempt) { await run() }
         .task { await Sharing.followMacClipboard() }
+        .task { defer { nativeTouch.stop() }; while !Task.isCancelled { nativeTouch.poll(active: state == 1 && scenePhase == .active && !pointerNeeded && !display.isExternal, helperRunning: Sharing.helperRunning); try? await Task.sleep(for: .milliseconds(500)) } }
     }
 
     /// When there is something of the app's to point at, iPadOS gets its own pointer back.

@@ -21,6 +21,7 @@ struct SettingsView: View {
     @AppStorage(VolumeClicks.swapKey) private var swapButtons = false
     @AppStorage(PhysicalMouseButtons.swapKey) private var swapMouseButtons = false
     @AppStorage(TrackpadTouchMode.storageKey) private var sillTouchMode = TrackpadTouchMode.trackpad.rawValue
+    @AppStorage(NativeTouchSession.key) private var nativeTouch = false
     @AppStorage(EngineTuning.refreshKey) private var refreshRate = 60
     @AppStorage(EngineTuning.fastFlushKey) private var fastFlush = true
     @AppStorage(EngineTuning.pCoreQosKey) private var pCoreQos = false
@@ -114,6 +115,8 @@ struct SettingsView: View {
                             Slider(value: $mouseSpeed, in: 0.5...3)
                         }
                         Toggle(L10n.text("Natural Scrolling"), isOn: $reverseScrolling)
+                        Toggle(L10n.text("Native Touch (macOS 27.2+)"), isOn: $nativeTouch)
+                        Text(L10n.text("Direct multi-touch screen up to 5 fingers once Henge Helper is installed on the Mac.")).font(.footnote).foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(L10n.text("Scroll Speed"))
                             Slider(value: $scrollSpeed, in: 0.1...1.5)

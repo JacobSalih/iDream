@@ -10,6 +10,9 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/file.h>
 
 #define HOST "10.0.2.4"
 
@@ -181,8 +184,54 @@ static void keepMounted(void) {
     [task launchAndReturnError:NULL];
 }
 
+static NSTask *launchTouch(NSString *bin) {
+    NSTask *t = [NSTask new]; NSPipe *inP = [NSPipe pipe], *outP = [NSPipe pipe];
+    t.executableURL = [NSURL fileURLWithPath:bin];
+    t.arguments = @[[NSString stringWithFormat:@"%d", getpid()], @"--stdio"];
+    t.standardInput = outP; t.standardOutput = inP;
+    if (![t launchAndReturnError:NULL]) return nil;
+    [inP.fileHandleForWriting closeAndReturnError:NULL]; [outP.fileHandleForReading closeAndReturnError:NULL];
+    NSLock *lk = [NSLock new]; NSFileHandle *rd = inP.fileHandleForReading, *wr = outP.fileHandleForWriting;
+    [NSThread detachNewThreadWithBlock:^{
+        NSMutableData *buf = [NSMutableData data]; NSData *nl = [NSData dataWithBytes:"\n" length:1];
+        for (;;) { @autoreleasepool {
+            NSData *c = rd.availableData; if (!c.length) break; [buf appendData:c];
+            if (buf.length > 16384) { [t terminate]; break; }
+            for (;;) {
+                NSRange r = [buf rangeOfData:nl options:0 range:NSMakeRange(0, buf.length)];
+                if (r.location == NSNotFound) break;
+                NSData *ln = [buf subdataWithRange:NSMakeRange(0, r.location)];
+                [buf replaceBytesInRange:NSMakeRange(0, NSMaxRange(r)) withBytes:NULL length:0];
+                NSDictionary *m = [NSJSONSerialization JSONObjectWithData:ln options:0 error:NULL];
+                if (![m isKindOfClass:NSDictionary.class] || ![m[@"id"] isKindOfClass:NSNumber.class]) continue;
+                NSString *mth = m[@"method"], *pth = m[@"path"], *eb = m[@"body"];
+                BOOL ok = [m[@"version"] isEqual:@1] && ([mth isEqual:@"GET"] || [mth isEqual:@"PUT"]) && [pth hasPrefix:@"/.henge/native-touch"];
+                NSData *bd = ok && [eb isKindOfClass:NSString.class] ? [[NSData alloc] initWithBase64EncodedString:eb options:0] : nil;
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ @autoreleasepool {
+                    int st = ok ? 0 : 400; NSData *d = ok ? request(mth, pth, bd, &st, NULL) : nil;
+                    NSMutableData *enc = [[NSJSONSerialization dataWithJSONObject:@{@"version":@1,@"id":m[@"id"],@"status":@(st),@"body":[(d?:[NSData data]) base64EncodedStringWithOptions:0]} options:0 error:NULL] mutableCopy];
+                    [enc appendData:nl]; [lk lock]; @try { [wr writeData:enc]; } @catch (NSException *e) { (void)e; } [lk unlock];
+                }});
+            }
+        }}
+        [lk lock]; [wr closeAndReturnError:NULL]; [lk unlock];
+    }];
+    return t;
+}
+static void superviseTouch(NSString *bin) {
+    for (unsigned d = 1;;) {
+        if (![NSFileManager.defaultManager isExecutableFileAtPath:bin]) { sleep(d); if (d < 30) d *= 2; continue; }
+        NSTask *t = launchTouch(bin); if (t) { [t waitUntilExit]; d = 1; }
+        sleep(d); if (d < 30) d *= 2;
+    }
+}
 int main(void) {
     @autoreleasepool {
+        signal(SIGPIPE, SIG_IGN);
+        NSBundle *b = NSBundle.mainBundle;
+        NSString *dir = [b.bundleURL.pathExtension isEqual:@"app"] ? b.bundleURL.URLByDeletingLastPathComponent.path : b.executablePath.stringByDeletingLastPathComponent;
+        NSString *cmp = [dir stringByAppendingPathComponent:@"Henge Touch Agent.app/Contents/MacOS/henge-touch-agent"];
+        if (@available(macOS 15.0, *)) { [NSThread detachNewThreadWithBlock:^{ superviseTouch(cmp); }]; }
         lastChange = NSPasteboard.generalPasteboard.changeCount;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followDevice(); });
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followLocation(); });

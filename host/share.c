@@ -9,6 +9,7 @@
 
    Locks are accepted but not enforced: macOS only writes to a server that offers them, and there is one client. */
 #include "share.h"
+#include "native_touch.h"
 
 #include <copyfile.h>
 #include <dirent.h>
@@ -36,7 +37,7 @@
 #define TEMP_PREFIX ".henge-put-"
 
 static char root[PATH_MAX];
-static char agent_path[PATH_MAX];
+static char agent_path[PATH_MAX], touch_agent_path[PATH_MAX];
 
 /* ---- the clipboard ---- */
 
@@ -612,6 +613,7 @@ static const char install_script[] =
     "launchctl bootout \"gui/$(id -u)/com.henge.agent\" 2>/dev/null\n"
     "curl -fsS http://" HV_SHARE_ADDR "/.henge/agent | gunzip > \"$D/henge-agent\" || { echo 'Could not reach Henge.'; exit 1; }\n"
     "chmod 755 \"$D/henge-agent\"\n"
+    "T=$(mktemp -d \"$D/touch.XXXXXX\") && if curl -fsS http://" HV_SHARE_ADDR "/.henge/touch-agent -o \"$T/t.tgz\" && tar -xzf \"$T/t.tgz\" -C \"$T\" && [ -d \"$T/Henge Touch Agent.app\" ]; then rm -rf \"$D/Henge Touch Agent.app\" && mv \"$T/Henge Touch Agent.app\" \"$D/Henge Touch Agent.app\"; fi; rm -rf \"$T\"\n"
     "cat > \"$P\" <<EOF\n"
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
     "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
@@ -759,6 +761,8 @@ static int location_get(Conn *c, Request *r) {
     return respond(c, r, 204, "No Content", headers, NULL, 0);
 }
 
+static int serve_file(Conn *c, Request *r, const char *path) { if (body_discard(c, r)) return -1; int fd = path[0] ? open(path, O_RDONLY) : -1; struct stat st; if (fd < 0 || fstat(fd, &st) != 0) { if (fd >= 0) close(fd); return respond_empty(c, r, 404, "Not Found"); } char *d = malloc((size_t)st.st_size); ssize_t g = d ? pread(fd, d, (size_t)st.st_size, 0) : -1; close(fd); int rc = g == st.st_size ? respond(c, r, 200, "OK", "Content-Type: application/octet-stream\r\n", d, (size_t)g) : respond_empty(c, r, 500, "Internal Server Error"); free(d); return rc; }
+
 static int serve_henge(Conn *c, Request *r) {
     const char *what = r->path + strlen("/.henge/");
     if (!strcmp(what, "install") && !strcmp(r->method, "GET")) {
@@ -771,6 +775,12 @@ static int serve_henge(Conn *c, Request *r) {
         return respond(c, r, 200, "OK", "Content-Type: text/plain\r\n", s, strlen(s));
     }
     if (!strcmp(what, "agent") && !strcmp(r->method, "GET")) return serve_agent(c, r);
+    if (!strcmp(what, "touch-agent") && !strcmp(r->method, "GET")) return serve_file(c, r, touch_agent_path);
+    if (!strcmp(what, "native-touch-usb") && !strcmp(r->method, "GET")) { if (body_discard(c, r)) return -1; char j[160]; size_t n = hv_native_touch_usb_state(j, sizeof j); return respond(c, r, 200, "OK", "Content-Type: application/json\r\n", j, n); }
+    if (!strcmp(what, "native-touch-usb") && !strcmp(r->method, "PUT")) { size_t l; char *b = body_small(c, r, &l); unsigned g; int a; if (!b) return -1; int ok = sscanf(b, "%u %d", &g, &a) == 2 && a >= 0 && a <= 2; free(b); if (!ok) return respond_empty(c, r, 400, "Bad Request"); int acc = a == 2 ? hv_native_touch_usb_mapped(g) : hv_native_touch_usb_connect(g, a); if (!acc && !a && g != hv_native_touch_epoch()) acc = 1; return acc ? respond_empty(c, r, 204, "No Content") : respond_empty(c, r, 409, "Conflict"); }
+    if (!strcmp(what, "native-touch-usb/report") && !strcmp(r->method, "PUT")) { if (r->chunked || r->length != 36) return respond_empty(c, r, 400, "Bad Request"); size_t l; uint8_t *b = (uint8_t *)body_small(c, r, &l); if (!b) return -1; uint32_t g = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; int acc = l == 36 && hv_native_touch_usb_report(g, b + 4); free(b); return acc ? respond_empty(c, r, 204, "No Content") : respond_empty(c, r, 409, "Conflict"); }
+    if (!strcmp(what, "native-touch") && !strcmp(r->method, "GET")) { if (body_discard(c, r)) return -1; char j[1024]; size_t n = hv_native_touch_next(j, sizeof j); return respond(c, r, 200, "OK", "Content-Type: application/json\r\n", j, n); }
+    if (!strcmp(what, "native-touch") && !strcmp(r->method, "PUT")) { size_t l; char *b = body_small(c, r, &l); unsigned g; int st; if (!b) return -1; int ok = sscanf(b, "%u %d", &g, &st) == 2 && st >= HV_TOUCH_READY && st <= HV_TOUCH_DEVICE; if (ok) { hv_native_touch_report(g, st); char *m = strchr(b, ' '); m = m ? strchr(m + 1, ' ') : NULL; if (m && g == hv_native_touch_epoch()) { while (*m == ' ') m++; if (*m) hv_native_touch_reason(m); } } free(b); return ok ? respond_empty(c, r, 204, "No Content") : respond_empty(c, r, 400, "Bad Request"); }
     if (!strcmp(what, "clipboard") && !strcmp(r->method, "GET")) return clipboard_get(c, r);
     if (!strcmp(what, "clipboard") && !strcmp(r->method, "PUT")) return clipboard_put(c, r);
     if (!strcmp(what, "location") && !strcmp(r->method, "GET")) return location_get(c, r);
@@ -936,6 +946,8 @@ int hv_share_start(const char *folder, const char *socket_path, const char *agen
     if (started) return 0;
     if (!realpath(folder, root)) return -1;
     if (agent) snprintf(agent_path, sizeof agent_path, "%s", agent);
+    snprintf(touch_agent_path, sizeof touch_agent_path, "%s", agent);
+    if (strrchr(touch_agent_path, '/')) snprintf(strrchr(touch_agent_path, '/') + 1, 32, "henge-touch-agent.tar.gz");
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
     if (strlen(socket_path) >= sizeof addr.sun_path) {
         fprintf(stderr, "hengevm: share: socket path too long: %s\n", socket_path);

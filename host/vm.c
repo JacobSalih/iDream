@@ -135,7 +135,15 @@ const char *hv_vm_reason_name(int r) {
 }
 
 /* Host-side device work on CPU 0's thread each tick. */
+static int tn;
+static int tu_c(void *c,int v){return hv_xhci_touchscreen_connect(c,v);}
+static int tu_q(void *c){return hv_xhci_touchscreen_connected(c);}
+static int tu_r(void *c,const uint8_t r[32]){return hv_xhci_touchscreen_report(c,r);}
+static void tu_k(void *c){hv_xhci_touchscreen_keepalive(c);}
+static int tu_m(void *c){return hv_xhci_touchscreen_mapped(c);}
 static void board_poll(void) {
+    int nv=hv_native_touch_status()==HV_TOUCH_READY;
+    if(nv!=tn&&board.usb){tn=nv;hv_xhci_set_native_touch(board.usb,nv);}
     if (extra_poll) extra_poll();
     if (!wc_gate_on && hv_vm_gpu_frames() > 0) {
         hv_wc_gate_set(1);
@@ -396,6 +404,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     if (sound_on) hv_audio_attach(board.snd);
     pause_state = 0;
     board.poll = board_poll;
+    if(board.usb){HvNativeTouchUSB t={board.usb,tu_c,tu_q,tu_r,tu_k,tu_m};hv_native_touch_set_usb(&t);}
     if (board.vusb && getenv("HV_VUSB_PROBE")) hv_usb_probe_start(board.vusb);
     // The setter and publication share this lock: an older preboot target can
     // never overwrite a monitor change made while the board was being built.
@@ -431,6 +440,7 @@ void hv_vm_destroy(void) {
     cache_available = 0;
     pthread_mutex_unlock(&cache_save_mu);
     stop_cache_saver();
+    hv_native_touch_set_usb(NULL); tn=0;
     hv_vmapple_destroy(&board);
     hv_disk_close(&disk);
     hv_disk_close(&aux);

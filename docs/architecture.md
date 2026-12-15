@@ -135,3 +135,7 @@ restore OS asks for its keys itself; the host only fetches the URL it names).
 - iOS: tools/build_ios_restore.sh builds the same stack (with libplist,
   libimobiledevice, libtatsu, libzip, mbedtls for compiling only) and
   host/curl_shim.m puts libcurl's easy API on NSURLSession.
+
+## Native Multi-Touch
+
+xHCI port 5 exposes a 5-contact USB HID touchscreen alongside port-2 Sill Trackpad (`devices/xhci.c`). `host/native_touch.c` and `host/share.c` bridge touch reports over `10.0.2.4/.henge/native-touch*` to `Henge Touch Agent.app` (`tools/henge-touch-agent.swift`, `tools/native-touch/`), supervised by `tools/henge-agent.m`.

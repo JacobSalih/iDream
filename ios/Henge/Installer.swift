@@ -615,11 +615,12 @@ extension MacOSRelease {
     /// truncated archive (libzip's "possibly truncated or corrupted archive") and was reported as a
     /// bad IPSW after the pick had looked like it worked.
     static func imported(url: URL) async throws -> MacOSRelease {
-        try await Task.detached(priority: .userInitiated) { try copyImport(from: url) }.value
+        let imageDir = await Installer.imageDirectory
+        return try await Task.detached(priority: .userInitiated) { try copyImport(from: url, imageDir: imageDir) }.value
     }
 
     /// The copy, its check, and the move into place, off the main actor.
-    private static func copyImport(from url: URL) throws -> MacOSRelease {
+    private static func copyImport(from url: URL, imageDir: URL) throws -> MacOSRelease {
         let fm = FileManager.default
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -634,9 +635,9 @@ extension MacOSRelease {
             }
         }
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-        try fm.createDirectory(at: Installer.imageDirectory, withIntermediateDirectories: true)
-        Machines.excludeFromBackup(Installer.imageDirectory)
-        let dest = Installer.imageDirectory.appendingPathComponent("imported.ipsw")
+        try fm.createDirectory(at: imageDir, withIntermediateDirectories: true)
+        Machines.excludeFromBackup(imageDir)
+        let dest = imageDir.appendingPathComponent("imported.ipsw")
         let part = dest.appendingPathExtension("part")
         try? fm.removeItem(at: part)
         do {

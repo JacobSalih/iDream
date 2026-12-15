@@ -21,10 +21,10 @@
 #define ID_AA64MMFR0 0x0000000000100025ull /* 48-bit PA, 16-bit ASID, 4K/16K/64K granules */
 #define ID_AA64MMFR1 0x0000000000111000ull /* HPDS, LOR, PAN */
 #define ID_AA64DFR0  0x0000000000000006ull /* Armv8 debug, no PMU */
-#define MIDR         0x611f0220ull         /* Apple; a configuration constant for now */
-#define CTR_EL0      0x9444c004ull         /* 64-byte lines, PIPT I-cache, IDC */
+#define MIDR         HV_MIDR               /* Apple; a configuration constant for now */
+#define CTR_EL0      HV_CTR_EL0            /* 64-byte lines, PIPT I-cache, IDC */
 #define CLIDR        0x0a200023ull         /* L1 split, L2 unified */
-#define CNTFRQ       24000000ull
+#define CNTFRQ       HV_CNTFRQ
 
 static uint64_t counter(void) {
     return mach_absolute_time(); /* 24 MHz on Apple silicon */
@@ -101,6 +101,10 @@ static int read_reg(HvCpu *cpu, uint32_t reg, uint64_t *v) {
     case R(3, 0, 10, 3, 0): *v = cpu->amair_el1; return 0;
     case R(3, 0, 12, 0, 0): *v = cpu->vbar_el1; return 0;
     case R(3, 0, 12, 1, 0): /* ISR_EL1: interrupts pending at the CPU, masked or not */
+        /* This CPU's own timer raises its line at the dispatcher's ticks. xnu's idle loop, when the next timer is
+           too close to sleep for, polls this register with interrupts masked inside chained blocks, which reach no
+           tick: on an iPad it polled millions of times a second until the 1 ms kicker came. */
+        if (cpu->timer_due && m->timer_tick && now >= cpu->timer_due) cpu->timer_due = m->timer_tick(m, cpu);
         *v = (cpu->pc_state && cpu->pc_state->irq_line ? 1u << 7 : 0) | (cpu->pc_state && cpu->pc_state->fiq_line ? 1u << 6 : 0);
         return 0;
     case R(3, 0, 13, 0, 1): *v = cpu->contextidr_el1; return 0;
@@ -159,10 +163,8 @@ static int read_reg(HvCpu *cpu, uint32_t reg, uint64_t *v) {
        kernel reads error-status registers there (S3_6_C15_C0_0, S3_3_C15_C8_0..)
        when it reports a machine error; zero means no error recorded. */
     if ((reg >> 14) == 3 && ((reg >> 7) & 15) == 15) {
-        static uint32_t impdef_rd_logged;
-        if (m->log && (m->log >= 2 || __atomic_fetch_add(&impdef_rd_logged, 1, __ATOMIC_RELAXED) < 8))
-            fprintf(stderr, "hengevm: read of implementation-defined S3_%u_C15_C%u_%u = 0\n", (reg >> 11) & 7,
-                    (reg >> 3) & 15, reg & 7);
+        if (m->log) fprintf(stderr, "hengevm: read of implementation-defined S3_%u_C15_C%u_%u = 0\n", (reg >> 11) & 7,
+                            (reg >> 3) & 15, reg & 7);
         *v = 0;
         return 0;
     }
@@ -204,8 +206,9 @@ static int write_reg(HvCpu *cpu, uint32_t reg, uint64_t v) {
     case R(3, 0, 1, 0, 2): cpu->cpacr_el1 = v; return 0;
     case R(3, 0, 2, 0, 0): { /* a process switch */
         uint64_t old = cpu->ttbr0_el1;
+        if (old == v) return 0; /* the same table: no switch to time, no stash to save, no salt to change */
         cpu->ttbr0_el1 = v;
-        if (old != v) cpu->ttbr0_changed_at = mach_absolute_time();
+        cpu->ttbr0_changed_at = mach_absolute_time();
         hv_tlb_switch_user(cpu, old, v);
         hv_ijc_switch(cpu);
         return 0;
@@ -254,7 +257,8 @@ static int write_reg(HvCpu *cpu, uint32_t reg, uint64_t v) {
     }
     /* Timer outputs follow their registers at once, as in hardware: a masked
        timer must drop its line before the handler's EOI. */
-    if (m->tick) __atomic_store_n(&cpu->timer_due, m->tick(m, cpu), __ATOMIC_RELAXED);
+    if (m->timer_tick) cpu->timer_due = m->timer_tick(m, cpu);
+    else if (m->tick) cpu->timer_due = m->tick(m, cpu);
     return 0;
 other:
     /* PAuth key registers (CRn 2, CRm 1..3): kept, never used, since signing is a no-op. */
@@ -270,10 +274,8 @@ other:
     if ((reg >> 14) == 2 || (((reg >> 7) & 15) == 9 && (reg >> 14) == 3)) return 0;
     /* Apple implementation-defined registers (op0 3, CRn 15): ignored, see read_reg. */
     if ((reg >> 14) == 3 && ((reg >> 7) & 15) == 15) {
-        static uint32_t impdef_wr_logged;
-        if (m->log && (m->log >= 2 || __atomic_fetch_add(&impdef_wr_logged, 1, __ATOMIC_RELAXED) < 8))
-            fprintf(stderr, "hengevm: write to implementation-defined S3_%u_C15_C%u_%u ignored\n", (reg >> 11) & 7,
-                    (reg >> 3) & 15, reg & 7);
+        if (m->log) fprintf(stderr, "hengevm: write to implementation-defined S3_%u_C15_C%u_%u ignored\n", (reg >> 11) & 7,
+                            (reg >> 3) & 15, reg & 7);
         return 0;
     }
     return -1;
@@ -292,6 +294,10 @@ int hv_sysreg_mrs(HvCpu *cpu, uint32_t insn, uint64_t pc) {
     uint64_t v;
     if (is_pauth_key(reg)) v = 0;
     else if (read_reg(cpu, reg, &v) != 0) return undefined(cpu, pc);
+    if (reg == R(3, 0, 12, 1, 0) && !v) { /* ISR_EL1, nothing pending: xnu polling in its idle path */
+        hv_isr_poll_wait(cpu);
+        read_reg(cpu, reg, &v);
+    }
     if (cpu->m->log >= 3)
         fprintf(stderr, "mrs S%u_%u_C%u_C%u_%u = %llx pc %llx el%u\n", reg >> 14, (reg >> 11) & 7, (reg >> 7) & 15,
                 (reg >> 3) & 15, reg & 7, (unsigned long long)v, (unsigned long long)pc, cpu->el);
@@ -308,7 +314,7 @@ static void irq_check(HvCpu *cpu) {
     (void)m;
     if (p && ((p->irq_line && !(cpu->daif & HV_PSTATE_I)) || (p->fiq_line && !(cpu->daif & HV_PSTATE_F)))) {
         __atomic_store_n(&cpu->exit_req, 1, __ATOMIC_RELAXED);
-        if (m->stats_interval) m->stats.kick_src[4]++;
+        if (m->stats_interval) hv_cpu_stats(cpu)->kick_src[4]++;
     }
 }
 
@@ -373,7 +379,9 @@ void hv_tlbi_apply(HvCpu *cpu, uint32_t op1, uint32_t crn, uint32_t crm, uint32_
                 hv_ijc_drop_range(cpu, va, len, all_asids ? -1 : (int)(xt >> 48));
             }
         } else {
-            hv_tlb_flush_small_range(cpu, va, len, all_asids ? -1 : (int)(xt >> 48));
+            uint64_t first = va & ~((1ull << HV_TLB_PAGE_BITS) - 1);
+            for (uint64_t p = first; p < va + len; p += 1ull << HV_TLB_PAGE_BITS)
+                hv_tlb_flush_va_asid(cpu, p, all_asids ? -1 : (int)(xt >> 48));
         }
         return;
     }
@@ -384,6 +392,7 @@ void hv_tlbi_apply(HvCpu *cpu, uint32_t op1, uint32_t crn, uint32_t crm, uint32_
     } else if (by_asid) {
         hv_tlb_flush_user(cpu);
         hv_tlb_stash_drop(cpu, (int)(xt >> 48));
+        hv_wc_drop_asid(cpu, (int)(xt >> 48)); /* the named space's walks too, running or not */
         cpu->m->stats.reset_why[1]++;
         if (cpu->m->stats_interval) cpu->m->stats.ijc_reset_kind[2]++;
         hv_ijc_drop_asid(cpu, (uint16_t)(xt >> 48));
@@ -489,6 +498,7 @@ int hv_sysreg_sys(HvCpu *cpu, uint32_t insn, uint64_t pc) {
            it to its own TLB, and this one waits until they have (a TLBI has
            finished for everyone once the DSB after it completes). */
         HvMachine *m = cpu->m;
+        hv_kw_tlbi(op1, crn, crm, op2, xt);
         hv_tlbi_apply(cpu, op1, crn, crm, op2, xt);
         int broadcast = (crm == 1 || crm == 2 || crm == 3 || crm == 5) && m && m->ncpus > 1;
         if (broadcast) {
@@ -535,7 +545,7 @@ int hv_sysreg_sys(HvCpu *cpu, uint32_t insn, uint64_t pc) {
                     if (r < 0) why = 3;
                 }
                 if (done) continue;
-                if (m->stats_interval) m->stats.posted_kind[why]++;
+                if (m->stats_interval) hv_cpu_stats(cpu)->posted_kind[why]++;
                 seq[i] = hv_cpu_post_tlbi(c, op1, crn, crm, op2, xt);
             }
             for (int i = 0; i < m->ncpus; i++)

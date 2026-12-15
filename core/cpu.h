@@ -13,10 +13,11 @@ enum HvHaltReason {
 
 /* One software TLB entry. host = guest VA + addend. The exec tag is the guest
    VA of the 16 KB page. The read and write tags are that minus HV_TLB_ADJ, so
-   translated code checks "same page, and the access ends in it" for any access
-   of up to 16 bytes with one subtract and shift: VA - tag = offset + 15 must
-   be below 16 KB. (An access in a page's last 15 bytes takes the slow path.)
-   Invalid tags are HV_TLB_INVALID, which no address minus it brings near 0. */
+   translated code checks "same page, and the access ends in it" with one
+   subtract, one add and a shift: VA - tag = offset + ADJ, + bytes - 1 - ADJ
+   must be below 16 KB. (Only an access that crosses into the next page takes
+   the slow path.) Invalid tags are HV_TLB_INVALID, which no address minus it
+   brings near 0. */
 typedef struct HvTlbEntry {
     uint64_t read_tag;
     uint64_t write_tag;
@@ -33,12 +34,36 @@ static inline uint64_t hv_exec_key(uint64_t page_va, int64_t addend) {
 #define HV_TLB_PAGE_BITS 14
 #define HV_TLB_ADJ 15
 #define HV_TLB_INVALID 0x8080808080808080ull /* what memset(0x80) leaves */
-#define HV_TLB_BITS 14 /* 16384 entries per EL: 256 MB of 16 KB pages (xnu's working set overflowed 64 MB) */
+#define HV_TLB_BITS 15 /* 32768 entries per EL: 512 MB of 16 KB pages (xnu's working set overflowed 256 MB) */
 #define HV_TLB_SIZE (1u << HV_TLB_BITS)
 #define HV_IJC_TABLES 16
 #define HV_RET_BITS 13 /* entries in a return table */
 #define HV_RET_TAB_BYTES ((1u << HV_RET_BITS) * 16)
-#define HV_CPU_RET_TAB 0x201000 /* just past the TLB */
+#define HV_CPU_RET_TAB 0x401000 /* just past the widened TLB */
+
+/* The walk cache: what a page-table walk last found for a page, so a TLB or fetch miss whose slots
+   no longer hold the page does not walk four levels again. Keyed by the address space (for a process,
+   its TTBR0 value: the table base with the ASID that names it, as the TLB stash is), the page, and a
+   hash of TCR/MAIR/SCTLR.WXN, so a change to what a walk reads misses by itself and needs no flush;
+   per-page and range TLBIs drop the pages they name, a whole-regime flush bumps the half's
+   generation, and a TLBI by ASID bumps only the space it names, so a process switch keeps a
+   space's walks no shorter than the stash keeps its TLB entries. Set-associative: a collision
+   costs a walk, never a wrong answer. */
+#define HV_WC_BITS 10 /* 1024 sets of 4 ways: 4096 entries, 160 KB per CPU */
+#define HV_WC_SETS (1u << HV_WC_BITS)
+#define HV_WC_WAYS 4
+typedef struct HvWalkCacheEntry {
+    uint64_t tag;      /* page VA ^ (its address space * a prime), | 1: a cleared way is 0 */
+    uint64_t pa;       /* the mapping's physical base: the address's bits below its size come from the VA */
+    uint64_t state;    /* hash of TCR, MAIR and SCTLR.WXN, as the walk read them */
+    uint32_t gen;      /* wc_gen[half] when it was made: a whole-regime drop bumps it */
+    uint32_t bgen;     /* wc_bgen[hash of its space] when made: dropping that space bumps that slot only */
+    uint8_t attr;      /* its MAIR attribute byte */
+    uint8_t perms;     /* descriptor AP bits 0..1, the tables' APTable 2..3, UXN 4, PXN 5 */
+    uint8_t level;     /* the level it was found at, for HV_FSC_PERMISSION */
+    uint8_t shift;     /* its size is 1 << (12 + shift): 0 a 4 KB page, 2 a 16 KB one, 16 a 32 MB block */
+} HvWalkCacheEntry;
+_Static_assert(sizeof(HvWalkCacheEntry) == 40, "tag, pa, state, two generations and the permission bytes");
 
 /* Guest CPU state. While a translated block runs, host x28 points here and the
    guest's x0..x17, x19..x27, x29 and x30 live in the same host registers.
@@ -98,6 +123,20 @@ typedef struct HvCpu {
        Bits 63..48, as ijc_salt; a new value empties that half of the tables. */
     uint64_t ret_salt[2] __attribute__((aligned(128)));
     uint64_t helper_came_from; /* 0x510: where hv_helper_entry was called from, to tell if it goes back there */
+    uint64_t inline_pad;     /* 0x518: leaves slot open for win_base (#157) before the 12 inline sysregs */
+    /* 0x520..0x578: 12 inline-accessible sysregs fitting in the alignment gap before tlb (0x580). */
+    uint64_t ttbr0_el1;      /* 0x520 */
+    uint64_t ttbr1_el1;      /* 0x528 */
+    uint64_t contextidr_el1; /* 0x530 */
+    uint64_t vbar_el1;       /* 0x538 */
+    uint64_t mair_el1;       /* 0x540 */
+    uint64_t cpacr_el1;      /* 0x548 */
+    uint64_t cntkctl_el1;    /* 0x550 */
+    uint64_t actlr_el1;      /* 0x558 */
+    uint64_t mdscr_el1;      /* 0x560 */
+    uint64_t amair_el1;      /* 0x568 */
+    uint64_t mpidr;          /* 0x570 */
+    uint64_t cntv_cval;      /* 0x578 */
     /* 0x580: [0] EL0 and unprivileged accesses, [1] EL1, [2] EL1 with PSTATE.PAN set,
        so toggling PAN (the kernel does it around every user copy) flushes nothing.
        [slot][EL0, EL1, EL1 with PAN, unused]: a slot's three in one 128-byte cache line. */
@@ -116,30 +155,20 @@ typedef struct HvCpu {
        compare-and-swap against the value the LDXR saw, the way QEMU does it, so
        another CPU's store in between makes it fail. */
 
-    uint64_t ttbr0_el1;
-    uint64_t ttbr1_el1;
-    uint64_t mair_el1;
-    uint64_t amair_el1;
-    uint64_t vbar_el1;
     uint64_t afsr0_el1, afsr1_el1;
-    uint64_t contextidr_el1;
-    uint64_t cpacr_el1;
-    uint64_t mdscr_el1;
     uint64_t csselr_el1;
-    uint64_t cntkctl_el1;
-    uint64_t actlr_el1;
     uint64_t sctlr_seen;     /* MMU/FP state the current TLB contents were filled under */
     uint64_t timer_due;      /* host time this CPU's timer next fires (the dispatcher's last tick said), 0: none */
     /* TLB slots (table << HV_TLB_BITS | index) filled with user addresses since the
        last user flush, so a context switch clears those instead of scanning all
        three tables. More than HV_USER_FILLS means: scan. */
 #define HV_USER_FILLS 2048
-    uint16_t user_fills[HV_USER_FILLS];
+    uint32_t user_fills[HV_USER_FILLS]; /* hv_tlb_code: 17 bits since HV_TLB_BITS went to 15, so not uint16_t */
     uint32_t nuser_fills;
     /* The same for kernel entries, so a whole-TLB flush (macOS 27 asks for hundreds a second) clears
        what was filled since the last one instead of all four tables (2 MB). More than HV_KERNEL_FILLS: all. */
 #define HV_KERNEL_FILLS 4096
-    uint16_t kernel_fills[HV_KERNEL_FILLS];
+    uint32_t kernel_fills[HV_KERNEL_FILLS];
     uint32_t nkernel_fills;
     /* ASIDs given a user id since the user half was last started over: that drop clears just these. */
 #define HV_ASID_LOG 512
@@ -161,16 +190,29 @@ typedef struct HvCpu {
     uint64_t ttbr0_changed_at; /* --stats: host time of the last TTBR0 change */
 
     /* Generic timer: physical and virtual. The counter is host time scaled to 24 MHz. */
-    uint64_t cntv_ctl, cntv_cval;
+    uint64_t cntv_ctl;
     uint64_t cntp_ctl, cntp_cval;
 
-    uint64_t mpidr;
     uint32_t index;          /* which CPU: m->percpu[index] holds its caches and interrupt lines */
     struct HvPerCpu *pc_state;
     uint64_t icount;         /* blocks entered, for tests and stats */
     _Atomic int halted;      /* HvHaltReason; published across CPU and UI threads */
     int off;                 /* PSCI: powered off (a secondary not started yet, or CPU_OFF) until CPU_ON */
     int parked_off;          /* off, and its thread is waiting (so CPU_ON may reset it) */
+    /* The walk cache (HvWalkCacheEntry above). Last, past everything translated code addresses. */
+    HvWalkCacheEntry wc[HV_WC_SETS][HV_WC_WAYS] __attribute__((aligned(128)));
+    uint32_t wc_gen[2];      /* bumped to drop a whole half: [0] user, [1] kernel (another CPU may bump it) */
+    /* Per-address-space generation, hashed on the TTBR0 value: a TLBI by ASID, or the same TTBR0
+       rewritten, bumps one slot, so a switch away keeps a space's walks and the others' survive
+       both. 1024 slots, for the tens of spaces that hold walks at once (a collision is two
+       spaces' walks lost together, so it costs more now than it did when every switch bumped).
+       A collision costs a re-walk, never a wrong answer. */
+    uint32_t wc_bgen[1024];
+    uint32_t wc_clock;       /* picks the way an insert with no empty one replaces */
+    uint32_t wc_armed;       /* the walk cache may answer: only tests set this now; the machine's rule is hv_wc_gate (mmu.c) */
+    /* The panic dump (vmapple.c, hv_wc_dump): the last inserts, va and pa, newest at wc_log_at. */
+    uint64_t wc_log[8], wc_log_pa[8];
+    uint32_t wc_log_at;
 } HvCpu;
 
 #define HV_CPU_X(n)        ((n) * 8)
@@ -221,6 +263,18 @@ typedef struct HvCpu {
 #define HV_CPU_TCR_EL1     0x4e8
 #define HV_CPU_PAR_EL1     0x4f0
 #define HV_CPU_CNTVOFF     0x4f8
+#define HV_CPU_TTBR0_EL1   0x520
+#define HV_CPU_TTBR1_EL1   0x528
+#define HV_CPU_CONTEXTIDR_EL1 0x530
+#define HV_CPU_VBAR_EL1    0x538
+#define HV_CPU_MAIR_EL1    0x540
+#define HV_CPU_CPACR_EL1   0x548
+#define HV_CPU_CNTKCTL_EL1 0x550
+#define HV_CPU_ACTLR_EL1   0x558
+#define HV_CPU_MDSCR_EL1   0x560
+#define HV_CPU_AMAIR_EL1   0x568
+#define HV_CPU_MPIDR       0x570
+#define HV_CPU_CNTV_CVAL   0x578
 
 /* Indirect-branch cache: one table per block-flags value, 64K entries of 16 bytes,
    indexed by ((va ^ va >> 16) >> 2) so code at the same offset in different pages spreads out. */
@@ -244,6 +298,18 @@ _Static_assert(offsetof(HvCpu, tlb) == HV_CPU_TLB, "HvCpu layout");
 _Static_assert(offsetof(HvCpu, ret_salt) == HV_CPU_RET_SALT, "HvCpu layout");
 _Static_assert(offsetof(HvCpu, tcr_el1) == HV_CPU_TCR_EL1, "HvCpu layout");
 _Static_assert(offsetof(HvCpu, cntvoff) == HV_CPU_CNTVOFF, "HvCpu layout");
+_Static_assert(offsetof(HvCpu, ttbr0_el1) == HV_CPU_TTBR0_EL1, "HvCpu layout");
+_Static_assert(offsetof(HvCpu, ttbr1_el1) == HV_CPU_TTBR1_EL1, "HvCpu layout");
+_Static_assert(offsetof(HvCpu, contextidr_el1) == HV_CPU_CONTEXTIDR_EL1, "HvCpu layout");
+_Static_assert(offsetof(HvCpu, vbar_el1) == HV_CPU_VBAR_EL1, "HvCpu layout");
+_Static_assert(offsetof(HvCpu, mair_el1) == HV_CPU_MAIR_EL1, "HvCpu layout");
+_Static_assert(offsetof(HvCpu, cpacr_el1) == HV_CPU_CPACR_EL1, "HvCpu layout");
+_Static_assert(offsetof(HvCpu, cntkctl_el1) == HV_CPU_CNTKCTL_EL1, "HvCpu layout");
+_Static_assert(offsetof(HvCpu, actlr_el1) == HV_CPU_ACTLR_EL1, "HvCpu layout");
+_Static_assert(offsetof(HvCpu, mdscr_el1) == HV_CPU_MDSCR_EL1, "HvCpu layout");
+_Static_assert(offsetof(HvCpu, amair_el1) == HV_CPU_AMAIR_EL1, "HvCpu layout");
+_Static_assert(offsetof(HvCpu, mpidr) == HV_CPU_MPIDR, "HvCpu layout");
+_Static_assert(offsetof(HvCpu, cntv_cval) == HV_CPU_CNTV_CVAL, "HvCpu layout");
 _Static_assert(offsetof(HvCpu, par_el1) == HV_CPU_PAR_EL1, "HvCpu layout");
 _Static_assert(offsetof(HvCpu, ret_tab) == HV_CPU_RET_TAB, "HvCpu layout");
 _Static_assert(offsetof(HvCpu, gaddend) == HV_CPU_GADDEND, "HvCpu layout");
@@ -300,6 +366,8 @@ static inline int hv_tlb_table(const HvCpu *cpu, int el) {
    the line holds those of four neighbouring pages. Changed only during a stop-the-world flush, which empties every TLB
    (dispatch.c), and translated code is emitted for the layout in force (put_tlb_slot). */
 extern int hv_tlb_tmajor;
+/* Whether a walk miss asks the walk cache first (mmu.c, HvWalkCacheEntry): HV_WC=0 turns it off. */
+extern int hv_wc_on;
 static inline uint32_t hv_tlb_code(uint32_t slot, int table) {
     return hv_tlb_tmajor ? (uint32_t)table << HV_TLB_BITS | slot : slot << 2 | (uint32_t)table;
 }

@@ -90,7 +90,8 @@ uint64_t hv_vm_resume_counter(uint64_t counter, int64_t wall_ns);
 int64_t hv_vm_paused_wall_ns(void);
 /* After a resume (or a long pause): the network link down for 2 s, 1.5 s from now. */
 void hv_vm_link_flap(void);
-int hv_vm_flush_disks(void); /* attempts both files, returns -1 if either sync fails */
+int hv_vm_flush_disks(void);
+void hv_vm_trans_cache_save(void); /* attempts both files, returns -1 if either sync fails */
 /* The disk and auxiliary storage files as they are now (inode, size, last change): a saved machine resumes only onto these. */
 int hv_vm_disk_identity(char *out, size_t n);
 const char *hv_vm_reason_name(int reason);

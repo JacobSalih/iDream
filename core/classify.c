@@ -1,5 +1,7 @@
 #include "classify.h"
 
+#include "amx.h"
+
 /* Decoding follows the A64 top-level encoding table in the Arm ARM:
    bits 28..25 pick the group, then each group is narrowed by mask and value. */
 
@@ -89,8 +91,11 @@ static HvInsnKind classify_dp_register(uint32_t insn) {
 
 HvInsnKind hv_classify(uint32_t insn) {
     uint32_t op0 = (insn >> 25) & 0xf;
-    /* 00xx: UDF and SME (0000), SVE (0010), unallocated. None are exposed to the guest. */
-    if ((op0 & 0xc) == 0x0) return HV_INSN_UNDEFINED;
+    /* 00xx: UDF and SME (0000), SVE (0010), unallocated. None are exposed to the guest. Apple's AMX words
+       (0x00201000 | op << 5 | gpr) live here too: only the pair that enables and disables the coprocessor is
+       copied, and only where the host runs them (HV_AMX); the rest name a guest address in the GPR, and
+       SPTM's genter/gexit in the same block are calls this engine has no monitor for. */
+    if ((op0 & 0xc) == 0x0) return hv_amx_copyable(insn) && hv_amx_passthrough() ? HV_INSN_COPY : HV_INSN_UNDEFINED;
     if ((op0 & 0xe) == 0x8) {                   /* 100x: data processing, immediate */
         if ((insn & 0x1f000000) == 0x10000000) return HV_INSN_PCREL;
         return HV_INSN_COPY;
@@ -98,7 +103,10 @@ HvInsnKind hv_classify(uint32_t insn) {
     if ((op0 & 0xe) == 0xa) return classify_branch_group(insn); /* 101x */
     if ((op0 & 0x5) == 0x4) return classify_memory(insn);       /* x1x0 */
     if ((op0 & 0x7) == 0x5) return classify_dp_register(insn);  /* x101 */
-    if ((op0 & 0x7) == 0x7) return HV_INSN_COPY;                /* x111: SIMD and FP */
+    /* x111: SIMD and FP, copied as they are. Its op0 (bits 31..28) 1111 is unallocated: a word with 0xfe or 0xff on
+       top is undefined, and copied it is undefined on the host, which kills the whole machine. Those are what an
+       opaque pixel (0xffRRGGBB) looks like, so a block made from a page of pixels ends up full of them. */
+    if ((op0 & 0x7) == 0x7) return insn >> 25 == 0x7f ? HV_INSN_UNDEFINED : HV_INSN_COPY;
     return HV_INSN_UNDEFINED;
 }
 

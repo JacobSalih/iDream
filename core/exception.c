@@ -1,6 +1,7 @@
 #include "exception.h"
 
 #include <sched.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,14 +44,14 @@ void hv_pstate_set(HvCpu *cpu, uint64_t spsr) {
 }
 
 void hv_take_exception(HvCpu *cpu, int type, uint32_t esr, uint64_t far, int set_far, uint64_t ret) {
-    if (type == HV_EXC_SYNC) cpu->m->stats.exceptions++;
-    else cpu->m->stats.interrupts++;
+    if (type == HV_EXC_SYNC) hv_cpu_stats(cpu)->exceptions++;
+    else hv_cpu_stats(cpu)->interrupts++;
     uint64_t spsr = hv_pstate_get(cpu);
     {
-        HvStats *st = &cpu->m->stats;
-        uint32_t k = st->nelchg++ & 15;
-        st->elchg[k].from = ret, st->elchg[k].spsr = spsr, st->elchg[k].kind = (uint32_t)type, st->elchg[k].el = cpu->el;
-        st->elchg[k].to = esr;
+        HvPerCpu *p = &cpu->m->percpu[cpu->index];
+        uint32_t k = p->nelchg++ & 15;
+        p->elchg[k].from = ret, p->elchg[k].spsr = spsr, p->elchg[k].kind = (uint32_t)type, p->elchg[k].el = cpu->el;
+        p->elchg[k].to = esr;
     }
     if (cpu->m->trace || cpu->m->log >= 2)
         fprintf(stderr, "exception type %d esr %08x far %llx from pc %llx el%u\n", type, esr, (unsigned long long)far,
@@ -78,46 +79,43 @@ void hv_raise_sync(HvCpu *cpu, uint32_t ec, uint32_t iss, uint64_t far, uint64_t
     hv_take_exception(cpu, HV_EXC_SYNC, ec << 26 | 1u << 25 | (iss & 0x1ffffff), far, set_far, pc);
 }
 
+/* A guest that faults the same undefined instruction over and over (a vector built from a bad
+   ERET, a kill instruction it keeps returning to) faults in a tight loop, and this report used to
+   come out every time, backtrace and all. On the device that wrote a gigabyte of henge.log in a
+   few seconds: log writes blocked in the app, the boot stopped making progress, and the space and
+   the time the translation cache's own file needed to be written and read were gone with it. The
+   first few strikes are what bring-up needs; after that the count stands in, one line per
+   HV_UNDEF_EVERY, so the loop is still in the log without being the whole log. */
+#define HV_UNDEF_LOUD  4u
+#define HV_UNDEF_EVERY (1u << 20)
+
 void hv_raise_undef(HvCpu *cpu, uint64_t pc) {
-    static int reported;
+    static int reported;      /* el0-in-kernel backtraces: the first few only */
+    static uint64_t undefs;   /* every undefined instruction at log level */
     if (cpu->el == 0 && ((pc >> 55) & 1) && reported++ < 3) hv_debug_el0_in_kernel(cpu, "undef");
     if (cpu->m->log) {
-        static uint32_t undef_logged;
-        static uint64_t last_undef_key;
-        uint32_t insn = 0;
-        uint64_t pa;
-        if (!hv_mmu_access(cpu, pc, HV_ACC_EXEC, cpu->el, &pa)) hv_phys_read(cpu->m, pa, &insn, 4);
-        uint64_t key = pc ^ ((uint64_t)insn << 32) ^ (uint64_t)cpu->el;
-        int should_log = cpu->m->log >= 2;
-        if (!should_log) {
-            uint64_t prev = __atomic_exchange_n(&last_undef_key, key, __ATOMIC_RELAXED);
-            if (prev != key && __atomic_fetch_add(&undef_logged, 1, __ATOMIC_RELAXED) < 8)
-                should_log = 1;
-        }
-        if (should_log) {
-            char buf[1024];
-            size_t cap = sizeof buf;
-            int pos = snprintf(buf, cap, "undefined: pc %llx insn %08x el%u\n",
-                               (unsigned long long)pc, insn, cpu->el);
-            if (pos < 0) pos = 0;
-            if (cpu->el == 1 && (size_t)pos < cap) { /* a kernel assert: its backtrace, from the frame pointers (lr first) */
-                int n = snprintf(buf + pos, cap - (size_t)pos, "  backtrace: lr %llx",
-                                 (unsigned long long)(cpu->x[30] | 0xffffff8000000000ull));
-                if (n > 0) pos += (size_t)(pos + n) < cap ? n : (int)(cap - (size_t)pos - 1);
+        uint64_t n = ++undefs;
+        if (n <= HV_UNDEF_LOUD) {
+            uint32_t insn = 0;
+            uint64_t pa;
+            if (!hv_mmu_access(cpu, pc, HV_ACC_EXEC, cpu->el, &pa)) hv_phys_read(cpu->m, pa, &insn, 4);
+            fprintf(stderr, "undefined: pc %llx insn %08x el%u\n", (unsigned long long)pc, insn, cpu->el);
+            if (cpu->el == 1) { /* a kernel assert: its backtrace, from the frame pointers (lr first) */
+                fprintf(stderr, "  backtrace: lr %llx", (unsigned long long)(cpu->x[30] | 0xffffff8000000000ull));
                 uint64_t fp = cpu->x[29];
-                for (int i = 0; i < 24 && fp && (size_t)pos < cap; i++) {
+                for (int i = 0; i < 24 && fp; i++) {
                     uint64_t fr[2], fpa;
                     if (hv_mmu_access(cpu, fp, HV_ACC_READ, 1, &fpa) || hv_phys_read(cpu->m, fpa, fr, 16)) break;
                     uint64_t ret = fr[1] | 0xffffff8000000000ull; /* strip the PAC bits */
-                    n = snprintf(buf + pos, cap - (size_t)pos, " %llx", (unsigned long long)ret);
-                    if (n > 0) pos += (size_t)(pos + n) < cap ? n : (int)(cap - (size_t)pos - 1);
+                    fprintf(stderr, " %llx", (unsigned long long)ret);
                     if (fr[0] <= fp) break;
                     fp = fr[0];
                 }
-                if ((size_t)pos < cap)
-                    snprintf(buf + pos, cap - (size_t)pos, "\n  vbar %llx\n", (unsigned long long)cpu->vbar_el1);
+                fprintf(stderr, "\n  vbar %llx\n", (unsigned long long)cpu->vbar_el1);
             }
-            fputs(buf, stderr);
+        } else if ((n & (HV_UNDEF_EVERY - 1)) == 0) {
+            fprintf(stderr, "undefined: %llu so far, the last at pc %llx el%u (the first %u printed in full)\n",
+                    (unsigned long long)n, (unsigned long long)pc, cpu->el, HV_UNDEF_LOUD);
         }
     }
     hv_raise_sync(cpu, HV_EC_UNKNOWN, 0, 0, pc);
@@ -132,10 +130,10 @@ void hv_raise_abort(HvCpu *cpu, int insn, uint64_t va, uint32_t fsc, int wnr, in
 
 void hv_eret(HvCpu *cpu) {
     if (cpu->m) {
-        HvStats *st = &cpu->m->stats;
-        uint32_t k = st->nelchg++ & 15;
-        st->elchg[k].from = cpu->pc, st->elchg[k].to = cpu->elr_el1, st->elchg[k].spsr = cpu->spsr_el1;
-        st->elchg[k].kind = 9, st->elchg[k].el = cpu->el;
+        HvPerCpu *p = &cpu->m->percpu[cpu->index];
+        uint32_t k = p->nelchg++ & 15;
+        p->elchg[k].from = cpu->pc, p->elchg[k].to = cpu->elr_el1, p->elchg[k].spsr = cpu->spsr_el1;
+        p->elchg[k].kind = 9, p->elchg[k].el = cpu->el;
     }
     cpu->pc = cpu->elr_el1;
     hv_pstate_set(cpu, cpu->spsr_el1);
@@ -225,13 +223,10 @@ static uint64_t psci(HvCpu *cpu, uint64_t fn) {
         cpu->x[2] = 0x524f50; /* the values only name keys, and no key is ever used */
         cpu->x[3] = 0x4a4f50;
         return 0;
-    default: {
-        static uint32_t hvc_logged;
-        if (cpu->m->log && (cpu->m->log >= 2 || __atomic_fetch_add(&hvc_logged, 1, __ATOMIC_RELAXED) < 8))
-            fprintf(stderr, "hengevm: unknown hypervisor call %#llx (x1 %#llx) at el%u\n",
-                    (unsigned long long)fn, (unsigned long long)cpu->x[1], cpu->el);
+    default:
+        if (cpu->m->log) fprintf(stderr, "hengevm: unknown hypervisor call %#llx (x1 %#llx) at el%u\n",
+                                 (unsigned long long)fn, (unsigned long long)cpu->x[1], cpu->el);
         return (uint64_t)-1;                                 /* NOT_SUPPORTED */
-    }
     }
 }
 
@@ -251,6 +246,50 @@ void hv_debug_args(HvCpu *cpu) {
         str[n] = 0;
         if (n >= 4) fprintf(stderr, "    x%d -> \"%s\"\n", i, str);
     }
+}
+
+/* XNU's Debugger() (osfmk/kern/debug.c) executes .long 0xe7ffdeff; 0xe7ffdefe is the ARM32-ancestor
+   spelling. On Apple silicon both raise an unknown-reason exception, which XNU's own vector turns
+   into kdp_trap -> handle_debugger_trap. So this is a guest panic or an explicit Debugger() call,
+   never a gap in the decoder. A panic that cannot finish re-executes the trap at the same pc for
+   ever -- the Mac then never powers off, which is what a shutdown that hits it looks like. Count
+   them and stop the machine after HV_GUEST_TRAP_GIVE_UP, so the UI shows a guest panic instead of
+   a Mac that hangs. During a shutdown the host asked for (the power button, hence power_off_asked)
+   the trap can only be a panic on the way out -- the user already said stop -- so the give-up comes
+   after a few repeats: each one is a whole panic re-entry through a guest that is already dying, and
+   64 of them read on screen as a shutdown that never ends (on Sonoma, 2026-12-12: "asked macOS to shut
+   down", then the trap repeated at one pc while the card spun). */
+#define HV_GUEST_TRAP          0xe7ffdeffu
+#define HV_GUEST_TRAP_ARM32    0xe7ffdefeu
+#define HV_GUEST_TRAP_GIVE_UP  64u
+#define HV_GUEST_TRAP_POWER_OFF_GIVE_UP 4u
+static uint64_t trap_pc;
+static unsigned trap_hits;
+
+static int guest_debugger_trap(HvCpu *cpu, uint32_t insn, uint64_t pc) {
+    if (insn != HV_GUEST_TRAP && insn != HV_GUEST_TRAP_ARM32) return 0;
+    unsigned n = 1;
+    if (__atomic_load_n(&trap_pc, __ATOMIC_RELAXED) == pc) n = __atomic_fetch_add(&trap_hits, 1, __ATOMIC_RELAXED) + 1;
+    else {
+        __atomic_store_n(&trap_pc, pc, __ATOMIC_RELAXED);
+        __atomic_store_n(&trap_hits, 1, __ATOMIC_RELAXED);
+    }
+    if (n == 1) {
+        if (cpu->m->log)
+            fprintf(stderr, "hengevm: guest ran XNU's debugger trap (insn %08x) at pc %llx el%u: a panic or Debugger()\n",
+                    insn, (unsigned long long)pc, cpu->el);
+        if (cpu->m->guest_trap) cpu->m->guest_trap(cpu->m, pc);
+    }
+    if (n >= HV_GUEST_TRAP_GIVE_UP ||
+        (atomic_load(&cpu->m->power_off_asked) && n >= HV_GUEST_TRAP_POWER_OFF_GIVE_UP)) {
+        fprintf(stderr, "hengevm: guest trap repeated %u times at pc %llx: it cannot finish the panic, stopping it\n",
+                n, (unsigned long long)pc);
+        hv_machine_halt(cpu->m, HV_HALT_PANIC);
+        cpu->exit_reason = HV_EXIT_HALT;
+        return 1; /* no exception: the CPU leaves the block */
+    }
+    hv_raise_undef(cpu, pc); /* XNU's vector gets it, as on Apple silicon (EC 0, unknown reason) */
+    return 1;
 }
 
 int hv_exception_insn(HvCpu *cpu, uint32_t insn, uint64_t pc) {
@@ -275,6 +314,7 @@ int hv_exception_insn(HvCpu *cpu, uint32_t insn, uint64_t pc) {
         hv_take_exception(cpu, HV_EXC_SYNC, HV_EC_BRK << 26 | 1u << 25 | imm16, 0, 0, pc);
         return 1;
     }
+    if (guest_debugger_trap(cpu, insn, pc)) return 1;
     /* SMC with no EL3, HVC from EL0, HLT without halting debug, DCPS: undefined. */
     hv_raise_undef(cpu, pc);
     return 1;

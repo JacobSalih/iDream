@@ -145,4 +145,6 @@ int henge_vm_ram_mode(void);
 /* 1 if mach_memory_entry_ownership(LEDGER_NO_FOOTPRINT) succeeds right now, else 0. */
 int henge_vm_can_no_footprint(void);
 
+void henge_vm_trans_cache_save(void);
+
 #endif

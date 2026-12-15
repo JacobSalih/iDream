@@ -72,6 +72,7 @@ struct RootView: View {
         .sheet(isPresented: $jit.showSetup) { JITSetupFlow() }
         .sheet(isPresented: $moreRam.showSheet) { MoreRamView() }
         .task(id: scenePhase) {
+            if scenePhase == .background { henge_vm_trans_cache_save() }
             guard scenePhase == .active else { return }
             machines.collectImports()
             ExternalInstallStorage.shared.refreshConnection()

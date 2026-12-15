@@ -25,6 +25,8 @@
 #include "dispatch.h"
 #include "dt_fixup.h"
 #include "legacy_vmm.h"
+#include "mmu.h"
+#include "trans_cache.h"
 #include "platform.h"
 #include "net_slirp.h"
 #include "sysreg.h"
@@ -39,7 +41,8 @@ static void stop_pointer(void);
 static os_unfair_lock display_lock = OS_UNFAIR_LOCK_INIT;
 static CFTypeRef display_layer;
 static int display_layer_set;
-static _Atomic(HvPvgLite *) display_pvg; /* published only when the board is ready */
+static _Atomic(HvPvgLite *) display_pvg;
+static int wc_gate_on; /* published only when the board is ready */
 static HvDisk disk = {.fd = -1, .wfd = -1}, aux = {.fd = -1, .wfd = -1};
 static int machine_created, signals_installed;
 static uint64_t boot_args_offset;
@@ -134,6 +137,10 @@ const char *hv_vm_reason_name(int r) {
 /* Host-side device work on CPU 0's thread each tick. */
 static void board_poll(void) {
     if (extra_poll) extra_poll();
+    if (!wc_gate_on && hv_vm_gpu_frames() > 0) {
+        hv_wc_gate_set(1);
+        wc_gate_on = 1;
+    }
     if (dt_fixup_on) {
         /* The identity scan runs on its own thread (dt_fixup.c). Once the guest's
            GPU has drawn, the kernel has the tree in its registry: stop. */
@@ -256,6 +263,62 @@ uint64_t hv_vm_gpu_frames(void) {
     return pvg ? hv_pvg_lite_gpu_frames(pvg) : 0;
 }
 
+static pthread_mutex_t cache_save_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t cache_thread;
+static int cache_started;
+static volatile int cache_stopped;
+static int cache_available;
+
+void hv_vm_trans_cache_save(void) {
+    if (!machine_created) return;
+    const char *path = hv_trans_cache_dump_env();
+    if (!path) return;
+    pthread_mutex_lock(&cache_save_mu);
+    if (cache_available) hv_machine_trans_cache_save(&m, path);
+    pthread_mutex_unlock(&cache_save_mu);
+}
+
+static pthread_mutex_t cache_wait_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cache_wait_cv = PTHREAD_COND_INITIALIZER;
+
+static void *cache_loop(void *unused) {
+    (void)unused;
+    const char *v = getenv("HV_TRANS_CACHE_SAVE_SEC");
+    int every = v ? atoi(v) : 300;
+    if (every <= 0) return NULL;
+    pthread_mutex_lock(&cache_wait_mu);
+    while (!cache_stopped) {
+        struct timespec due;
+        clock_gettime(CLOCK_REALTIME, &due);
+        due.tv_sec += every;
+        while (!cache_stopped && pthread_cond_timedwait(&cache_wait_cv, &cache_wait_mu, &due) != ETIMEDOUT) {}
+        if (cache_stopped) break;
+        pthread_mutex_unlock(&cache_wait_mu);
+        hv_vm_trans_cache_save();
+        pthread_mutex_lock(&cache_wait_mu);
+    }
+    pthread_mutex_unlock(&cache_wait_mu);
+    return NULL;
+}
+
+static void start_cache_saver(void) {
+    cache_stopped = 0;
+    pthread_mutex_lock(&cache_save_mu);
+    cache_available = m.trans_cache.recording;
+    pthread_mutex_unlock(&cache_save_mu);
+    cache_started = m.trans_cache.recording && pthread_create(&cache_thread, NULL, cache_loop, NULL) == 0;
+}
+
+static void stop_cache_saver(void) {
+    if (!cache_started) return;
+    pthread_mutex_lock(&cache_wait_mu);
+    cache_stopped = 1;
+    pthread_cond_signal(&cache_wait_cv);
+    pthread_mutex_unlock(&cache_wait_mu);
+    pthread_join(cache_thread, NULL);
+    cache_started = 0;
+}
+
 int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     if (machine_created) return fail(err, errlen, "The previous machine has not been released.");
     if (primary_started) {
@@ -264,6 +327,8 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     }
     if (!c->rom || !c->disk || !c->aux) return fail(err, errlen, "The ROM, disk and auxiliary storage are all needed.");
     machine_created = 1;
+    hv_wc_gate_set(0);
+    wc_gate_on = 0;
     struct sigaction ill = {.sa_flags = SA_SIGINFO | SA_ONSTACK};
     ill.sa_sigaction = on_ill;
     if (!signals_installed) {
@@ -339,6 +404,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     atomic_store_explicit(&display_pvg, board.pvg, memory_order_release);
     os_unfair_lock_unlock(&display_lock);
     atomic_store(&input_stopping, 0);
+    start_cache_saver();
     return 0;
 }
 
@@ -361,6 +427,10 @@ void hv_vm_destroy(void) {
         hv_dt_fixup_stop();
         dt_fixup_on = 0;
     }
+    pthread_mutex_lock(&cache_save_mu);
+    cache_available = 0;
+    pthread_mutex_unlock(&cache_save_mu);
+    stop_cache_saver();
     hv_vmapple_destroy(&board);
     hv_disk_close(&disk);
     hv_disk_close(&aux);
@@ -371,6 +441,8 @@ void hv_vm_destroy(void) {
     boot_last_scan = 0;
     extra_poll = NULL;
     machine_created = 0;
+    hv_wc_gate_set(0);
+    wc_gate_on = 0;
 }
 
 static void *kicker_thread(void *unused) {
@@ -448,6 +520,7 @@ void hv_vm_cpu_qos(void) {
     else if (q && !strcmp(q, "init")) c = QOS_CLASS_USER_INITIATED;
     else if (q && !strcmp(q, "default")) c = QOS_CLASS_DEFAULT;
     if (c != QOS_CLASS_DEFAULT) pthread_set_qos_class_self_np(c, 0);
+    hv_qos_base = c;
 }
 
 /* CPUs 1 and up: run whenever PSCI CPU_ON starts them; the machine stops with CPU 0. */
@@ -734,11 +807,13 @@ static void rctrl_hold(int *owner, int down) {
 }
 
 void hv_vm_key(uint16_t code, int down) {
+    hv_qos_input(&m);
     if (code == LINUX_KEY_RIGHTCTRL) rctrl_hold(&rctrl_user, down);
     else hv_xhci_key_linux(board.usb, code, down);
 }
 
 void hv_vm_key_hid(uint8_t usage, int down) {
+    hv_qos_input(&m);
     if (usage == HID_RIGHT_CONTROL) rctrl_hold(&rctrl_user, down);
     else hv_xhci_key(board.usb, usage, down);
 }
@@ -763,6 +838,7 @@ static void move_now(void *ctx) {
 }
 
 void hv_vm_mouse_move(int dx, int dy) {
+    hv_qos_pointer(&m);
     if (!dx && !dy) return;
     atomic_fetch_add(&pending_move_dx, dx);
     atomic_fetch_add(&pending_move_dy, dy);
@@ -813,6 +889,7 @@ static void button_now(void *ctx) {
 }
 
 void hv_vm_mouse_button(int button, int down) {
+    hv_qos_input(&m);
     if (button < 0 || button > 2) return;
     dispatch_async_f(pointer_queue(), (void *)(intptr_t)(button << 1 | !!down), button_now);
 }
@@ -832,6 +909,7 @@ void hv_vm_set_cursor_style(int scale, int sharp) {
 }
 
 void hv_vm_touch(int id, int phase, int x, int y, uint32_t ts_ms) {
+    hv_qos_input(&m);
     if (x < 0) x = 0;
     if (x > HV_TP_SENSOR_X) x = HV_TP_SENSOR_X;
     if (y < 0) y = 0;
@@ -841,7 +919,7 @@ void hv_vm_touch(int id, int phase, int x, int y, uint32_t ts_ms) {
 
 void hv_vm_touch_frame(uint32_t ts_ms) { hv_xhci_touch_frame(board.usb, ts_ms); }
 
-void hv_vm_touch_button(int down) { hv_xhci_touch_button(board.usb, down); }
+void hv_vm_touch_button(int down) { hv_qos_input(&m); hv_xhci_touch_button(board.usb, down); }
 
 void hv_vm_absolute_pointer(int px, int py, int buttons) {
     hv_xhci_absolute(board.usb, px, py, (unsigned)buttons);

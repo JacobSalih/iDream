@@ -606,3 +606,5 @@ int henge_vm_ram_mode(void) {
 int henge_vm_can_no_footprint(void) {
     return hv_vmapple_can_no_footprint();
 }
+
+void henge_vm_trans_cache_save(void) { hv_vm_trans_cache_save(); }

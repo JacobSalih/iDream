@@ -18,6 +18,11 @@ typedef struct HvWalk {
     uint64_t block_size; /* size of the mapping that was found */
     uint8_t r, w, x;     /* permissions at the EL that was asked about */
     uint8_t attr;        /* MAIR attribute byte */
+    /* What r, w and x were derived from: the descriptor's AP, the tables' accumulated
+       APTable, UXN and PXN, and the level it was found at. The walk cache (mmu.c) keeps
+       these, so a hit answers the permissions again exactly as the walk did -- PAN and the
+       EL asked about are the caller's, and change without the mapping changing. */
+    uint8_t ap, ap_table, uxn, pxn, level;
 } HvWalk;
 
 /* Fault status codes (ESR ISS DFSC/IFSC). */
@@ -33,7 +38,18 @@ void hv_mmu_walk(HvCpu *cpu, uint64_t va, HvAccess acc, int el, HvWalk *out);
 
 void hv_tlb_flush(HvCpu *cpu);
 void hv_tlb_flush_va(HvCpu *cpu, uint64_t va);
+/* The user half's TLB entries only: the walk cache's walks are the caller's, by the space it
+   names (hv_wc_drop_asid, or hv_tlb_switch_user with no stash to keep them). */
 void hv_tlb_flush_user(HvCpu *cpu);
+/* A TLBI by ASID (ASIDE1): every walk of the space that ASID names, or of every ASID (-1). */
+void hv_wc_drop_asid(HvCpu *cpu, int asid);
+/* The guest's panic dump: the walk cache's armed state and last inserts (HV_WC). */
+struct HvMachine;
+void hv_wc_dump(struct HvMachine *m);
+/* The walk cache answers only once the guest has drawn its first frame
+   (host/vm.c calls this with 1 then, 0 at machine creation): iBoot's own
+   table-building must never be served from it. */
+void hv_wc_gate_set(int on);
 void hv_kva_hist_dump(FILE *f); /* HV_KVA_HIST, see mmu.c */
 /* A big range of kernel VAs: its kernel entries and cached branch targets, not every process's entries. */
 void hv_tlb_flush_kernel_range(HvCpu *cpu, uint64_t va, uint64_t len);
@@ -56,8 +72,6 @@ void hv_ijc_drop_asid(HvCpu *cpu, uint16_t asid);
 /* TTBR0 changed: use the new address space's user entries. */
 void hv_ijc_switch(HvCpu *cpu);
 void hv_tlb_flush_va_asid(HvCpu *cpu, uint64_t va, int asid); /* asid -1: every address space */
-/* A decoded architected small range, up to 256 host TLB pages in length. */
-void hv_tlb_flush_small_range(HvCpu *cpu, uint64_t va, uint64_t len, int asid);
 void hv_tlb_flush_va_page(HvCpu *cpu, uint64_t va, int asid);
 int hv_tlb_check_all(HvCpu *cpu); /* one page: stashes lose only its entries */
 void hv_ijc_drop_va(HvCpu *cpu, uint64_t va, int asid);
@@ -89,5 +103,11 @@ uint32_t hv_mmu_access(HvCpu *cpu, uint64_t va, HvAccess acc, int el, uint64_t *
    can be read before the page ends. On a fault, the instruction abort is taken
    and NULL is returned. */
 const uint32_t *hv_mmu_fetch(HvCpu *cpu, uint64_t va, uint64_t *pa, uint32_t *avail);
+
+/* Measuring a kernel window (issue #2; HV_KWINDOW_SIM=1): pages it would map in and give back, and why. */
+enum { HV_KW_MAPS, HV_KW_UNMAPS, HV_KW_VA_OPS, HV_KW_RANGE_OPS, HV_KW_ALL_OPS, HV_KW_ALL_LOCAL, HV_KW_ALL_PAGES, HV_KW_STATS };
+extern uint64_t hv_kw_stats[HV_KW_STATS];
+void hv_kw_tlbi(uint32_t op1, uint32_t crn, uint32_t crm, uint32_t op2, uint64_t xt);
+uint64_t hv_kw_live(void);
 
 #endif

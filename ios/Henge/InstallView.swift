@@ -26,8 +26,17 @@ struct InstallView: View {
     @State private var stageSeen = -1
     @State private var activeDialog: InstallDialog?
     @State private var pickingExternalFolder = false
+    @State private var importingIPSW = false
+    @State private var importError: String?
+    @State private var importedRelease: MacOSRelease?
+    @AppStorage("henge.imported.ipsw.name") private var importedName: String = "" 
     @AppStorage("henge.cpus") private var cpus = 4
     @AppStorage("henge.diskGB") private var diskGB = 64
+
+    private var displayedReleases: [MacOSRelease] {
+        if let importedRelease { return MacOSRelease.all + [importedRelease] }
+        return MacOSRelease.all
+    }
 
     private var clampedCPUs: Int { min(max(1, cpus), Device.maxCPUCount) }
     private var clampedDiskGB: Int { min(max(64, diskGB), 512) }
@@ -83,6 +92,27 @@ struct InstallView: View {
                     refresh += 1
                 }
             }
+            .fileImporter(isPresented: $importingIPSW, allowedContentTypes: [UTType(filenameExtension: "ipsw") ?? .data]) { result in
+                guard case let .success(url) = result else { return }
+                Task {
+                    do {
+                        let imported = try await MacOSRelease.imported(url: url)
+                        importedRelease = imported
+                        importedName = imported.name
+                        release = imported
+                        refresh += 1
+                    } catch {
+                        importError = error.localizedDescription
+                        HengeLog.log("install", "import failed: \(error.localizedDescription)")
+                    }
+                }
+            }
+            .alert(L10n.text("That file could not be used"), isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
+                Button(L10n.text("OK"), role: .cancel) {}
+            } message: {
+                Text(importError ?? "")
+            }
+            .onAppear { loadImported() }
             .confirmationDialog(
                 dialogTitle,
                 isPresented: Binding(get: { activeDialog != nil }, set: { if !$0 { activeDialog = nil } }),
@@ -93,6 +123,7 @@ struct InstallView: View {
                 case .deleteDownload(let r):
                     Button(L10n.text("Delete Download"), role: .destructive) {
                         Installer.deleteImage(r)
+                        if r.id == "imported" { importedRelease = nil; importedName = "" }
                         refresh += 1
                     }
                 case .ejectSSD:
@@ -138,7 +169,7 @@ struct InstallView: View {
     @ViewBuilder private var chooser: some View {
         DeskHeading(L10n.text("Select Version"))
         VStack(spacing: 0) {
-            ForEach(MacOSRelease.all) { r in
+            ForEach(displayedReleases) { r in
                 HStack(spacing: 0) {
                     Button { release = r } label: { versionRow(r) }
                         .buttonStyle(.plain)
@@ -160,11 +191,17 @@ struct InstallView: View {
                             Button(L10n.text("Delete Download"), role: .destructive) { activeDialog = .deleteDownload(r) }
                         }
                     }
-                if r.id != MacOSRelease.all.last?.id { Rectangle().fill(Desk.hairline).frame(height: 0.5) }
+                if r.id != displayedReleases.last?.id { Rectangle().fill(Desk.hairline).frame(height: 0.5) }
             }
         }
         .deskCard()
         .id(refresh)
+
+        Button(L10n.text("Import an IPSW file…")) { importingIPSW = true }
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(Desk.accentLight)
+            .padding(.top, 8)
+            .padding(.bottom, 4)
 
         DeskHeading(L10n.text("Install Storage Location"))
         VStack(spacing: 0) {
@@ -642,5 +679,16 @@ private struct LogTail: View {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
+    }
+
+    private func loadImported() {
+        guard !importedName.isEmpty else { return }
+        let url = Installer.imageDirectory.appendingPathComponent("imported.ipsw")
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        let r = MacOSRelease(id: "imported", name: importedName, url: url, bytes: Int64(size),
+                            note: "Imported from a file on this device.")
+        importedRelease = r
+        if release.id != r.id && !MacOSRelease.all.contains(where: { $0.id == release.id }) { release = r }
     }
 }

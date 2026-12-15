@@ -34,7 +34,7 @@ struct MacOSRelease: Identifiable, Hashable {
                      bytes: 24_409 << 20, note: "Primary tested version with full Apple ID, iCloud & feature support. Most demanding — best suited for iPad Pro."),
         MacOSRelease(id: "26C62", name: "macOS 27.3",
                      url: URL(string: "https://updates.cdn-apple.com/2026FallFCS/4686dae0-e307-41d0-91de-505318423d84/UniversalMac_27.3_26C62_Restore.ipsw")!,
-                     bytes: 24_500 << 20, note: "Latest macOS 27.3 release with Apple ID, iCloud & native touch support. Best suited for iPad Pro."),
+                     bytes: 24_500 << 20, note: "Latest macOS 27.3 release with Apple ID , iCloud & native touch support iCloud support. Best suited for iPad Pro."),
     ]
 
     /// Selected in the Install tab when nothing is downloaded yet: primary tested build.

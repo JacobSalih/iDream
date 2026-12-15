@@ -160,8 +160,11 @@ struct SettingsView: View {
                     Toggle(L10n.text("Superblocks Translation Optimization (Experimental)"), isOn: $superblocks)
                     Picker(L10n.text("JIT Code Cache Size"), selection: $codeCacheMB) {
                         Text("512 MB").tag(512)
+                        Text("768 MB").tag(768)
                         Text("1 GB").tag(1024)
+                        Text("1.25 GB").tag(1280)
                         Text("1.5 GB").tag(1536)
+                        Text("1.75 GB").tag(1792)
                     }
                     Text(L10n.text("A larger code cache reduces recompilation and improves smoothness (requires restarting iDream); lower this if JIT fails to enable on lower-memory devices."))
                         .font(.footnote).foregroundStyle(.secondary)

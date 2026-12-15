@@ -71,7 +71,8 @@ enum JITBootstrap {
     /// 1536 MB default for >= 10 GB devices.
     static let defaultCodeCacheMB: Int = {
         let physMB = ProcessInfo.processInfo.physicalMemory >> 20
-        if physMB >= 10_000 && Entitlements.memoryLimitAtLaunch >= 5_500 << 20 {
+        let inLiveContainer = Bundle.main.bundleIdentifier?.lowercased().contains("livecontainer") == true
+        if !inLiveContainer && physMB >= 10_000 && Entitlements.memoryLimitAtLaunch >= 5_500 << 20 {
             return 1536
         }
         return Entitlements.memoryLimitAtLaunch >= 3_500 << 20 ? 1024 : 512
@@ -88,9 +89,12 @@ enum JITBootstrap {
             chosen = rawChoice
         }
         switch chosen {
+        case 1792: return 1792 << 20
         case 1536: return 1536 << 20
+        case 1280: return 1280 << 20
         case 1024: return 1024 << 20
-        default: return 512 << 20
+        case 768:  return 768 << 20
+        default:   return 512 << 20
         }
     }()
 

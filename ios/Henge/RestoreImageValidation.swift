@@ -3,8 +3,9 @@ import Foundation
 /// Validates only the archive directory and small manifest; unchanged images reuse the result.
 final class RestoreImageValidation: @unchecked Sendable {
     static let shared = RestoreImageValidation { url, build in
-        if let build {
-            return build.withCString { hv_ipsw_validate(url.path, $0) == 0 }
+        let targetBuild = (build == "imported") ? nil : build
+        if let targetBuild {
+            return targetBuild.withCString { hv_ipsw_validate(url.path, $0) == 0 }
         }
         return hv_ipsw_validate(url.path, nil) == 0
     }

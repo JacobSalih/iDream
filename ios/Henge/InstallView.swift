@@ -153,7 +153,9 @@ struct InstallView: View {
                     if summary.isEmpty {
                         Text(L10n.format("No iDream VMs or temporary install files found on \"%@\". Other personal files on your SSD are unaffected.", String(describing: summary.driveName)))
                     } else {
-                        Text(L10n.format("Deletes only iDream data on \"%@\" (%@ Mac(s)%@, freeing ~%@). All other personal files on your SSD remain intact. This action cannot be undone.", String(describing: summary.driveName), String(describing: summary.machineCount), String(describing: summary.hasInstallFiles ? L10n.text(", including temporary installer files") : ""), String(describing: ByteText.string(UInt64(summary.totalBytes)))))
+                        let extra = summary.hasInstallFiles ? L10n.text(", including temporary installer files") : ""
+                        let freed = ByteText.string(UInt64(summary.totalBytes))
+                        Text(L10n.format("Deletes only iDream data on \"%@\" (%@ Mac(s)%@, freeing ~%@). All other personal files on your SSD remain intact. This action cannot be undone.", String(describing: summary.driveName), String(describing: summary.machineCount), extra, freed))
                     }
                 }
             }
@@ -660,6 +662,17 @@ struct InstallView: View {
         DeskHeading(L10n.text("Logs"))
         LogTail().padding(14).frame(maxWidth: .infinity, alignment: .leading).deskCard()
     }
+
+    private func loadImported() {
+        guard !importedName.isEmpty else { return }
+        let url = Installer.imageDirectory.appendingPathComponent("imported.ipsw")
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        let r = MacOSRelease(id: "imported", name: importedName, url: url, bytes: Int64(size),
+                            note: "Imported from a file on this device.")
+        importedRelease = r
+        if release.id != r.id && !MacOSRelease.all.contains(where: { $0.id == release.id }) { release = r }
+    }
 }
 
 /// The last lines of Henge's log.
@@ -679,16 +692,5 @@ private struct LogTail: View {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
-    }
-
-    private func loadImported() {
-        guard !importedName.isEmpty else { return }
-        let url = Installer.imageDirectory.appendingPathComponent("imported.ipsw")
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-        let r = MacOSRelease(id: "imported", name: importedName, url: url, bytes: Int64(size),
-                            note: "Imported from a file on this device.")
-        importedRelease = r
-        if release.id != r.id && !MacOSRelease.all.contains(where: { $0.id == release.id }) { release = r }
     }
 }

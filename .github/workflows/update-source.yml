@@ -1,0 +1,131 @@
+name: Update AltStore Source
+
+on:
+  release:
+    types: [published, edited, released, deleted]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Generate source.json from GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          python3 - <<'PYEOF'
+          import io, json, os, plistlib, urllib.request, zipfile
+          from pathlib import Path
+
+          repo = os.environ["REPO"]
+          branch = os.environ["BRANCH"]
+          token = os.environ["GH_TOKEN"]
+
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/releases?per_page=15",
+              headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "iDream-Source-Updater"
+              }
+          )
+          with urllib.request.urlopen(req) as resp:
+              releases = json.loads(resp.read().decode("utf-8"))
+
+          versions = []
+          bundle_id = "com.henge.app"
+
+          for rel in releases:
+              if rel.get("draft"):
+                  continue
+              ipa_asset = next((a for a in rel.get("assets", []) if a["name"].endswith(".ipa")), None)
+              if not ipa_asset:
+                  continue
+
+              dl_url = ipa_asset["browser_download_url"]
+              size = ipa_asset["size"]
+              date = rel.get("published_at") or rel.get("created_at")
+              title = (rel.get("name") or rel.get("tag_name") or "").strip()
+              body = (rel.get("body") or "").strip()
+              desc = f"{title}\n{body}".strip() if body else title
+
+              app_req = urllib.request.Request(dl_url, headers={"User-Agent": "iDream-Source-Updater"})
+              with urllib.request.urlopen(app_req) as ipa_resp:
+                  ipa_bytes = ipa_resp.read()
+
+              with zipfile.ZipFile(io.BytesIO(ipa_bytes)) as zf:
+                  plist_names = [
+                      n for n in zf.namelist()
+                      if n.startswith("Payload/") and n.endswith(".app/Info.plist") and "/PlugIns/" not in n
+                  ]
+                  plist = plistlib.loads(zf.read(plist_names[0]))
+
+              ver = str(plist.get("CFBundleShortVersionString", "0.0.4"))
+              build_ver = str(plist.get("CFBundleVersion", "1"))
+              bundle_id = str(plist.get("CFBundleIdentifier", bundle_id))
+
+              versions.append({
+                  "version": ver,
+                  "buildVersion": build_ver,
+                  "date": date,
+                  "localizedDescription": desc or f"iDream {ver} ({build_ver})",
+                  "downloadURL": dl_url,
+                  "size": size
+              })
+
+          icon_url = None
+          icon_dir = Path("ios/Henge/Assets.xcassets/AppIcon.appiconset")
+          if icon_dir.exists():
+              pngs = sorted(icon_dir.glob("*.png"), key=lambda p: p.stat().st_size, reverse=True)
+              if pngs:
+                  icon_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{pngs[0].as_posix()}"
+
+          app = {
+              "name": "iDream",
+              "bundleIdentifier": bundle_id,
+              "developerName": repo.split("/")[0],
+              "subtitle": "macOS VM & Translation Layer for iPadOS",
+              "localizedDescription": "Run native arm64 macOS virtual machines and Mac apps on iOS and iPadOS.",
+              "tintColor": "#0A84FF",
+              "category": "utilities",
+              "versions": versions,
+              "appPermissions": {
+                  "entitlements": [
+                      "com.apple.developer.kernel.increased-memory-limit",
+                      "com.apple.developer.kernel.extended-virtual-addressing",
+                      "get-task-allow"
+                  ],
+                  "privacy": {}
+              }
+          }
+          if icon_url:
+              app["iconURL"] = icon_url
+
+          source = {
+              "name": "iDream",
+              "identifier": f"com.github.{repo.lower().replace('/', '.')}",
+              "sourceURL": f"https://raw.githubusercontent.com/{repo}/{branch}/source.json",
+              "apps": [app]
+          }
+          Path("source.json").write_text(json.dumps(source, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+          PYEOF
+
+      - name: Commit and push source.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add source.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update source.json [skip ci]"
+            git push
+          fi

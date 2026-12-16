@@ -1,0 +1,25 @@
+{
+  "name": "iDream",
+  "identifier": "com.github.jacobsalih.idream",
+  "sourceURL": "https://raw.githubusercontent.com/JacobSalih/iDream/main/source.json",
+  "apps": [
+    {
+      "name": "iDream",
+      "bundleIdentifier": "com.henge.app",
+      "developerName": "JacobSalih",
+      "subtitle": "macOS VM & Translation Layer for iPadOS",
+      "localizedDescription": "Run native arm64 macOS virtual machines and Mac apps on iOS and iPadOS.",
+      "tintColor": "#0A84FF",
+      "category": "utilities",
+      "versions": [],
+      "appPermissions": {
+        "entitlements": [
+          "com.apple.developer.kernel.increased-memory-limit",
+          "com.apple.developer.kernel.extended-virtual-addressing",
+          "get-task-allow"
+        ],
+        "privacy": {}
+      }
+    }
+  ]
+}

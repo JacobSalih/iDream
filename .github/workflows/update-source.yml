@@ -83,8 +83,7 @@ jobs:
                   "size": size
               })
 
-          pngs = sorted(Path("ios").rglob("*.png"), key=lambda p: p.stat().st_size, reverse=True) if Path("ios").exists() else []
-          icon_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{pngs[0].as_posix()}" if pngs else f"https://avatars.githubusercontent.com/{repo.split('/')[0]}?v=4"
+          icon_url = f"https://raw.githubusercontent.com/{repo}/{branch}/docs/icon.png" if Path("docs/icon.png").exists() else f"https://avatars.githubusercontent.com/{repo.split('/')[0]}?v=4"
 
           app = {
               "name": "iDream",

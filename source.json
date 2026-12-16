@@ -19,7 +19,9 @@
           "get-task-allow"
         ],
         "privacy": {}
-      }
+      },
+      "iconURL": "https://raw.githubusercontent.com/JacobSalih/iDream/main/ios/Henge/AppIcon.icon/Assets/l0.png"
     }
-  ]
+  ],
+  "news": []
 }

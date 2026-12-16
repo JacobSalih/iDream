@@ -83,12 +83,8 @@ jobs:
                   "size": size
               })
 
-          icon_url = None
-          icon_dir = Path("ios/Henge/Assets.xcassets/AppIcon.appiconset")
-          if icon_dir.exists():
-              pngs = sorted(icon_dir.glob("*.png"), key=lambda p: p.stat().st_size, reverse=True)
-              if pngs:
-                  icon_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{pngs[0].as_posix()}"
+          pngs = sorted(Path("ios").rglob("*.png"), key=lambda p: p.stat().st_size, reverse=True) if Path("ios").exists() else []
+          icon_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{pngs[0].as_posix()}" if pngs else f"https://avatars.githubusercontent.com/{repo.split('/')[0]}?v=4"
 
           app = {
               "name": "iDream",
@@ -115,7 +111,8 @@ jobs:
               "name": "iDream",
               "identifier": f"com.github.{repo.lower().replace('/', '.')}",
               "sourceURL": f"https://raw.githubusercontent.com/{repo}/{branch}/source.json",
-              "apps": [app]
+              "apps": [app],
+              "news": []
           }
           Path("source.json").write_text(json.dumps(source, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
           PYEOF

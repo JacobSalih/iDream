@@ -2812,7 +2812,8 @@ static void *room_place_prot(size_t len, int prot) {
     }
     /* The alignment its size implies (the largest power of two in it, at most 32 GB); 4 GB for V8's padded requests. */
     size_t align = TL_PAGE;
-    while (align * 2 <= len && align < ((size_t)32 << 30)) align *= 2;
+    size_t max_a = (prot == PROT_NONE) ? ((size_t)32 << 30) : ((size_t)256 << 20);
+    while (align * 2 <= len && align < max_a) align *= 2;
     if (slack && align < ((size_t)4 << 30)) align = (size_t)4 << 30;
     uint8_t *lo = g_host->high_room[0], *hi = lo;
     for (int i = 0; i < g_host->high_rooms; i++) {
@@ -2828,7 +2829,7 @@ static void *room_place_prot(size_t len, int prot) {
         at = map = g_room_pools + ((size_t)8 << 30);
         g_room_pools = NULL;
         how = " (over the pools' unused halves)";
-    } else if (len == ((size_t)32 << 30)) {
+    } else if (len == ((size_t)32 << 30) && prot == PROT_NONE) {
         for (uint8_t *c = first; c + len <= hi && !at; c += align) {
             if (room_held(c, len) && room_unused(c, len)) {
                 at = map = c;
@@ -2847,6 +2848,17 @@ static void *room_place_prot(size_t len, int prot) {
             }
         }
     } else {
+        if (prot != PROT_NONE) {
+            for (int p = 0; p < 2 && !at; p++)
+                for (int i = 0; i < g_host->high_rooms && !at; i++) {
+                    size_t rb = g_host->high_room_bytes[i];
+                    if ((p == 0 && rb >= ((size_t)32 << 30)) || rb < len) continue;
+                    uint8_t *rl = (uint8_t *)g_host->high_room[i], *rh = rl + rb;
+                    uint8_t *rf = (uint8_t *)(((uintptr_t)rl + align - 1) & ~(uintptr_t)(align - 1));
+                    for (uint8_t *c = rf; c + len <= rh && !at; c += align)
+                        if (room_held(c, len) && room_unused(c, len)) { at = map = c; room_use(c, len); }
+                }
+        }
         for (uint8_t *c = first; c + len <= hi && !at; c += align)
             if (room_held(c, len) && room_unused(c, len)) {
                 at = map = c;
@@ -2928,9 +2940,9 @@ static void *rt_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t 
         errno = EPERM;
         return MAP_FAILED;
     }
-    if (g_host && g_host->high_rooms && len >= ((size_t)4 << 30) && prot == PROT_NONE && (flags & MAP_ANON) &&
+    if (g_host && g_host->high_rooms && len >= ((size_t)4 << 30) && (prot == PROT_NONE || prot == (PROT_READ | PROT_WRITE)) && (flags & MAP_ANON) &&
         !(flags & MAP_FIXED)) {
-        void *r = room_place(len);
+        void *r = room_place_prot(len, prot);
         if (r) return r;
     }
     uint64_t max = max_map_bytes();

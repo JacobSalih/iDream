@@ -525,7 +525,7 @@ static HengeDualMapping henge_ios_jit_allocate_real(size_t bytes);
 #define HENGE_HIGH_BASE 0x7000000000ull
 #define HENGE_JIT_VIEW_AT 0x7A00000000ull
 static const struct { uint64_t at, bytes; } g_high_parts[3] = {
-    {0x7000000000ull, 40ull << 30}, {0x7C00000000ull, 16ull << 30},
+    {0x7020000000ull, 39ull << 30}, {0x7C00000000ull, 16ull << 30},
     {0x7B00000000ull, 4ull << 30}, /* 4 GB-aligned slots for V8's smaller aligned reservations (its TrustedRange) */
 };
 static vm_address_t g_high_hold[3];

@@ -80,10 +80,24 @@ final class MacAppsStore: ObservableObject {
 
     func reload() {
         let folder = Self.folder
+        let shared = Sharing.folder
         Task.detached(priority: .userInitiated) {
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let items = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-            let found = items.filter { !$0.lastPathComponent.hasPrefix(".") && $0.pathExtension != "txt" }
+            let fm = FileManager.default
+            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? fm.createDirectory(at: shared, withIntermediateDirectories: true)
+            var candidates: [URL] = []
+            for dir in [folder, shared] {
+                let items = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+                for item in items where !item.lastPathComponent.hasPrefix(".") && item.pathExtension != "txt" {
+                    candidates.append(item)
+                    if dir == shared && item.pathExtension.lowercased() != "app" && item.lastPathComponent != "MacHome" {
+                        let sub = (try? fm.contentsOfDirectory(at: item, includingPropertiesForKeys: nil)) ?? []
+                        candidates.append(contentsOf: sub.filter { $0.pathExtension.lowercased() == "app" })
+                    }
+                }
+            }
+            var seen = Set<String>()
+            let found = candidates.filter { seen.insert($0.standardizedFileURL.path).inserted }
                 .compactMap(MacApp.init(url:))
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             await MainActor.run { self.apps = found }

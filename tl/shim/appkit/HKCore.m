@@ -131,6 +131,11 @@ PASS_UP(pressureChangeWithEvent) PASS_UP(beginGestureWithEvent) PASS_UP(endGestu
     _layer.geometryFlipped = [self isFlipped] != parent;
 }
 
+- (void)setWantsLayer:(BOOL)wantsLayer {
+    _wantsLayer = wantsLayer;
+    if (wantsLayer && !_layer) (void)[self layer];
+}
+
 - (CALayer *)makeBackingLayer { return [CALayer layer]; }
 
 - (CALayer *)layer {

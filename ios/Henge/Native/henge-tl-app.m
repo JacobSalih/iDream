@@ -133,6 +133,10 @@ static NSArray<NSString *> *arguments_for(NSString *app, NSString *exe) {
             [NSString stringWithFormat:@"--window-size=%d,%d", (int)g_presenter.screen_size.width, (int)g_presenter.screen_size.height],
         ]];
     }
+    if ([app.lastPathComponent rangeOfString:@"Cyberpunk" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+        [exe.lastPathComponent rangeOfString:@"Cyberpunk" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+        [args addObject:@"--launcher-skip"];
+    }
 #if TARGET_OS_OSX
     if (getenv("HENGE_TL_EXTRA_ARGS")) /* the Mac test only: more switches, space-separated */
         for (NSString *a in [@(getenv("HENGE_TL_EXTRA_ARGS")) componentsSeparatedByString:@" "])
@@ -250,12 +254,25 @@ static void dump_windows(void) {
     }
 }
 
+static NSString *tl_shared_home(void) {
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *home = [docs stringByAppendingPathComponent:@"Shared/MacHome"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm createDirectoryAtPath:[home stringByAppendingPathComponent:@"Documents"] withIntermediateDirectories:YES attributes:nil error:nil];
+    [fm createDirectoryAtPath:[home stringByAppendingPathComponent:@"Library/Application Support"] withIntermediateDirectories:YES attributes:nil error:nil];
+    [fm createDirectoryAtPath:[home stringByAppendingPathComponent:@"Library/Preferences"] withIntermediateDirectories:YES attributes:nil error:nil];
+    return home;
+}
+
 int henge_tl_app_run(void) {
     if (!g_exe) return -1;
+    NSString *home = tl_shared_home();
+    setenv("HOME", home.UTF8String, 1);
     int argc = (int)g_args.count;
     const char **argv = calloc((size_t)argc + 1, sizeof *argv);
     for (int i = 0; i < argc; i++) argv[i] = strdup(g_args[i].UTF8String);
-    const char *envp[] = {NULL};
+    NSString *homeEnv = [@"HOME=" stringByAppendingString:home];
+    const char *envp[] = {strdup(homeEnv.UTF8String), NULL};
     if (getenv("HENGE_TL_DUMP"))
         for (int i = 0; i < 2; i++) {
             CFRunLoopTimerRef d = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + (i ? 40 : 15), 0, 0, 0,

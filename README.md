@@ -25,7 +25,7 @@
 
 <p align="center">
   <a href="https://github.com/JacobSalih/iDream/releases"><img src="https://img.shields.io/github/downloads/JacobSalih/iDream/total?style=flat-square&color=2E6BFF&labelColor=111111" alt="Downloads"></a>
-  <a href="https://discord.gg/7GrFxYxgr"><img src="https://img.shields.io/badge/Discord-Join_Server-2E6BFF?style=flat-square&labelColor=111111&logo=discord&logoColor=white" alt="Discord"></a>
+  <a href="https://discord.gg/44CpTU2GE5"><img src="https://img.shields.io/badge/Discord-Join_Server-2E6BFF?style=flat-square&labelColor=111111&logo=discord&logoColor=white" alt="Discord"></a>
   <a href="https://raw.githubusercontent.com/JacobSalih/iDream/main/source.json"><img src="https://img.shields.io/badge/AltStore%20%7C%20SideStore%20%7C%20LiveContainer-Source-2E6BFF?style=flat-square&labelColor=111111" alt="Sideloading Source"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/JacobSalih/iDream?style=flat-square&color=2E6BFF&labelColor=111111" alt="GPL-3.0-or-later"></a>
 </p>

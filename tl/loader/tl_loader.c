@@ -957,12 +957,13 @@ static void cyberpunk_fixups(TlImage *im) {
             if (gins[i + 11] != 0x52810100u) continue; /* mov w0, #0x808 */
             if ((gins[i + 12] & 0xfc000000u) != 0x94000000u) continue; /* bl ___cxa_allocate_exception */
             if (gins[i + 11 + 0x5a] != 0x910143e0u) continue; /* add x0, sp, #0x50 (ScopedLockD1) */
+            if (gins[i + 11 + 0x12] != 0xf9400680u) continue; /* ldr x0, [x20, #0x8] (0x625b0) */
             hit = i + 11;
             n++;
         }
         if (n == 1) {
-            cp_patch_u32(gins + hit, 0x1400005au); /* b +0x168 -> ScopedLockD1 / clean return */
-            tl_log("cyberpunk: redgalaxy SignInSmartLogin throw skipped at %p", (const void *)(gins + hit));
+            cp_patch_u32(gins + hit, 0x14000012u); /* b +0x48 -> 0x625b0 (StartSignIn + schedule event) */
+            tl_log("cyberpunk: redgalaxy SignInSmartLogin redirected to event path at %p", (const void *)(gins + hit));
         } else {
             tl_log("cyberpunk: redgalaxy SignInSmartLogin patch NOT applied (matches=%d)", n);
         }

@@ -852,6 +852,192 @@ static void chromium_fixups(TlImage *im) {
     }
 }
 
+/* Cyberpunk 2077 Mac ARM64 runtime patches. */
+static const uint8_t *cp_find_bytes(const uint8_t *hay, size_t hlen, const uint8_t *needle, size_t nlen) {
+    if (!hay || !needle || !nlen || hlen < nlen) return NULL;
+    for (size_t i = 0; i <= hlen - nlen; i++)
+        if (hay[i] == needle[0] && !memcmp(hay + i, needle, nlen)) return hay + i;
+    return NULL;
+}
+
+static const uint8_t *cp_find_section(const struct mach_header_64 *mh, const char *segname,
+                                      const char *sectname, size_t *out_size) {
+    if (!mh || mh->magic != MH_MAGIC_64) return NULL;
+    const uint8_t *p = (const uint8_t *)(mh + 1);
+    const uint8_t *end = p + mh->sizeofcmds;
+    uintptr_t slide = 0;
+    int have_slide = 0;
+    const struct section_64 *found = NULL;
+    for (uint32_t i = 0; i < mh->ncmds; i++) {
+        const struct load_command *lc = (const struct load_command *)p;
+        if (p + sizeof(*lc) > end || lc->cmdsize < sizeof(*lc) || p + lc->cmdsize > end) break;
+        if (lc->cmd == LC_SEGMENT_64 && lc->cmdsize >= sizeof(struct segment_command_64)) {
+            const struct segment_command_64 *seg = (const struct segment_command_64 *)p;
+            if (!strncmp(seg->segname, "__TEXT", 16)) {
+                slide = (uintptr_t)mh - (uintptr_t)seg->vmaddr;
+                have_slide = 1;
+            }
+            if (!strncmp(seg->segname, segname, 16) &&
+                lc->cmdsize >= sizeof(*seg) + (size_t)seg->nsects * sizeof(struct section_64)) {
+                const struct section_64 *s = (const struct section_64 *)(seg + 1);
+                for (uint32_t j = 0; j < seg->nsects; j++, s++)
+                    if (!strncmp(s->sectname, sectname, 16)) found = s;
+            }
+        }
+        p += lc->cmdsize;
+    }
+    if (!found || !have_slide) return NULL;
+    if (out_size) *out_size = (size_t)found->size;
+    return (const uint8_t *)((uintptr_t)found->addr + slide);
+}
+
+static void cp_patch_u32(const uint32_t *at, uint32_t val) {
+    code_write((void *)(uintptr_t)at, &val, sizeof(val));
+    code_finish((void *)(uintptr_t)at, sizeof(val));
+}
+
+static uintptr_t cp_adrp_add_target(const uint32_t *ins, size_t i) {
+    uint32_t adrp = ins[i], add = ins[i + 1];
+    uint32_t imm = ((adrp >> 29) & 3u) | (((adrp >> 5) & 0x7ffffu) << 2);
+    int64_t simm = (imm & 0x100000u) ? (int64_t)imm - 0x200000 : (int64_t)imm;
+    uintptr_t pc = (uintptr_t)(ins + i);
+    return (pc & ~(uintptr_t)0xfffu) + (uintptr_t)((uint64_t)simm << 12) + ((add >> 10) & 0xfffu);
+}
+
+static void cyberpunk_fixups(TlImage *im) {
+    if (!im || !im->path || !im->base) return;
+    if (strstr(im->path, "libGameServicesSteam.dylib")) {
+        int f1 = 0, f2 = 0;
+        uint64_t sa = image_export(im, "_SignIn", &f1);
+        uint64_t ia = image_export(im, "_Initialize", &f2);
+        if (!f1 || !f2 || !sa || !ia) {
+            tl_log("cyberpunk: steam sign-in patch skipped (exports _SignIn=%d _Initialize=%d)", f1, f2);
+            return;
+        }
+        const uint32_t *s = (const uint32_t *)(uintptr_t)sa;
+        const uint32_t *ini = (const uint32_t *)(uintptr_t)ia;
+        if (s[0] != 0xaa0103e2u || s[1] != 0xaa0003e1u || ini[6] != 0x51000400u) {
+            tl_log("cyberpunk: steam sign-in patch NOT applied (got SignIn=%#x/%#x Init+0x18=%#x)", s[0], s[1], ini[6]);
+            return;
+        }
+        uint32_t repl[3] = {0xaa0003e2u, 0x52800020u, 0xd61f0040u}; /* mov x2,x0; mov w0,#1; br x2 */
+        code_write((void *)(uintptr_t)s, repl, sizeof(repl));
+        code_finish((void *)(uintptr_t)s, sizeof(repl));
+        cp_patch_u32(ini + 6, 0x52800000u); /* mov w0,#0 */
+        tl_log("cyberpunk: steam sign-in patch applied in %s", im->path);
+        return;
+    }
+    const struct mach_header_64 *mh = (const struct mach_header_64 *)(uintptr_t)im->base;
+    if (mh->filetype != MH_EXECUTE || !strstr(im->path, "Cyberpunk2077")) return;
+
+    size_t text_sz = 0, cstr_sz = 0;
+    const uint8_t *text_p = cp_find_section(mh, "__TEXT", "__text", &text_sz);
+    const uint8_t *cstr_p = cp_find_section(mh, "__TEXT", "__cstring", &cstr_sz);
+    if (!text_p || text_sz < 8) {
+        tl_log("cyberpunk: __TEXT,__text not found in %s", im->path);
+        return;
+    }
+    const uint32_t *ins = (const uint32_t *)(uintptr_t)text_p;
+    size_t count = text_sz / 4;
+
+    int gb = 8;
+    const char *env_gb = getenv("TL_CYBERPUNK_POOL_GB");
+    if (env_gb) {
+        int v = atoi(env_gb);
+        if (v >= 4 && v <= 16 && (v % 4) == 0) gb = v;
+    }
+    tl_log("cyberpunk: patching %s (pool target %d GB)", im->path, gb);
+
+    static const struct { uint32_t mov, nxt, reg; const char *name; } pats[3] = {
+        {0xd2c00088u, 0xf90023e8u, 8, "16 GB"},
+        {0xd2c00209u, 0xa90227e8u, 9, "64 GB"},
+        {0xd2c00109u, 0xa900a7e8u, 9, "32 GB"},
+    };
+    for (int p = 0; p < 3; p++) {
+        size_t hit = 0;
+        int n = 0;
+        for (size_t i = 0; i + 1 < count; i++) {
+            if (ins[i] == pats[p].mov && ins[i + 1] == pats[p].nxt) {
+                hit = i;
+                n++;
+            }
+        }
+        if (n != 1) {
+            tl_log("cyberpunk: pool-size %s NOT applied (matches=%d)", pats[p].name, n);
+            continue;
+        }
+        uint32_t patched = 0xd2c00000u | (((uint32_t)gb / 4u) << 5) | pats[p].reg;
+        cp_patch_u32(ins + hit, patched);
+        tl_log("cyberpunk: pool-size %s -> %d GB at %p", pats[p].name, gb, (const void *)(ins + hit));
+    }
+
+    if (!cstr_p) {
+        tl_log("cyberpunk: __TEXT,__cstring not found; watchdog/save-path skipped");
+        return;
+    }
+
+    static const uint8_t wd_str[] = "!!! EngineWatchdog timeout!\n";
+    const uint8_t *wd_hit = cp_find_bytes(cstr_p, cstr_sz, wd_str, sizeof(wd_str));
+    if (wd_hit) {
+        uintptr_t target = (uintptr_t)wd_hit;
+        size_t hit = 0;
+        int32_t rel = 0;
+        int n = 0;
+        for (size_t i = 1; i + 1 < count; i++) {
+            if ((ins[i] & 0x9f00001fu) != 0x90000001u) continue;
+            if ((ins[i + 1] & 0xffc003ffu) != 0x91000021u) continue;
+            if (cp_adrp_add_target(ins, i) != target) continue;
+            uint32_t tb = ins[i - 1];
+            if ((tb & 0xff00001fu) != 0x37000000u) continue;
+            uint32_t raw14 = (tb >> 5) & 0x3fffu;
+            int32_t o = (raw14 & 0x2000u) ? (int32_t)raw14 - 0x4000 : (int32_t)raw14;
+            hit = i;
+            rel = o - 1;
+            n++;
+        }
+        if (n == 1) {
+            cp_patch_u32(ins + hit, 0x14000000u | ((uint32_t)rel & 0x3ffffffu));
+            tl_log("cyberpunk: watchdog timeout skipped at %p", (const void *)(ins + hit));
+        } else {
+            tl_log("cyberpunk: watchdog NOT applied (matches=%d)", n);
+        }
+    } else {
+        tl_log("cyberpunk: watchdog string not found");
+    }
+
+    static const uint8_t sv_str[] = "metadata.*.json";
+    const uint8_t *sv_hit = cp_find_bytes(cstr_p, cstr_sz, sv_str, sizeof(sv_str));
+    if (sv_hit) {
+        uintptr_t target = (uintptr_t)sv_hit;
+        size_t hits[8];
+        int nhits = 0;
+        for (size_t i = 0; i + 1 < count; i++) {
+            uint32_t adrp = ins[i], add = ins[i + 1];
+            if ((adrp & 0x9f000000u) != 0x90000000u) continue;
+            if ((add & 0xffc00000u) != 0x91000000u || ((add >> 5) & 31u) != (adrp & 31u)) continue;
+            if (cp_adrp_add_target(ins, i) != target) continue;
+            size_t lo = i > 0x100 ? i - 0x100 : 0;
+            for (size_t k = i; k-- > lo; ) {
+                if (ins[k] == 0x7103201fu && (ins[k + 1] & 0xff00001fu) == 0x54000008u) {
+                    int dup = 0;
+                    for (int h = 0; h < nhits; h++)
+                        if (hits[h] == k + 1) dup = 1;
+                    if (!dup && nhits < 8) hits[nhits++] = k + 1;
+                    break;
+                }
+            }
+        }
+        if (nhits == 1) {
+            cp_patch_u32(ins + hits[0], 0xd503201fu); /* nop */
+            tl_log("cyberpunk: save-path 200-char limit disabled at %p", (const void *)(ins + hits[0]));
+        } else {
+            tl_log("cyberpunk: save-path limit NOT applied (matches=%d)", nhits);
+        }
+    } else {
+        tl_log("cyberpunk: save-path string not found");
+    }
+}
+
 static void *cf_override(const char *sym);
 
 static uint64_t host_symbol(void *handle, const char *install_name, const char *sym, int *found) {
@@ -1523,6 +1709,7 @@ static TlImage *load_and_link(const char *path, int ns, char *err, size_t errlen
     for (int i = 0; i < n; i++) {
         chromium_fixups(batch[i]);
         node_platform_fixups(batch[i]);
+        cyberpunk_fixups(batch[i]);
     }
     if (g_host->image_linked)
         for (int i = 0; i < n; i++) g_host->image_linked(batch[i]);

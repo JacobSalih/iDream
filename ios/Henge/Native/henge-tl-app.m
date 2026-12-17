@@ -178,7 +178,13 @@ int henge_tl_app_load(const char *app_path, char *err, size_t errlen) {
         host.processes_as_threads = 1;
         host.process_started = process_started;
         host.image_linked = image_linked;
-        host.high_rooms = henge_ios_take_high_room(host.high_room, host.high_room_bytes); /* Chromium's large reservations */
+        if ((app_path && strcasestr(app_path, "cyberpunk")) || strcasestr(info.executable, "cyberpunk")) {
+            henge_ios_release_high_hold();
+            host.high_rooms = 0;
+            fprintf(stderr, "henge: tl: released high hold for Cyberpunk (direct kernel mmap)\n");
+        } else {
+            host.high_rooms = henge_ios_take_high_room(host.high_room, host.high_room_bytes); /* Chromium's large reservations */
+        }
         g_presenter.window_changed = window_changed;
         hk_set_presenter(&g_presenter);
 #if !TARGET_OS_OSX

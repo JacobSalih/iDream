@@ -1,9 +1,11 @@
 /* Henge's Mach-O loader for the Mac-app translation layer. See tl_loader.h. */
 #include "tl_loader.h"
 
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <strings.h>
 #include <libkern/OSCacheControl.h>
 #include <limits.h>
 #include <mach-o/fat.h>
@@ -3272,6 +3274,293 @@ static void *cf_override(const char *sym) {
     return NULL;
 }
 
+/* ---- case-insensitive file lookup (for macOS apps running on case-sensitive iOS APFS) ---- */
+
+#define TL_CASE_CACHE_MAX 512
+static struct { char *key, *val; } g_case_cache[TL_CASE_CACHE_MAX];
+static int g_case_next;
+static pthread_mutex_t g_case_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static char *tl_case_fix_path(const char *path, int allow_missing_leaf) {
+    if (!path || !*path) return NULL;
+    char full[PATH_MAX];
+    if (path[0] == '/') {
+        size_t n = strlen(path);
+        if (n >= sizeof full) return NULL;
+        memcpy(full, path, n + 1);
+    } else {
+        char cwd[PATH_MAX];
+        if (!getcwd(cwd, sizeof cwd)) return NULL;
+        int w = snprintf(full, sizeof full, "%s/%s", cwd, path);
+        if (w < 0 || (size_t)w >= sizeof full) return NULL;
+    }
+    int cacheable = !allow_missing_leaf && !strcasestr(full, "/saves");
+    if (cacheable) {
+        pthread_mutex_lock(&g_case_lock);
+        for (int i = 0; i < TL_CASE_CACHE_MAX; i++) {
+            if (g_case_cache[i].key && !strcasecmp(g_case_cache[i].key, full)) {
+                char *hit = strdup(g_case_cache[i].val);
+                pthread_mutex_unlock(&g_case_lock);
+                return hit;
+            }
+        }
+        pthread_mutex_unlock(&g_case_lock);
+    }
+    char cur[PATH_MAX];
+    cur[0] = '/';
+    cur[1] = '\0';
+    size_t clen = 1;
+    int changed = 0;
+    const char *p = full;
+    while (*p) {
+        while (*p == '/') p++;
+        if (!*p) break;
+        const char *start = p;
+        while (*p && *p != '/') p++;
+        size_t plen = (size_t)(p - start);
+        const char *rest = p;
+        while (*rest == '/') rest++;
+        int is_last = (*rest == '\0');
+        if (plen == 1 && start[0] == '.') continue;
+        if (plen == 2 && start[0] == '.' && start[1] == '.') {
+            while (clen > 1 && cur[clen - 1] != '/') clen--;
+            if (clen > 1) clen--;
+            cur[clen] = '\0';
+            continue;
+        }
+        if (plen >= NAME_MAX) return NULL;
+        char comp[NAME_MAX];
+        memcpy(comp, start, plen);
+        comp[plen] = '\0';
+        char next[PATH_MAX];
+        int w = snprintf(next, sizeof next, "%s%s%s", cur, (clen > 1 ? "/" : ""), comp);
+        if (w < 0 || (size_t)w >= sizeof next) return NULL;
+        struct stat st;
+        if (lstat(next, &st) == 0) {
+            memcpy(cur, next, (size_t)w + 1);
+            clen = (size_t)w;
+            continue;
+        }
+        DIR *d = opendir(cur);
+        char found[NAME_MAX];
+        int got = 0;
+        if (d) {
+            struct dirent *de;
+            while ((de = readdir(d)) != NULL) {
+                if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+                if (!strcasecmp(de->d_name, comp)) {
+                    size_t fn = strlen(de->d_name);
+                    if (fn < sizeof found) {
+                        memcpy(found, de->d_name, fn + 1);
+                        got = 1;
+                    }
+                    break;
+                }
+            }
+            closedir(d);
+        }
+        if (got) {
+            w = snprintf(next, sizeof next, "%s%s%s", cur, (clen > 1 ? "/" : ""), found);
+            if (w < 0 || (size_t)w >= sizeof next) return NULL;
+            memcpy(cur, next, (size_t)w + 1);
+            clen = (size_t)w;
+            changed = 1;
+            continue;
+        }
+        if (allow_missing_leaf && is_last && changed) {
+            memcpy(cur, next, (size_t)w + 1);
+            clen = (size_t)w;
+            break;
+        }
+        return NULL;
+    }
+    if (!changed) return NULL;
+    char *res = strdup(cur);
+    if (!res) return NULL;
+    if (cacheable) {
+        pthread_mutex_lock(&g_case_lock);
+        free(g_case_cache[g_case_next].key);
+        free(g_case_cache[g_case_next].val);
+        g_case_cache[g_case_next].key = strdup(full);
+        g_case_cache[g_case_next].val = strdup(cur);
+        if (!g_case_cache[g_case_next].key || !g_case_cache[g_case_next].val) {
+            free(g_case_cache[g_case_next].key);
+            free(g_case_cache[g_case_next].val);
+            g_case_cache[g_case_next].key = NULL;
+            g_case_cache[g_case_next].val = NULL;
+        }
+        g_case_next = (g_case_next + 1) % TL_CASE_CACHE_MAX;
+        pthread_mutex_unlock(&g_case_lock);
+    }
+    static int fix_log;
+    if (__atomic_fetch_add(&fix_log, 1, __ATOMIC_RELAXED) < 30) tl_log("case fix: %s -> %s", path, res);
+    return res;
+}
+
+static char *tl_case_fix_at(int dirfd, const char *path, int allow_missing_leaf) {
+    if (!path || !*path) return NULL;
+    if (path[0] == '/' || dirfd == AT_FDCWD) return tl_case_fix_path(path, allow_missing_leaf);
+    char dirbuf[PATH_MAX];
+    if (fcntl(dirfd, F_GETPATH, dirbuf) != 0) return NULL;
+    char full[PATH_MAX];
+    int w = snprintf(full, sizeof full, "%s/%s", dirbuf, path);
+    if (w < 0 || (size_t)w >= sizeof full) return NULL;
+    return tl_case_fix_path(full, allow_missing_leaf);
+}
+
+static int rt_open(const char *path, int oflag, ...) {
+    mode_t mode = 0;
+    if (oflag & O_CREAT) {
+        va_list ap;
+        va_start(ap, oflag);
+        mode = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    int r = (oflag & O_CREAT) ? open(path, oflag, mode) : open(path, oflag);
+    int e = errno;
+    if (r < 0 && e == ENOENT) {
+        char *f = tl_case_fix_path(path, (oflag & O_CREAT) != 0);
+        if (f) {
+            r = (oflag & O_CREAT) ? open(f, oflag, mode) : open(f, oflag);
+            e = errno;
+            free(f);
+        }
+    }
+    errno = e;
+    return r;
+}
+
+static int rt_openat(int dirfd, const char *path, int oflag, ...) {
+    mode_t mode = 0;
+    if (oflag & O_CREAT) {
+        va_list ap;
+        va_start(ap, oflag);
+        mode = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    int r = (oflag & O_CREAT) ? openat(dirfd, path, oflag, mode) : openat(dirfd, path, oflag);
+    int e = errno;
+    if (r < 0 && e == ENOENT) {
+        char *f = tl_case_fix_at(dirfd, path, (oflag & O_CREAT) != 0);
+        if (f) {
+            r = (oflag & O_CREAT) ? openat(AT_FDCWD, f, oflag, mode) : openat(AT_FDCWD, f, oflag);
+            e = errno;
+            free(f);
+        }
+    }
+    errno = e;
+    return r;
+}
+
+static FILE *rt_fopen(const char *path, const char *mode) {
+    FILE *r = fopen(path, mode);
+    int e = errno;
+    if (!r && e == ENOENT) {
+        int may_create = mode && (strchr(mode, 'w') || strchr(mode, 'a'));
+        char *f = tl_case_fix_path(path, may_create);
+        if (f) {
+            r = fopen(f, mode);
+            e = errno;
+            free(f);
+        }
+    }
+    errno = e;
+    return r;
+}
+
+static int rt_stat(const char *path, struct stat *st) {
+    int r = stat(path, st);
+    int e = errno;
+    if (r != 0 && e == ENOENT) {
+        char *f = tl_case_fix_path(path, 0);
+        if (f) {
+            r = stat(f, st);
+            e = errno;
+            free(f);
+        }
+    }
+    errno = e;
+    return r;
+}
+
+static int rt_lstat(const char *path, struct stat *st) {
+    int r = lstat(path, st);
+    int e = errno;
+    if (r != 0 && e == ENOENT) {
+        char *f = tl_case_fix_path(path, 0);
+        if (f) {
+            r = lstat(f, st);
+            e = errno;
+            free(f);
+        }
+    }
+    errno = e;
+    return r;
+}
+
+static int rt_fstatat(int dirfd, const char *path, struct stat *st, int flag) {
+    int r = fstatat(dirfd, path, st, flag);
+    int e = errno;
+    if (r != 0 && e == ENOENT) {
+        char *f = tl_case_fix_at(dirfd, path, 0);
+        if (f) {
+            r = fstatat(AT_FDCWD, f, st, flag);
+            e = errno;
+            free(f);
+        }
+    }
+    errno = e;
+    return r;
+}
+
+static int rt_access(const char *path, int mode) {
+    int r = access(path, mode);
+    int e = errno;
+    if (r != 0 && e == ENOENT) {
+        char *f = tl_case_fix_path(path, 0);
+        if (f) {
+            r = access(f, mode);
+            e = errno;
+            free(f);
+        }
+    }
+    errno = e;
+    return r;
+}
+
+static DIR *rt_opendir(const char *path) {
+    DIR *r = opendir(path);
+    int e = errno;
+    if (!r && e == ENOENT) {
+        char *f = tl_case_fix_path(path, 0);
+        if (f) {
+            r = opendir(f);
+            e = errno;
+            free(f);
+        } else {
+            static int miss_log;
+            if (__atomic_fetch_add(&miss_log, 1, __ATOMIC_RELAXED) < 15) tl_log("opendir ENOENT: %s", path ? path : "(null)");
+        }
+    }
+    errno = e;
+    return r;
+}
+
+static char *rt_realpath(const char *path, char *out) {
+    char *r = realpath(path, out);
+    int e = errno;
+    if (!r && e == ENOENT) {
+        char *f = tl_case_fix_path(path, 0);
+        if (f) {
+            r = realpath(f, out);
+            e = errno;
+            free(f);
+        }
+    }
+    errno = e;
+    return r;
+}
+
 void *tl_runtime_lookup(const char *sym) {
     static const struct { const char *name; void *fn; } table[] = {
         {"_dlopen", (void *)rt_dlopen},
@@ -3363,6 +3652,24 @@ void *tl_runtime_lookup(const char *sym) {
     if (g_host && g_host->no_processes)
         for (size_t i = 0; i < sizeof procs / sizeof *procs; i++)
             if (!strcmp(sym, procs[i].name)) return procs[i].fn;
+    if (g_host && g_host->case_insensitive_fs) {
+        static const struct { const char *name; void *fn; } fs_table[] = {
+            {"_open", (void *)rt_open},
+            {"_open$NOCANCEL", (void *)rt_open},
+            {"_openat", (void *)rt_openat},
+            {"_openat$NOCANCEL", (void *)rt_openat},
+            {"_fopen", (void *)rt_fopen},
+            {"_stat", (void *)rt_stat},
+            {"_lstat", (void *)rt_lstat},
+            {"_fstatat", (void *)rt_fstatat},
+            {"_access", (void *)rt_access},
+            {"_opendir", (void *)rt_opendir},
+            {"_realpath", (void *)rt_realpath},
+            {"_realpath$DARWIN_EXTSN", (void *)rt_realpath},
+        };
+        for (size_t i = 0; i < sizeof fs_table / sizeof *fs_table; i++)
+            if (!strcmp(sym, fs_table[i].name)) return fs_table[i].fn;
+    }
     return NULL;
 }
 

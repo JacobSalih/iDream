@@ -4,8 +4,10 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <stdatomic.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "henge-ios-jit.h"
 #include "henge-tl.h"
@@ -174,6 +176,7 @@ int henge_tl_app_load(const char *app_path, char *err, size_t errlen) {
         host.shim_lookup = shim_lookup;
         host.log = log_line;
         host.soft_missing = 1;
+        host.case_insensitive_fs = 1;
         host.no_processes = 1; /* iOS starts no processes: the app's own programs run inside Henge (below) */
         host.processes_as_threads = 1;
         host.process_started = process_started;
@@ -198,6 +201,13 @@ int henge_tl_app_load(const char *app_path, char *err, size_t errlen) {
 #endif
         atomic_store(&henge_tl_ran, 1);
         henge_tl_mark_ran();
+        NSString *app_dir = [@(app_path) stringByDeletingLastPathComponent];
+        if (app_dir.length > 1) {
+            if (chdir(app_dir.fileSystemRepresentation) == 0)
+                fprintf(stderr, "henge: tl: cwd -> %s\n", app_dir.fileSystemRepresentation);
+            else
+                fprintf(stderr, "henge: tl: chdir(%s) failed: %s\n", app_dir.fileSystemRepresentation, strerror(errno));
+        }
         fprintf(stderr, "henge: tl: loading the app %s\n", info.executable);
         g_exe = tl_load(&host, info.executable, err, errlen);
         if (!g_exe) return -1;
@@ -274,11 +284,14 @@ int henge_tl_app_run(void) {
     if (!g_exe) return -1;
     NSString *home = tl_shared_home();
     setenv("HOME", home.UTF8String, 1);
+    NSString *tmp = NSTemporaryDirectory();
+    if (tmp.length) setenv("TMPDIR", tmp.UTF8String, 1);
     int argc = (int)g_args.count;
     const char **argv = calloc((size_t)argc + 1, sizeof *argv);
     for (int i = 0; i < argc; i++) argv[i] = strdup(g_args[i].UTF8String);
     NSString *homeEnv = [@"HOME=" stringByAppendingString:home];
-    const char *envp[] = {strdup(homeEnv.UTF8String), NULL};
+    NSString *tmpEnv = tmp.length ? [@"TMPDIR=" stringByAppendingString:tmp] : nil;
+    const char *envp[] = {strdup(homeEnv.UTF8String), tmpEnv ? strdup(tmpEnv.UTF8String) : NULL, NULL};
     if (getenv("HENGE_TL_DUMP"))
         for (int i = 0; i < 2; i++) {
             CFRunLoopTimerRef d = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + (i ? 40 : 15), 0, 0, 0,

@@ -62,6 +62,8 @@ typedef struct TlHost {
     int high_rooms;
     /* Called for each image once it is fixed up, before its initializers run (app-specific adjustments). */
     void (*image_linked)(TlImage *image);
+    /* Retry POSIX file calls that fail with ENOENT after resolving path components case-insensitively (iOS APFS). */
+    int case_insensitive_fs;
 } TlHost;
 
 /* A region shaped like iOS's (an RX mapping plus an RW alias of the same

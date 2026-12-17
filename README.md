@@ -12,7 +12,7 @@
   ·
   <a href="#installation--download">Download / Source</a>
   ·
-  <a href="https://discord.gg/7GrFxYxgr">Discord</a>
+  <a href="https://discord.gg/44CpTU2GE5">Discord</a>
   ·
   <a href="#screenshots">Screenshots</a>
   ·

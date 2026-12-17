@@ -478,7 +478,13 @@ HK_FN(const CGRect *, CGDisplayStreamUpdateGetRects, (void *update, int32_t type
     return NULL;
 }
 
-HK_FN(void *, CGEventCreate, (void *source)) { return NULL; }
+HK_FN(void *, CGEventCreate, (void *source)) {
+    (void)source;
+    NSEvent *e = [NSEvent mouseEventWithType:NSEventTypeMouseMoved location:[NSEvent mouseLocation]
+                               modifierFlags:[NSEvent modifierFlags] timestamp:0 windowNumber:0
+                                     context:nil eventNumber:0 clickCount:0 pressure:0];
+    return e ? (void *)CFBridgingRetain(e) : NULL;
+}
 HK_FN(CFDataRef, CGEventCreateData, (CFAllocatorRef allocator, void *event)) { return NULL; }
 HK_FN(void *, CGEventCreateFromData, (CFAllocatorRef allocator, CFDataRef data)) { return NULL; }
 HK_FN(void *, CGEventCreateNextEvent, (int32_t connection)) { return NULL; }
@@ -493,10 +499,12 @@ HK_FN(int64_t, CGEventGetIntegerValueField, (void *event, uint32_t field)) {
     switch (field) {
     case 1: return e.clickCount;                                     /* kCGMouseEventClickState */
     case 3: return e.buttonNumber;                                   /* kCGMouseEventButtonNumber */
+    case 4: return (int64_t)lround(e.deltaX);                        /* kCGMouseEventDeltaX */
+    case 5: return (int64_t)lround(e.deltaY);                        /* kCGMouseEventDeltaY */
     case 9: return e.keyCode;                                        /* kCGKeyboardEventKeycode */
     case 8: return e.isARepeat;                                      /* kCGKeyboardEventAutorepeat */
-    case 11: return (int64_t)lround(e.scrollingDeltaY / 10);         /* kCGScrollWheelEventDeltaAxis1 */
-    case 12: return (int64_t)lround(e.scrollingDeltaX / 10);         /* kCGScrollWheelEventDeltaAxis2 */
+    case 11: { double v = e.scrollingDeltaY; int64_t n = (int64_t)lround(v / 10); return n ? n : (v >= 0.5 ? 1 : (v <= -0.5 ? -1 : 0)); } /* kCGScrollWheelEventDeltaAxis1 */
+    case 12: { double v = e.scrollingDeltaX; int64_t n = (int64_t)lround(v / 10); return n ? n : (v >= 0.5 ? 1 : (v <= -0.5 ? -1 : 0)); } /* kCGScrollWheelEventDeltaAxis2 */
     case 88: return e.hasPreciseScrollingDeltas;                     /* kCGScrollWheelEventIsContinuous */
     case 93: return (int64_t)(e.scrollingDeltaY / 10 * 65536);       /* kCGScrollWheelEventFixedPtDeltaAxis1 */
     case 94: return (int64_t)(e.scrollingDeltaX / 10 * 65536);       /* kCGScrollWheelEventFixedPtDeltaAxis2 */
@@ -509,13 +517,23 @@ HK_FN(int64_t, CGEventGetIntegerValueField, (void *event, uint32_t field)) {
 }
 HK_FN(CGPoint, CGEventGetLocation, (void *event)) {
     NSEvent *e = hk_event_of(event);
-    if (!e || !e.window) return CGPointZero;
-    NSPoint p = [e.window convertPointToScreen:e.locationInWindow];
+    if (!e) return CGPointZero;
+    NSPoint p = e.window ? [e.window convertPointToScreen:e.locationInWindow] : e.locationInWindow;
     return CGPointMake(p.x, hk_presenter()->screen_size.height - p.y); /* CG's global coordinates: origin top left */
 }
 HK_FN(uint32_t, CGEventGetType, (void *event)) {
     NSEvent *e = hk_event_of(event);
     return e ? (uint32_t)e.type : 0; /* NSEventType and CGEventType agree for mouse, key and scroll events */
+}
+HK_FN(void *, CGEventSourceCreate, (int32_t stateID)) {
+    (void)stateID;
+    return (void *)CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+}
+extern double hk_mouse_dx_acc, hk_mouse_dy_acc;
+HK_FN(void, CGGetLastMouseDelta, (int32_t *dx, int32_t *dy)) {
+    if (dx) *dx = (int32_t)lround(hk_mouse_dx_acc);
+    if (dy) *dy = (int32_t)lround(hk_mouse_dy_acc);
+    hk_mouse_dx_acc = 0; hk_mouse_dy_acc = 0;
 }
 HK_FN(bool, CGEventSourceKeyState, (int32_t state, uint16_t key)) { return false; }
 HK_FN(double, CGEventSourceSecondsSinceLastEventType, (int32_t state, uint32_t type)) { return 0; }

@@ -1437,6 +1437,137 @@ static void *curl_override(const char *sym) {
     return NULL;
 }
 
+/* ---- minimal Steamworks shim (DLC, language, persona, ContextInit) ---- */
+static uintptr_t tl_steam_noop(void) { return 0; }
+static int tl_steam_ret1(void) { return 1; }
+static uint64_t tl_steam_user_get_id(void) { return 0x0110000100000001ULL; }
+static int tl_steam_user_get_ticket(void *self, void *buf, int max, uint32_t *out) {
+    (void)self; (void)buf; (void)max;
+    if (out) *out = 0;
+    return 0;
+}
+static const char *tl_steam_friends_name(void) { return "Player"; }
+static const char *tl_steam_english(void) { return "english"; }
+static int tl_ep1_on_disk(void) {
+    return (access("archive/Mac/ep1/ep1_2_gamedata.archive", R_OK) == 0 &&
+            access("archive/Mac/ep1/ep1_1_nightcity.archive", R_OK) == 0) ||
+           (access("archive/mac/ep1/ep1_2_gamedata.archive", R_OK) == 0 &&
+            access("archive/mac/ep1/ep1_1_nightcity.archive", R_OK) == 0);
+}
+static int tl_steam_apps_subscribed_app(void *self, uint32_t app_id) {
+    (void)self;
+    static int n;
+    if (n < 16) { n++; tl_log("steamworks: BIsSubscribedApp(%u) -> 1", app_id); }
+    return 1;
+}
+static int tl_steam_apps_dlc_installed(void *self, uint32_t app_id) {
+    (void)self;
+    int r = tl_ep1_on_disk();
+    static int n;
+    if (n < 16) { n++; tl_log("steamworks: BIsDlcInstalled(%u) -> %d", app_id, r); }
+    return r;
+}
+static uint32_t tl_steam_apps_install_dir(void *self, uint32_t app_id, char *buf, uint32_t sz) {
+    (void)self; (void)app_id;
+    char tmp[1024];
+    if (!buf || !sz || !getcwd(tmp, sizeof(tmp))) return 0;
+    size_t len = strlen(tmp);
+    if (len + 1 > sz) return 0;
+    memcpy(buf, tmp, len + 1);
+    return (uint32_t)len;
+}
+
+static void *tl_steam_client_vt[64];
+static void *tl_steam_user_vt[64];
+static void *tl_steam_stats_vt[64];
+static void *tl_steam_friends_vt[64];
+static void *tl_steam_utils_vt[64];
+static void *tl_steam_apps_vt[64];
+static void *tl_steam_client_obj = tl_steam_client_vt;
+static void *tl_steam_user_obj = tl_steam_user_vt;
+static void *tl_steam_stats_obj = tl_steam_stats_vt;
+static void *tl_steam_friends_obj = tl_steam_friends_vt;
+static void *tl_steam_utils_obj = tl_steam_utils_vt;
+static void *tl_steam_apps_obj = tl_steam_apps_vt;
+static pthread_once_t g_steam_once = PTHREAD_ONCE_INIT;
+static pthread_mutex_t g_steam_ctx_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void tl_steam_init_tables(void) {
+    for (int i = 0; i < 64; i++) {
+        tl_steam_client_vt[i] = (void *)tl_steam_noop;
+        tl_steam_user_vt[i] = (void *)tl_steam_noop;
+        tl_steam_stats_vt[i] = (void *)tl_steam_noop;
+        tl_steam_friends_vt[i] = (void *)tl_steam_noop;
+        tl_steam_utils_vt[i] = (void *)tl_steam_noop;
+        tl_steam_apps_vt[i] = (void *)tl_steam_noop;
+    }
+    tl_steam_user_vt[1] = (void *)tl_steam_ret1;                /* +0x08 BLoggedOn */
+    tl_steam_user_vt[2] = (void *)tl_steam_user_get_id;         /* +0x10 GetSteamID */
+    tl_steam_user_vt[22] = (void *)tl_steam_user_get_ticket;    /* +0xb0 GetEncryptedAppTicket */
+    tl_steam_friends_vt[0] = (void *)tl_steam_friends_name;     /* +0x00 GetPersonaName */
+    tl_steam_friends_vt[43] = (void *)tl_steam_ret1;            /* +0x158 SetRichPresence */
+    tl_steam_apps_vt[0] = (void *)tl_steam_ret1;                /* +0x00 BIsSubscribed */
+    tl_steam_apps_vt[4] = (void *)tl_steam_english;             /* +0x20 GetCurrentGameLanguage */
+    tl_steam_apps_vt[5] = (void *)tl_steam_english;             /* +0x28 GetAvailableGameLanguages */
+    tl_steam_apps_vt[6] = (void *)tl_steam_apps_subscribed_app; /* +0x30 BIsSubscribedApp */
+    tl_steam_apps_vt[7] = (void *)tl_steam_apps_dlc_installed;  /* +0x38 BIsDlcInstalled */
+    tl_steam_apps_vt[18] = (void *)tl_steam_apps_install_dir;   /* +0x90 GetAppInstallDir */
+    tl_steam_apps_vt[19] = (void *)tl_steam_ret1;               /* +0x98 BIsAppInstalled */
+}
+
+static void *tl_steam_iface_for(const char *ver) {
+    pthread_once(&g_steam_once, tl_steam_init_tables);
+    if (!ver) return NULL;
+    if (!strncmp(ver, "SteamClient", 11)) return &tl_steam_client_obj;
+    if (!strncmp(ver, "STEAMUSERSTATS_INTERFACE_VERSION", 32) || !strncmp(ver, "SteamUserStats", 14)) return &tl_steam_stats_obj;
+    if (!strncmp(ver, "SteamUser", 9)) return &tl_steam_user_obj;
+    if (!strncmp(ver, "SteamFriends", 12)) return &tl_steam_friends_obj;
+    if (!strncmp(ver, "SteamUtils", 10)) return &tl_steam_utils_obj;
+    if (!strncmp(ver, "STEAMAPPS_INTERFACE_VERSION", 27) || !strncmp(ver, "SteamApps", 9)) return &tl_steam_apps_obj;
+    tl_log("steamworks: unimplemented interface %s", ver);
+    return NULL;
+}
+static void *tl_steam_create_interface(const char *ver) { return tl_steam_iface_for(ver); }
+static void *tl_steam_find_iface(int32_t user, const char *ver) { (void)user; return tl_steam_iface_for(ver); }
+static int tl_steam_api_init(const void *ctx, void *err) {
+    (void)ctx; (void)err;
+    static int logged;
+    if (!logged) { logged = 1; tl_log("steamworks: SteamInternal_SteamAPI_Init -> OK (ep1=%d)", tl_ep1_on_disk()); }
+    return 0; /* k_ESteamAPIInitResult_OK */
+}
+static void *tl_steam_context_init(void *raw_ctx) {
+    struct { void (*fn)(void **); uint64_t counter; void *ptr; } *c = raw_ctx;
+    if (!c) return NULL;
+    pthread_once(&g_steam_once, tl_steam_init_tables);
+    pthread_mutex_lock(&g_steam_ctx_lock);
+    if (c->counter != 1 || !c->ptr) {
+        if (c->fn) c->fn(&c->ptr);
+        c->counter = 1;
+    }
+    pthread_mutex_unlock(&g_steam_ctx_lock);
+    return &c->ptr;
+}
+static void *steam_override(const char *sym) {
+    static const struct { const char *name; void *fn; } map[] = {
+        {"_SteamInternal_SteamAPI_Init", (void *)tl_steam_api_init},
+        {"_SteamAPI_Init", (void *)tl_steam_ret1},
+        {"_SteamAPI_Shutdown", (void *)tl_steam_noop},
+        {"_SteamAPI_GetHSteamUser", (void *)tl_steam_ret1},
+        {"_SteamAPI_GetHSteamPipe", (void *)tl_steam_ret1},
+        {"_SteamInternal_ContextInit", (void *)tl_steam_context_init},
+        {"_SteamInternal_CreateInterface", (void *)tl_steam_create_interface},
+        {"_SteamInternal_FindOrCreateUserInterface", (void *)tl_steam_find_iface},
+        {"_SteamAPI_RunCallbacks", (void *)tl_steam_noop},
+        {"_SteamAPI_RegisterCallback", (void *)tl_steam_noop},
+        {"_SteamAPI_UnregisterCallback", (void *)tl_steam_noop},
+        {"_SteamAPI_RegisterCallResult", (void *)tl_steam_noop},
+        {"_SteamAPI_UnregisterCallResult", (void *)tl_steam_noop},
+    };
+    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++)
+        if (!strcmp(sym, map[i].name)) return map[i].fn;
+    return NULL;
+}
+
 static void *cf_override(const char *sym);
 
 static uint64_t host_symbol(void *handle, const char *install_name, const char *sym, int *found) {
@@ -3204,6 +3335,10 @@ static pid_t rt_CreateSimpleProcess(void *command, unsigned flags, char **env, c
 
 /* Functions of an app's own libraries answered here instead (imports from other libraries only). */
 static void *guest_override(const char *install_name, const char *sym) {
+    if (install_name && strstr(install_name, "libsteam_api")) {
+        void *s = steam_override(sym);
+        if (s) return s;
+    }
     if (!g_host || !g_host->processes_as_threads || !install_name) return NULL;
     size_t n = strlen(install_name);
     if (n >= 16 && !strcmp(install_name + n - 16, "libtier0_s.dylib") && !strcmp(sym, "_CreateSimpleProcess"))

@@ -179,7 +179,7 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
         let phase: Int32 = g.state == .began ? 1 : (g.state == .ended || g.state == .cancelled) ? 8 : 4
         if g.state == .began { lastPadScroll = .zero }
         let s = max(shown, 0.01)
-        henge_tl_app_scroll(cursor.x, cursor.y, (t.x - lastPadScroll.x) / s, (t.y - lastPadScroll.y) / s, phase)
+        henge_tl_app_scroll(cursor.x, cursor.y, (t.x - lastPadScroll.x) * 3.0 / s, (t.y - lastPadScroll.y) * 3.0 / s, phase)
         lastPadScroll = t
     }
 
@@ -372,7 +372,7 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
         let phase: Int32 = g.state == .began ? 1 : (g.state == .ended || g.state == .cancelled) ? 8 : 4
         if g.state == .began { lastScroll = .zero }
         let s = max(shown, 0.01)
-        henge_tl_app_scroll(p.x, p.y, (t.x - lastScroll.x) / s, (t.y - lastScroll.y) / s, phase)
+        henge_tl_app_scroll(p.x, p.y, (t.x - lastScroll.x) * 3.0 / s, (t.y - lastScroll.y) * 3.0 / s, phase)
         lastScroll = t
     }
 

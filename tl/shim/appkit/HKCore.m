@@ -1654,11 +1654,24 @@ static void post_on_queue(NSEvent *e) {
     [NSApp postEvent:e atStart:NO];
 }
 
+double hk_mouse_dx_acc, hk_mouse_dy_acc;
+
 void hk_post_mouse(NSWindow *window, NSEventType type, CGPoint location, NSEventModifierFlags flags, NSInteger clicks) {
     @autoreleasepool {
         NSInteger button = (type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp || type == NSEventTypeRightMouseDragged) ? 1 : 0;
+        CGPoint screenPt = [window convertPointToScreen:location];
+        static BOOL have_prev;
+        CGFloat dx = have_prev ? screenPt.x - g_mouse.x : 0;
+        CGFloat dy = have_prev ? g_mouse.y - screenPt.y : 0; /* AppKit y runs up; CG/NSEvent deltaY runs down */
+        have_prev = YES;
+        g_mouse = screenPt;
+        hk_mouse_dx_acc += dx;
+        hk_mouse_dy_acc += dy;
         NSEvent *e = [NSEvent hk_eventWithType:type window:window location:location modifiers:flags clickCount:clicks button:button];
-        g_mouse = [window convertPointToScreen:location];
+        if (type == NSEventTypeMouseMoved || type == NSEventTypeLeftMouseDragged ||
+            type == NSEventTypeRightMouseDragged || type == NSEventTypeOtherMouseDragged) {
+            [e hk_withDeltaX:dx deltaY:dy precise:YES phase:0];
+        }
         if (type == NSEventTypeLeftMouseDown) g_buttons |= 1;
         if (type == NSEventTypeLeftMouseUp) g_buttons &= ~1UL;
         if (type == NSEventTypeRightMouseDown) g_buttons |= 2;

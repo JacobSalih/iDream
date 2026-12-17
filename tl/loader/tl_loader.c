@@ -930,6 +930,44 @@ static void cyberpunk_fixups(TlImage *im) {
         tl_log("cyberpunk: steam sign-in patch applied in %s", im->path);
         return;
     }
+    if (strstr(im->path, "libREDGalaxy64.dylib")) {
+        const struct mach_header_64 *gmh = (const struct mach_header_64 *)(uintptr_t)im->base;
+        size_t gtext_sz = 0;
+        const uint8_t *gtext = cp_find_section(gmh, "__TEXT", "__text", &gtext_sz);
+        if (!gtext || gtext_sz < 0x200) {
+            tl_log("cyberpunk: redgalaxy __TEXT,__text not found in %s", im->path);
+            return;
+        }
+        const uint32_t *gins = (const uint32_t *)(uintptr_t)gtext;
+        size_t gcount = gtext_sz / 4;
+        size_t hit = 0;
+        int n = 0;
+        for (size_t i = 0; i + 12 + 0x5a < gcount; i++) {
+            if (gins[i + 0] != 0xb4000313u) continue;  /* cbz x19, +0x60 */
+            if (gins[i + 1] != 0x39400268u) continue;  /* ldrb w8, [x19] */
+            if (gins[i + 2] != 0x7100011fu) continue;  /* cmp w8, #0 */
+            if (gins[i + 3] != 0x1a9f07f8u) continue;  /* cset w24, ne */
+            if (gins[i + 4] != 0x39422288u) continue;  /* ldrb w8, [x20, #0x88] */
+            if (gins[i + 5] != 0x7100051fu) continue;  /* cmp w8, #1 */
+            if (gins[i + 6] != 0x540002c1u) continue;  /* b.ne +0x58 */
+            if (gins[i + 7] != 0x91016280u) continue;  /* add x0, x20, #0x58 */
+            if ((gins[i + 8] & 0xfc000000u) != 0x94000000u) continue; /* bl PlatformToken::IsValid */
+            if (gins[i + 9] != 0x2a180008u) continue;  /* orr w8, w0, w24 */
+            if (gins[i + 10] != 0x37000268u) continue; /* tbnz w8, #0, +0x4c */
+            if (gins[i + 11] != 0x52810100u) continue; /* mov w0, #0x808 */
+            if ((gins[i + 12] & 0xfc000000u) != 0x94000000u) continue; /* bl ___cxa_allocate_exception */
+            if (gins[i + 11 + 0x5a] != 0x910143e0u) continue; /* add x0, sp, #0x50 (ScopedLockD1) */
+            hit = i + 11;
+            n++;
+        }
+        if (n == 1) {
+            cp_patch_u32(gins + hit, 0x1400005au); /* b +0x168 -> ScopedLockD1 / clean return */
+            tl_log("cyberpunk: redgalaxy SignInSmartLogin throw skipped at %p", (const void *)(gins + hit));
+        } else {
+            tl_log("cyberpunk: redgalaxy SignInSmartLogin patch NOT applied (matches=%d)", n);
+        }
+        return;
+    }
     const struct mach_header_64 *mh = (const struct mach_header_64 *)(uintptr_t)im->base;
     if (mh->filetype != MH_EXECUTE || !strstr(im->path, "Cyberpunk2077")) return;
 

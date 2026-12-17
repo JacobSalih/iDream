@@ -11,6 +11,14 @@
 #import <CoreText/CoreText.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Metal/Metal.h>
+#import <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include <stdio.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+static void hk_install_mac_metal_compat(void);
+#endif
 #include <dlfcn.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
@@ -435,7 +443,12 @@ HK_FN(uint32_t, CGDisplayMirrorsDisplay, (uint32_t display)) { return 0; /* kCGN
 HK_FN(uint32_t, CGDisplayUsesForceToGray, (void)) { return 0; }
 HK_FN(uint32_t, CGDisplayIDToOpenGLDisplayMask, (uint32_t display)) { return 1; }
 id hk_CGDirectDisplayCopyCurrentMetalDevice(uint32_t display) __asm__("_CGDirectDisplayCopyCurrentMetalDevice") NS_RETURNS_RETAINED;
-id hk_CGDirectDisplayCopyCurrentMetalDevice(uint32_t display) { return MTLCreateSystemDefaultDevice(); }
+id hk_CGDirectDisplayCopyCurrentMetalDevice(uint32_t display) {
+#if TARGET_OS_IPHONE
+    hk_install_mac_metal_compat();
+#endif
+    return MTLCreateSystemDefaultDevice();
+}
 HK_FN(HKCGError, CGDisplayRegisterReconfigurationCallback, (void *callback, void *userInfo)) { return 0; }
 HK_FN(HKCGError, CGDisplayRemoveReconfigurationCallback, (void *callback, void *userInfo)) { return 0; }
 HK_FN(CGImageRef, CGDisplayCreateImage, (uint32_t display)) { return NULL; }
@@ -714,9 +727,200 @@ HK_FN(CVReturn, CVDisplayLinkSetCurrentCGDisplay, (HKDisplayLink *link, uint32_t
 
 /* ================================================================ Metal, CoreText, CoreAudio, CoreMediaIO */
 
+#if TARGET_OS_IPHONE
+/* macOS-only Metal / QuartzCore / NSProcessInfo selectors and MTLStorageModeManaged -> Shared rewrite (ported from CyPort). */
+static void hk_ms_add(Class c, SEL s, IMP imp, const char *types) {
+    if (!c || class_respondsToSelector(c, s)) return;
+    class_addMethod(c, s, imp, types);
+    fprintf(stderr, "[HKMetal] added macOS-only %s -[%s %s]\n", types, class_getName(c), sel_getName(s));
+}
+static BOOL hk_ms_no(id self, SEL _cmd) { return NO; }
+static void hk_ms_nop(id self, SEL _cmd) {}
+static void hk_ms_nop1(id self, SEL _cmd, id a) {}
+static void hk_ms_nopB(id self, SEL _cmd, BOOL a) {}
+static void hk_ms_nopRange(id self, SEL _cmd, NSRange r) {}
+static void hk_ms_nopU(id self, SEL _cmd, unsigned int u) {}
+static void hk_ms_nopSync3(id self, SEL _cmd, id t, NSUInteger slice, NSUInteger level) {}
+static id hk_ms_nil(id self, SEL _cmd) { return nil; }
+static id hk_ms_userName(id self, SEL _cmd) { return @"mobile"; }
+static void hk_ms_textureBarrier(id self, SEL _cmd) {
+    if ([self respondsToSelector:@selector(memoryBarrierWithScope:afterStages:beforeStages:)]) {
+        ((void (*)(id, SEL, NSUInteger, NSUInteger, NSUInteger))objc_msgSend)(
+            self, @selector(memoryBarrierWithScope:afterStages:beforeStages:),
+            MTLBarrierScopeTextures, MTLRenderStageFragment, MTLRenderStageFragment);
+    }
+}
+
+static IMP g_hk_oBufLen, g_hk_oBufBytes, g_hk_oNoCopy, g_hk_oTex, g_hk_oHeap, g_hk_oHeapBuf, g_hk_oHeapTex;
+static _Atomic int g_hk_managedSeen;
+static NSUInteger hk_ms_fixOpts(NSUInteger o, const char *what) {
+    if ((o & MTLResourceStorageModeMask) == ((NSUInteger)1 << MTLResourceStorageModeShift)) {
+        if (atomic_fetch_add(&g_hk_managedSeen, 1) < 5)
+            fprintf(stderr, "[HKMetal] %s asked for Managed storage -> Shared\n", what);
+        o = (o & ~MTLResourceStorageModeMask) | MTLResourceStorageModeShared;
+    }
+    return o;
+}
+static void hk_ms_fixDesc(id d, const char *what) {
+    if ([d respondsToSelector:@selector(storageMode)] &&
+        [(MTLTextureDescriptor *)d storageMode] == (MTLStorageMode)1) {
+        if (atomic_fetch_add(&g_hk_managedSeen, 1) < 5)
+            fprintf(stderr, "[HKMetal] %s asked for Managed storage -> Shared\n", what);
+        [(MTLTextureDescriptor *)d setStorageMode:MTLStorageModeShared];
+    }
+}
+
+typedef id (*HKNewBufLenFn)(id, SEL, NSUInteger, NSUInteger) NS_RETURNS_RETAINED;
+typedef id (*HKNewBufBytesFn)(id, SEL, const void *, NSUInteger, NSUInteger) NS_RETURNS_RETAINED;
+typedef id (*HKNewNoCopyFn)(id, SEL, void *, NSUInteger, NSUInteger, id) NS_RETURNS_RETAINED;
+typedef id (*HKNewDescFn)(id, SEL, id) NS_RETURNS_RETAINED;
+
+static id hk_ms_bufLen(id self, SEL c, NSUInteger len, NSUInteger o) NS_RETURNS_RETAINED;
+static id hk_ms_bufBytes(id self, SEL c, const void *ptr, NSUInteger len, NSUInteger o) NS_RETURNS_RETAINED;
+static id hk_ms_noCopy(id self, SEL c, void *ptr, NSUInteger len, NSUInteger o, id dealloc) NS_RETURNS_RETAINED;
+static id hk_ms_tex(id self, SEL c, MTLTextureDescriptor *d) NS_RETURNS_RETAINED;
+static id hk_ms_newHeap(id self, SEL c, id d) NS_RETURNS_RETAINED;
+static id hk_ms_heapBuf(id self, SEL c, NSUInteger len, NSUInteger o) NS_RETURNS_RETAINED;
+static id hk_ms_heapTex(id self, SEL c, MTLTextureDescriptor *d) NS_RETURNS_RETAINED;
+
+static id hk_ms_bufLen(id self, SEL c, NSUInteger len, NSUInteger o) {
+    return ((HKNewBufLenFn)g_hk_oBufLen)(self, c, len, hk_ms_fixOpts(o, "buffer"));
+}
+static id hk_ms_bufBytes(id self, SEL c, const void *ptr, NSUInteger len, NSUInteger o) {
+    return ((HKNewBufBytesFn)g_hk_oBufBytes)(self, c, ptr, len, hk_ms_fixOpts(o, "buffer(bytes)"));
+}
+static id hk_ms_noCopy(id self, SEL c, void *ptr, NSUInteger len, NSUInteger o, id dealloc) {
+    return ((HKNewNoCopyFn)g_hk_oNoCopy)(self, c, ptr, len, hk_ms_fixOpts(o, "buffer(noCopy)"), dealloc);
+}
+static id hk_ms_tex(id self, SEL c, MTLTextureDescriptor *d) {
+    hk_ms_fixDesc(d, "texture");
+    return ((HKNewDescFn)g_hk_oTex)(self, c, d);
+}
+static id hk_ms_newHeap(id self, SEL c, id d) {
+    hk_ms_fixDesc(d, "heap");
+    return ((HKNewDescFn)g_hk_oHeap)(self, c, d);
+}
+static id hk_ms_heapBuf(id self, SEL c, NSUInteger len, NSUInteger o) {
+    return ((HKNewBufLenFn)g_hk_oHeapBuf)(self, c, len, hk_ms_fixOpts(o, "heap buffer"));
+}
+static id hk_ms_heapTex(id self, SEL c, MTLTextureDescriptor *d) {
+    hk_ms_fixDesc(d, "heap texture");
+    return ((HKNewDescFn)g_hk_oHeapTex)(self, c, d);
+}
+
+static void hk_install_mac_metal_compat(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        @autoreleasepool {
+            id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+            if (!dev) {
+                fprintf(stderr, "[HKMetal] no Metal device; compat skipped\n");
+                return;
+            }
+            Class D = object_getClass(dev);
+
+            /* Probe concrete private Metal subclasses BEFORE replacing new* IMPs. */
+            id<MTLBuffer> buf = [dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
+            Class B = buf ? object_getClass(buf) : Nil;
+
+            MTLHeapDescriptor *hd = [MTLHeapDescriptor new];
+            hd.size = 1u << 16;
+            hd.storageMode = MTLStorageModePrivate;
+            id<MTLHeap> h = [dev newHeapWithDescriptor:hd];
+            Class H = h ? object_getClass(h) : Nil;
+
+            Class BL = Nil, RE = Nil, SE = Nil;
+            id<MTLCommandQueue> q = [dev newCommandQueue];
+            id<MTLCommandBuffer> cb = q ? [q commandBuffer] : nil;
+            if (cb) {
+                id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+                if (bl) { BL = object_getClass(bl); [bl endEncoding]; }
+
+                MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                              width:4
+                                                                                             height:4
+                                                                                          mipmapped:NO];
+                td.usage = MTLTextureUsageRenderTarget;
+                td.storageMode = MTLStorageModePrivate;
+                id<MTLTexture> tex = [dev newTextureWithDescriptor:td];
+                if (tex) {
+                    MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+                    rp.colorAttachments[0].texture = tex;
+                    rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+                    id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:rp];
+                    if (re) { RE = object_getClass(re); [re endEncoding]; }
+                    id<MTLParallelRenderCommandEncoder> pe = [cb parallelRenderCommandEncoderWithDescriptor:rp];
+                    if (pe) {
+                        id<MTLRenderCommandEncoder> se = [pe renderCommandEncoder];
+                        if (se) { SE = object_getClass(se); [se endEncoding]; }
+                        [pe endEncoding];
+                    }
+                }
+                [cb commit];
+            }
+
+            Method m;
+            if ((m = class_getInstanceMethod(D, @selector(newBufferWithLength:options:))))
+                g_hk_oBufLen = method_setImplementation(m, (IMP)hk_ms_bufLen);
+            if ((m = class_getInstanceMethod(D, @selector(newBufferWithBytes:length:options:))))
+                g_hk_oBufBytes = method_setImplementation(m, (IMP)hk_ms_bufBytes);
+            if ((m = class_getInstanceMethod(D, @selector(newBufferWithBytesNoCopy:length:options:deallocator:))))
+                g_hk_oNoCopy = method_setImplementation(m, (IMP)hk_ms_noCopy);
+            if ((m = class_getInstanceMethod(D, @selector(newTextureWithDescriptor:))))
+                g_hk_oTex = method_setImplementation(m, (IMP)hk_ms_tex);
+            if ((m = class_getInstanceMethod(D, @selector(newHeapWithDescriptor:))))
+                g_hk_oHeap = method_setImplementation(m, (IMP)hk_ms_newHeap);
+            if (H) {
+                if ((m = class_getInstanceMethod(H, @selector(newBufferWithLength:options:))))
+                    g_hk_oHeapBuf = method_setImplementation(m, (IMP)hk_ms_heapBuf);
+                if ((m = class_getInstanceMethod(H, @selector(newTextureWithDescriptor:))))
+                    g_hk_oHeapTex = method_setImplementation(m, (IMP)hk_ms_heapTex);
+            }
+
+            hk_ms_add(D, NSSelectorFromString(@"isDepth24Stencil8PixelFormatSupported"), (IMP)hk_ms_no, "B@:");
+            hk_ms_add(D, NSSelectorFromString(@"depth24Stencil8PixelFormatSupported"), (IMP)hk_ms_no, "B@:");
+            hk_ms_add(D, NSSelectorFromString(@"isHeadless"), (IMP)hk_ms_no, "B@:");
+            hk_ms_add(D, NSSelectorFromString(@"headless"), (IMP)hk_ms_no, "B@:");
+            hk_ms_add(D, NSSelectorFromString(@"isLowPower"), (IMP)hk_ms_no, "B@:");
+            hk_ms_add(D, NSSelectorFromString(@"isRemovable"), (IMP)hk_ms_no, "B@:");
+            hk_ms_add(B, NSSelectorFromString(@"didModifyRange:"), (IMP)hk_ms_nopRange, "v@:{_NSRange=QQ}");
+            hk_ms_add(BL, NSSelectorFromString(@"synchronizeResource:"), (IMP)hk_ms_nop1, "v@:@");
+            hk_ms_add(BL, NSSelectorFromString(@"synchronizeTexture:slice:level:"), (IMP)hk_ms_nopSync3, "v@:@QQ");
+            hk_ms_add(RE, NSSelectorFromString(@"textureBarrier"), (IMP)hk_ms_textureBarrier, "v@:");
+            hk_ms_add(SE, NSSelectorFromString(@"textureBarrier"), (IMP)hk_ms_textureBarrier, "v@:");
+
+            Class L = CAMetalLayer.class, CL = CALayer.class;
+            hk_ms_add(L, NSSelectorFromString(@"setDisplaySyncEnabled:"), (IMP)hk_ms_nopB, "v@:B");
+            hk_ms_add(L, NSSelectorFromString(@"displaySyncEnabled"), (IMP)hk_ms_no, "B@:");
+            hk_ms_add(L, NSSelectorFromString(@"setWantsExtendedDynamicRangeContent:"), (IMP)hk_ms_nopB, "v@:B");
+            hk_ms_add(L, NSSelectorFromString(@"wantsExtendedDynamicRangeContent"), (IMP)hk_ms_no, "B@:");
+            hk_ms_add(CL, NSSelectorFromString(@"setAutoresizingMask:"), (IMP)hk_ms_nopU, "v@:I");
+            hk_ms_add(CL, NSSelectorFromString(@"filter"), (IMP)hk_ms_nil, "@@:");
+
+            Class P = NSProcessInfo.class;
+            for (NSString *sel in @[ @"disableSuddenTermination", @"enableSuddenTermination" ])
+                hk_ms_add(P, NSSelectorFromString(sel), (IMP)hk_ms_nop, "v@:");
+            for (NSString *sel in @[ @"disableAutomaticTermination:", @"enableAutomaticTermination:" ])
+                hk_ms_add(P, NSSelectorFromString(sel), (IMP)hk_ms_nop1, "v@:@");
+            hk_ms_add(P, NSSelectorFromString(@"setAutomaticTerminationSupportEnabled:"), (IMP)hk_ms_nopB, "v@:B");
+            hk_ms_add(P, NSSelectorFromString(@"automaticTerminationSupportEnabled"), (IMP)hk_ms_no, "B@:");
+            hk_ms_add(P, NSSelectorFromString(@"userName"), (IMP)hk_ms_userName, "@@:");
+            hk_ms_add(P, NSSelectorFromString(@"fullUserName"), (IMP)hk_ms_userName, "@@:");
+        }
+    });
+}
+
+__attribute__((constructor)) static void hk_mac_metal_compat_ctor(void) {
+    hk_install_mac_metal_compat();
+}
+#endif
+
 NSArray *hk_MTLCopyAllDevicesWithObserver(__strong id *observer, id handler) __asm__("_MTLCopyAllDevicesWithObserver")
     NS_RETURNS_RETAINED;
 NSArray *hk_MTLCopyAllDevicesWithObserver(__strong id *observer, id handler) {
+#if TARGET_OS_IPHONE
+    hk_install_mac_metal_compat();
+#endif
     if (observer) *observer = nil;
     id device = MTLCreateSystemDefaultDevice();
     return device ? @[ device ] : @[];

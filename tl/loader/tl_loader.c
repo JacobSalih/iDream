@@ -2849,10 +2849,10 @@ static void *room_place_prot(size_t len, int prot) {
         }
     } else {
         if (prot != PROT_NONE) {
-            for (int p = 0; p < 2 && !at; p++)
+            for (int p = 0; p < 3 && !at; p++)
                 for (int i = 0; i < g_host->high_rooms && !at; i++) {
                     size_t rb = g_host->high_room_bytes[i];
-                    if ((p == 0 && rb >= ((size_t)32 << 30)) || rb < len) continue;
+                    if (rb < len || (p == 0 && rb != len) || (p == 1 && rb < ((size_t)32 << 30))) continue;
                     uint8_t *rl = (uint8_t *)g_host->high_room[i], *rh = rl + rb;
                     uint8_t *rf = (uint8_t *)(((uintptr_t)rl + align - 1) & ~(uintptr_t)(align - 1));
                     for (uint8_t *c = rf; c + len <= rh && !at; c += align)

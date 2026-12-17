@@ -22,6 +22,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <time.h>
 
 #define TL_PAGE 0x4000ull
 #define TL_MAX_SEGS 32
@@ -1040,12 +1041,373 @@ static void cyberpunk_fixups(TlImage *im) {
     }
 }
 
+/* Minimal offline libcurl shim for guest macOS libraries (e.g. GOG Galaxy SDK in Cyberpunk 2077). */
+typedef struct TlCurlMulti TlCurlMulti;
+typedef struct TlCurlEasy {
+    TlCurlMulti *multi;
+    struct TlCurlEasy *next;
+    int state; /* 0 idle, 1 pending, 2 ready to report CURLMSG_DONE, 3 reported */
+    char *errbuf;
+    void *priv;
+} TlCurlEasy;
+
+typedef struct TlCurlMsg {
+    int msg;
+    void *easy_handle;
+    union {
+        void *whatever;
+        int result;
+    } data;
+} TlCurlMsg;
+
+struct TlCurlMulti {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    TlCurlEasy *handles;
+    int wakeup;
+    TlCurlMsg msg;
+};
+
+typedef struct TlCurlSlist {
+    char *data;
+    struct TlCurlSlist *next;
+} TlCurlSlist;
+
+static int tl_curl_global_init(long flags) { (void)flags; return 0; }
+static int tl_curl_global_init_mem(long flags, void *m, void *f, void *r, void *st, void *c) {
+    (void)flags; (void)m; (void)f; (void)r; (void)st; (void)c;
+    return 0;
+}
+static void tl_curl_global_cleanup(void) {}
+static void tl_curl_free(void *ptr) { free(ptr); }
+static const char *tl_curl_version(void) { return "libcurl/8.7.1"; }
+
+static void *tl_curl_multi_init(void) {
+    TlCurlMulti *m = calloc(1, sizeof *m);
+    if (!m) return NULL;
+    pthread_mutex_init(&m->mu, NULL);
+    pthread_cond_init(&m->cv, NULL);
+    return m;
+}
+
+static int tl_curl_multi_cleanup(void *mp) {
+    TlCurlMulti *m = (TlCurlMulti *)mp;
+    if (!m) return 1;
+    pthread_mutex_lock(&m->mu);
+    m->wakeup = 1;
+    pthread_cond_broadcast(&m->cv);
+    TlCurlEasy *e = m->handles;
+    m->handles = NULL;
+    while (e) {
+        TlCurlEasy *nx = e->next;
+        e->next = NULL;
+        e->multi = NULL;
+        e->state = 0;
+        e = nx;
+    }
+    pthread_mutex_unlock(&m->mu);
+    pthread_cond_destroy(&m->cv);
+    pthread_mutex_destroy(&m->mu);
+    free(m);
+    return 0;
+}
+
+static int tl_curl_multi_add_handle(void *mp, void *ep) {
+    TlCurlMulti *m = (TlCurlMulti *)mp;
+    TlCurlEasy *e = (TlCurlEasy *)ep;
+    if (!m) return 1; /* CURLM_BAD_HANDLE */
+    if (!e) return 2; /* CURLM_BAD_EASY_HANDLE */
+    if (e->multi && e->multi != m) return 7; /* CURLM_ADDED_ALREADY */
+    pthread_mutex_lock(&m->mu);
+    for (TlCurlEasy *it = m->handles; it; it = it->next) {
+        if (it == e) {
+            pthread_mutex_unlock(&m->mu);
+            return 7;
+        }
+    }
+    e->multi = m;
+    e->state = 1;
+    e->next = m->handles;
+    m->handles = e;
+    m->wakeup = 1;
+    pthread_cond_broadcast(&m->cv);
+    pthread_mutex_unlock(&m->mu);
+    return 0;
+}
+
+static int tl_curl_multi_remove_handle(void *mp, void *ep) {
+    TlCurlMulti *m = (TlCurlMulti *)mp;
+    TlCurlEasy *e = (TlCurlEasy *)ep;
+    if (!m) return 1;
+    if (!e) return 2;
+    pthread_mutex_lock(&m->mu);
+    TlCurlEasy **pp = &m->handles;
+    while (*pp) {
+        if (*pp == e) {
+            *pp = e->next;
+            e->next = NULL;
+            e->multi = NULL;
+            e->state = 0;
+            break;
+        }
+        pp = &(*pp)->next;
+    }
+    pthread_mutex_unlock(&m->mu);
+    return 0;
+}
+
+static int tl_curl_multi_perform(void *mp, int *running_handles) {
+    if (running_handles) *running_handles = 0;
+    TlCurlMulti *m = (TlCurlMulti *)mp;
+    if (!m) return 1;
+    pthread_mutex_lock(&m->mu);
+    for (TlCurlEasy *e = m->handles; e; e = e->next)
+        if (e->state == 1) e->state = 2;
+    pthread_mutex_unlock(&m->mu);
+    return 0;
+}
+
+static int tl_curl_multi_socket_action(void *mp, int s, int ev_bitmask, int *running_handles) {
+    (void)s; (void)ev_bitmask;
+    return tl_curl_multi_perform(mp, running_handles);
+}
+
+static void *tl_curl_multi_info_read(void *mp, int *msgs_in_queue) {
+    if (msgs_in_queue) *msgs_in_queue = 0;
+    TlCurlMulti *m = (TlCurlMulti *)mp;
+    if (!m) return NULL;
+    pthread_mutex_lock(&m->mu);
+    TlCurlEasy *hit = NULL;
+    int left = 0;
+    for (TlCurlEasy *e = m->handles; e; e = e->next) {
+        if (e->state == 2) {
+            if (!hit) { hit = e; e->state = 3; }
+            else left++;
+        }
+    }
+    if (hit) {
+        m->msg.msg = 1; /* CURLMSG_DONE */
+        m->msg.easy_handle = hit;
+        m->msg.data.whatever = NULL;
+        m->msg.data.result = 7; /* CURLE_COULDNT_CONNECT */
+        if (hit->errbuf) snprintf(hit->errbuf, 256, "offline (iDream curl shim)");
+    }
+    pthread_mutex_unlock(&m->mu);
+    if (msgs_in_queue) *msgs_in_queue = left;
+    return hit ? &m->msg : NULL;
+}
+
+static int tl_curl_multi_wait_impl(void *mp, void *extra_fds, unsigned int extra_nfds,
+                                   int timeout_ms, int *numfds, int cap_ms) {
+    (void)extra_fds;
+    if (numfds) *numfds = 0;
+    TlCurlMulti *m = (TlCurlMulti *)mp;
+    if (!m) return 1;
+    int wait_ms = timeout_ms;
+    int limit = extra_nfds ? 50 : cap_ms;
+    if (wait_ms > limit) wait_ms = limit;
+    pthread_mutex_lock(&m->mu);
+    int ready = m->wakeup;
+    if (!ready) {
+        for (TlCurlEasy *e = m->handles; e; e = e->next) {
+            if (e->state == 1 || e->state == 2) { ready = 1; break; }
+        }
+    }
+    if (!ready && wait_ms > 0) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += wait_ms / 1000;
+        ts.tv_nsec += (long)(wait_ms % 1000) * 1000000L;
+        if (ts.tv_nsec >= 1000000000L) {
+            ts.tv_sec += 1;
+            ts.tv_nsec -= 1000000000L;
+        }
+        pthread_cond_timedwait(&m->cv, &m->mu, &ts);
+    }
+    m->wakeup = 0;
+    pthread_mutex_unlock(&m->mu);
+    return 0;
+}
+
+static int tl_curl_multi_poll(void *mp, void *extra_fds, unsigned int extra_nfds, int timeout_ms, int *numfds) {
+    return tl_curl_multi_wait_impl(mp, extra_fds, extra_nfds, timeout_ms, numfds, 5000);
+}
+
+static int tl_curl_multi_wait(void *mp, void *extra_fds, unsigned int extra_nfds, int timeout_ms, int *numfds) {
+    return tl_curl_multi_wait_impl(mp, extra_fds, extra_nfds, timeout_ms, numfds, 100);
+}
+
+static int tl_curl_multi_wakeup(void *mp) {
+    TlCurlMulti *m = (TlCurlMulti *)mp;
+    if (!m) return 1;
+    pthread_mutex_lock(&m->mu);
+    m->wakeup = 1;
+    pthread_cond_broadcast(&m->cv);
+    pthread_mutex_unlock(&m->mu);
+    return 0;
+}
+
+static int tl_curl_multi_timeout(void *mp, long *timeout) {
+    if (!timeout) return 0;
+    TlCurlMulti *m = (TlCurlMulti *)mp;
+    if (!m) { *timeout = -1; return 1; }
+    pthread_mutex_lock(&m->mu);
+    int immediate = 0;
+    for (TlCurlEasy *e = m->handles; e; e = e->next) {
+        if (e->state == 1 || e->state == 2) { immediate = 1; break; }
+    }
+    pthread_mutex_unlock(&m->mu);
+    *timeout = immediate ? 0 : 1000;
+    return 0;
+}
+
+static int tl_curl_multi_fdset(void *mp, void *r, void *w, void *x, int *max_fd) {
+    (void)mp; (void)r; (void)w; (void)x;
+    if (max_fd) *max_fd = -1;
+    return 0;
+}
+static int tl_curl_multi_setopt(void *mp, int opt, ...) { (void)mp; (void)opt; return 0; }
+static int tl_curl_multi_assign(void *mp, int sockfd, void *sockp) { (void)mp; (void)sockfd; (void)sockp; return 0; }
+static const char *tl_curl_multi_strerror(int code) { return code == 0 ? "No error" : "Multi error"; }
+
+static void *tl_curl_easy_init(void) { return calloc(1, sizeof(TlCurlEasy)); }
+static void *tl_curl_easy_duphandle(void *ep) { (void)ep; return tl_curl_easy_init(); }
+static void tl_curl_easy_reset(void *ep) {
+    TlCurlEasy *e = (TlCurlEasy *)ep;
+    if (!e) return;
+    e->errbuf = NULL;
+    e->priv = NULL;
+}
+static void tl_curl_easy_cleanup(void *ep) {
+    TlCurlEasy *e = (TlCurlEasy *)ep;
+    if (!e) return;
+    if (e->multi) tl_curl_multi_remove_handle(e->multi, e);
+    free(e);
+}
+static int tl_curl_easy_setopt(void *ep, int opt, ...) {
+    TlCurlEasy *e = (TlCurlEasy *)ep;
+    if (!e) return 43; /* CURLE_BAD_FUNCTION_ARGUMENT */
+    va_list ap;
+    va_start(ap, opt);
+    if (opt == 10010) e->errbuf = va_arg(ap, char *);      /* CURLOPT_ERRORBUFFER */
+    else if (opt == 10103) e->priv = va_arg(ap, void *);   /* CURLOPT_PRIVATE */
+    va_end(ap);
+    return 0;
+}
+static int tl_curl_easy_getinfo(void *ep, int info, ...) {
+    TlCurlEasy *e = (TlCurlEasy *)ep;
+    va_list ap;
+    va_start(ap, info);
+    void *out = va_arg(ap, void *);
+    va_end(ap);
+    if (!out) return 43;
+    if (info == 0x100015) { *(void **)out = e ? e->priv : NULL; return 0; } /* CURLINFO_PRIVATE */
+    uint32_t kind = (uint32_t)info & 0xf00000u;
+    if (kind == 0x100000u) *(const char **)out = NULL;
+    else if (kind == 0x200000u) *(long *)out = 0;
+    else if (kind == 0x300000u) *(double *)out = 0.0;
+    else if (kind == 0x400000u) *(void **)out = NULL;
+    else if (kind == 0x500000u) *(int *)out = -1;
+    else if (kind == 0x600000u) *(int64_t *)out = 0;
+    return 0;
+}
+static int tl_curl_easy_perform(void *ep) {
+    TlCurlEasy *e = (TlCurlEasy *)ep;
+    if (e && e->errbuf) snprintf(e->errbuf, 256, "offline (iDream curl shim)");
+    return 7; /* CURLE_COULDNT_CONNECT */
+}
+static int tl_curl_easy_pause(void *ep, int bitmask) { (void)ep; (void)bitmask; return 0; }
+static const char *tl_curl_easy_strerror(int code) {
+    if (code == 0) return "No error";
+    if (code == 7) return "Couldn't connect to server";
+    return "Error";
+}
+
+static TlCurlSlist *tl_curl_slist_append(TlCurlSlist *list, const char *str) {
+    TlCurlSlist *n = calloc(1, sizeof *n);
+    if (!n) return NULL;
+    n->data = str ? strdup(str) : NULL;
+    if (!list) return n;
+    TlCurlSlist *p = list;
+    while (p->next) p = p->next;
+    p->next = n;
+    return list;
+}
+static void tl_curl_slist_free_all(TlCurlSlist *list) {
+    while (list) {
+        TlCurlSlist *nx = list->next;
+        free(list->data);
+        free(list);
+        list = nx;
+    }
+}
+
+static void *tl_curl_share_init(void) { return calloc(1, 8); }
+static int tl_curl_share_cleanup(void *sp) { free(sp); return 0; }
+static int tl_curl_share_setopt(void *sp, int opt, ...) { (void)sp; (void)opt; return 0; }
+static const char *tl_curl_share_strerror(int code) { return code == 0 ? "No error" : "Share error"; }
+
+static void *curl_override(const char *sym) {
+    static int logged;
+    static const struct { const char *name; void *fn; } map[] = {
+        {"_curl_global_init", (void *)tl_curl_global_init},
+        {"_curl_global_init_mem", (void *)tl_curl_global_init_mem},
+        {"_curl_global_cleanup", (void *)tl_curl_global_cleanup},
+        {"_curl_free", (void *)tl_curl_free},
+        {"_curl_version", (void *)tl_curl_version},
+        {"_curl_multi_init", (void *)tl_curl_multi_init},
+        {"_curl_multi_cleanup", (void *)tl_curl_multi_cleanup},
+        {"_curl_multi_add_handle", (void *)tl_curl_multi_add_handle},
+        {"_curl_multi_remove_handle", (void *)tl_curl_multi_remove_handle},
+        {"_curl_multi_perform", (void *)tl_curl_multi_perform},
+        {"_curl_multi_socket_action", (void *)tl_curl_multi_socket_action},
+        {"_curl_multi_info_read", (void *)tl_curl_multi_info_read},
+        {"_curl_multi_poll", (void *)tl_curl_multi_poll},
+        {"_curl_multi_wait", (void *)tl_curl_multi_wait},
+        {"_curl_multi_wakeup", (void *)tl_curl_multi_wakeup},
+        {"_curl_multi_timeout", (void *)tl_curl_multi_timeout},
+        {"_curl_multi_fdset", (void *)tl_curl_multi_fdset},
+        {"_curl_multi_setopt", (void *)tl_curl_multi_setopt},
+        {"_curl_multi_assign", (void *)tl_curl_multi_assign},
+        {"_curl_multi_strerror", (void *)tl_curl_multi_strerror},
+        {"_curl_easy_init", (void *)tl_curl_easy_init},
+        {"_curl_easy_duphandle", (void *)tl_curl_easy_duphandle},
+        {"_curl_easy_reset", (void *)tl_curl_easy_reset},
+        {"_curl_easy_cleanup", (void *)tl_curl_easy_cleanup},
+        {"_curl_easy_setopt", (void *)tl_curl_easy_setopt},
+        {"_curl_easy_getinfo", (void *)tl_curl_easy_getinfo},
+        {"_curl_easy_perform", (void *)tl_curl_easy_perform},
+        {"_curl_easy_pause", (void *)tl_curl_easy_pause},
+        {"_curl_easy_strerror", (void *)tl_curl_easy_strerror},
+        {"_curl_slist_append", (void *)tl_curl_slist_append},
+        {"_curl_slist_free_all", (void *)tl_curl_slist_free_all},
+        {"_curl_share_init", (void *)tl_curl_share_init},
+        {"_curl_share_cleanup", (void *)tl_curl_share_cleanup},
+        {"_curl_share_setopt", (void *)tl_curl_share_setopt},
+        {"_curl_share_strerror", (void *)tl_curl_share_strerror},
+    };
+    for (size_t i = 0; i < sizeof map / sizeof *map; i++) {
+        if (!strcmp(sym, map[i].name)) {
+            if (!logged) {
+                logged = 1;
+                tl_log("curl shim: intercepting libcurl symbols (offline stub)");
+            }
+            return map[i].fn;
+        }
+    }
+    return NULL;
+}
+
 static void *cf_override(const char *sym);
 
 static uint64_t host_symbol(void *handle, const char *install_name, const char *sym, int *found) {
     *found = 0;
     if (install_name && strstr(install_name, "/CoreFoundation.framework/")) {
         void *s = cf_override(sym);
+        if (s) { *found = 1; return (uint64_t)s; }
+    }
+    if (sym && (!install_name || strstr(install_name, "libcurl")) && !strncmp(sym, "_curl_", 6)) {
+        void *s = curl_override(sym);
         if (s) { *found = 1; return (uint64_t)s; }
     }
     if (!install_name || strstr(install_name, "libSystem") || !strncmp(install_name, "/usr/lib/system/", 16) ||

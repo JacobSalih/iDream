@@ -4,48 +4,53 @@
 
 <h1 align="center">iDream</h1>
 
-<p align="center">Run full ARM64 macOS emulation and standalone 3D macOS apps/games on iPad &amp; iPhone with direct Metal GPU translation, system library bridging, and lightweight background service shims</p>
-<p align="center">Native Apple Silicon graphics performance and desktop macOS compatibility on iOS &amp; iPadOS — with working iCloud/App Store/Steam and portable USB-C external SSD plug-and-play.</p>
+<p align="center">Full ARM64 macOS emulation and native 3D macOS apps &amp; games on iPad &amp; iPhone — with direct Metal GPU translation, working Apple services, Xcode self-hosting, and portable USB-C SSD plug-and-play.</p>
+<p align="center">Built to turn Apple Silicon iPads and iPhones into a real, standalone desktop environment — no Mac required.</p>
 
 <p align="center">
-  <a href="#what-is-idream--how-does-it-differ-from-henge">iDream vs. Henge</a>
+  <a href="#vision-and-goal">Vision &amp; Goal</a>
   ·
-  <a href="#installation--download">Download / Install</a>
+  <a href="#installation--download">Download / Source</a>
+  ·
+  <a href="https://discord.gg/7GrFxYxgr">Discord</a>
+  ·
+  <a href="#screenshots">Screenshots</a>
   ·
   <a href="#portable-macos-on-external-usb-c-ssd">External SSD Guide</a>
   ·
-  <a href="#upgrading-over-legacy-henge--esign-signing-guide">Upgrade &amp; ESign Signing</a>
+  <a href="#upgrading--esign-signing-guide">Upgrade &amp; ESign</a>
   ·
   <a href="#support--donations">Donate</a>
-  ·
-  <a href="https://github.com/jacobsalih/idream/releases">Releases</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/jacobsalih/idream/releases"><img src="https://img.shields.io/github/downloads/jacobsalih/idream/total?style=flat-square&color=2E6BFF&labelColor=111111" alt="Downloads"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/jacobsalih/idream?style=flat-square&color=2E6BFF&labelColor=111111" alt="GPL-3.0-or-later"></a>
+  <a href="https://github.com/JacobSalih/iDream/releases"><img src="https://img.shields.io/github/downloads/JacobSalih/iDream/total?style=flat-square&color=2E6BFF&labelColor=111111" alt="Downloads"></a>
+  <a href="https://discord.gg/7GrFxYxgr"><img src="https://img.shields.io/badge/Discord-Join_Server-2E6BFF?style=flat-square&labelColor=111111&logo=discord&logoColor=white" alt="Discord"></a>
+  <a href="https://raw.githubusercontent.com/JacobSalih/iDream/main/source.json"><img src="https://img.shields.io/badge/AltStore%20%7C%20SideStore%20%7C%20LiveContainer-Source-2E6BFF?style=flat-square&labelColor=111111" alt="Sideloading Source"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/JacobSalih/iDream?style=flat-square&color=2E6BFF&labelColor=111111" alt="GPL-3.0-or-later"></a>
+</p>
+
+<p align="center">
+  <strong>AltStore / SideStore / LiveContainer Source:</strong><br>
+  <code>https://raw.githubusercontent.com/JacobSalih/iDream/main/source.json</code>
 </p>
 
 ---
 
-## What Is iDream & How Does It Differ from Henge?
+## Vision and Goal
 
-**iDream** is an open-source **ARM64 macOS emulator** and userland translation environment for iOS and iPadOS, built on top of [**Henge**](https://github.com/Leviidev/Henge). Its goal is to push modern Apple Silicon to its full potential and turn the dream of running fast, full-fledged desktop macOS and 3D Mac software on an iPhone or iPad into reality.
+**iDream** is an open-source **ARM64 macOS emulator and native Mac app runner** for iOS and iPadOS, built with one clear goal: **unlocking the full potential of modern Apple Silicon so an iPad or iPhone can function as a real, standalone Mac workstation and gaming machine.**
 
-iDream supports **two execution modes**:
+Mobile hardware already packs desktop-class silicon, unified memory, and Metal GPUs — yet it remains boxed in by software limits. iDream exists to break through that barrier without requiring a Mac on your desk, paid cloud VMs, or complicated multi-app setups:
+
+- **One self-contained workflow:** Install macOS straight from Apple's servers, sign into your **Apple ID**, sync **iCloud Drive**, install apps from the **Mac App Store** and **Steam**, code and compile IPAs (including `iDream.ipa` itself) inside **Xcode**, and move your entire Mac between devices on an external USB-C SSD.
+- **Reliability and real daily usability:** Unlocked hardware ceilings, automatic memory-entitlement provisioning, built-in computer-free JIT, visible VM storage in the Files app, and clean diagnostics instead of brittle workarounds.
+- **Native performance where it counts:** Pushing past the ceiling of full VM emulation by running compatible ARM64 macOS apps and 3D games directly through userland ABI translation and **direct Metal GPU acceleration**.
+
+### Two Execution Modes
 
 1. **Full Desktop macOS Emulation**: Computer-free macOS installation directly from Apple's CDN via high-speed JIT CPU emulation / dynamic binary translation, featuring realistic Mac hardware identity spoofing (**iCloud, Family Sharing, Mac App Store, iMessage/FaceTime, and Steam**), full **Xcode** support (compiling apps and running device simulators), up to **16 GB RAM** and **8 CPU cores**, **dynamic virtual SSD expansion**, **portable external USB-C SSD plug-and-play**, **camera/microphone passthrough**, **mDNS local network discovery**, and **Sill multi-touch trackpad and gesture controls**.
-2. **Standalone Mac App Mode (Experimental)**: Tap the **`+`** button on the iDream home screen to launch supported `.app` bundles and `.dmg` installers directly on top of macOS system daemons, userland ABI/syscall translation, and direct **Metal GPU bridging** without booting the full macOS desktop—drastically lowering device overhead and boosting FPS for demanding apps and 3D games.
-
-### Henge vs. iDream
-
-| Aspect | Henge (Upstream Core) | iDream (Performance & Feature Fork) |
-| :--- | :--- | :--- |
-| **Role & Focus** | Clean, rock-solid upstream core—ideal for universal everyday use, lightweight stock setups, and testing across a wide variety of devices and all supported macOS versions (including macOS 27.2). | Built on top of Henge as a high-performance playground with unlocked hardware limits, Apple ecosystem fixes, and experimental standalone `.app`/`.dmg` execution—shining on flagship Apple Silicon while still running smoothly on tighter configs (e.g., 6 CPU cores / 6 GB RAM). |
-| **RAM, CPU & JIT Limits** | Conservative default resource limits. | Unlocked up to **16 GB RAM**, **8 CPU cores**, **1.5 GB+ JIT cache**, and **CPU core thread reprioritization**. |
-| **Memory Entitlements & JIT** | Requires external setup (`GetMoreRam` / `StikDebug`). | Built-in **GetMoreRam / iRAM+** auto-provisioning on launch, built-in computer-free **StikJIT**, and **fixed StikDebug JIT interception inside LiveContainer**. |
-| **Apple Ecosystem & Stores** | Basic emulated hardware identity. | Automatic or custom **Serial / MLB / Product Name / ECID / MAC** spoofing for working **iCloud (Family Sharing)**, **Mac App Store**, **iMessage/FaceTime**, and **Steam**. |
-| **I/O, Network & Maintenance** | Standard virtual display and NAT. | **Camera (1080p/720p/480p) & mic passthrough**, **display resolution picker**, **mDNS/Bonjour local network bridge**, **Magic Keyboard & floating keyboard fixes**, and **one-tap UI maintenance commands**. |
+2. **Standalone Mac App Mode (Experimental)**: Launch supported `.app` bundles and `.dmg` installers directly on top of macOS system daemons, userland ABI/syscall translation, and direct **Metal GPU bridging** without booting the full macOS desktop — drastically lowering device overhead and boosting FPS for demanding apps and 3D games.
 
 ---
 
@@ -99,7 +104,7 @@ iDream supports **two execution modes**:
 - **Per-Machine RAM & CPU Core Adjustment When Powered Off**:
   - Inside any Mac's **Settings** page (including portable Macs stored on an external SSD), whenever the machine is powered off you can adjust **RAM capacity** (from 4 GB up to 16 GB / `Allocate All Physical RAM`) and **dedicated CPU core count (up to 8 cores)**. Changes save immediately, clear stale Instant Resume snapshots, and apply cleanly on the next boot.
 - **Full Xcode Support (App Compilation & Device Simulators)**:
-  - With high-memory configurations (such as **12 GB RAM** allocated), iDream can launch **Xcode**, compile applications directly on-device, and even run device simulators inside the emulated macOS environment.
+  - With high-memory configurations (such as **12 GB RAM** allocated), iDream can launch **Xcode**, compile applications directly on-device (including building `iDream.ipa` itself), and run device simulators inside the emulated macOS environment.
 
 ### Camera, Microphone, Resolution Selector, mDNS Networking & Maintenance Tools
 
@@ -150,7 +155,7 @@ To keep personal files on your external SSD completely safe, iDream provides two
    - Releases iPadOS `Security-Scoped Bookmark` sandbox permissions and clears mount records.
    - **Never deletes** macOS disk images or any personal files on the drive—replug into the same or another iPad at any time to resume.
    - If multiple Macs are mounted from the same drive, ejecting the last active machine automatically releases the sandbox lock for the entire SSD.
-2. **Erase iDream / Henge Data on SSD (Strict Whitelist)**
+2. **Erase iDream Data on SSD (Strict Whitelist)**
    - Calculates total space to be freed along with the exact count of machines and `HengeInstall/` temp folders before asking for confirmation.
    - Deletes **only** known machine files (`disk.img`, `disk.img.hvsparse`, `AVPBooter.vmapple2.bin`, `auxiliary.bin`, `machine.json`, `installed`, `.installing`, `preview.jpg`, `resume.hsnap`, `resume.hsnap.part`, `restore/`) and `HengeInstall/`.
    - **Never touches the volume root or any unrelated folders/personal files on the SSD**.
@@ -166,14 +171,28 @@ To keep personal files on your external SSD completely safe, iDream provides two
   - **Floating Resizable Keyboard**: Opens without shrinking or reflowing the macOS display; drag the top handle to reposition (double-tap to reset), drag the bottom-right corner handle or tap `A-` / `A+` (or pinch) to resize, and collapse anytime, complete with full SF Symbols modifier keys, inverted-T arrow keys, and improved layout responsiveness.
 - **120 Hz & Performance Engine Tuning**: Configure display refresh rate (**30 Hz / 60 Hz / 120 Hz**), JIT code cache size (up to **1.5 GB+**), **Boost Virtual CPU Scheduling Priority** (CPU core thread reprioritization), **Faster Virtual Disk Writes**, **Faster Idle Wakeup**, **Superblocks Translation Optimization**, **Compact JIT Metadata**, and trimmed background logging overhead directly in **Settings**.
 - **Standalone Mac App Mode (Experimental)**: Import `.dmg` or `.app` bundles from the Files app via the home screen **`+`** button to run supported macOS command-line tools and windowed applications directly via iDream's userland translation layer without booting a full desktop environment.
-- **Clipboard & Shared Folder**: Run the auto-typed setup command (`curl -s http://10.0.2.4/.henge/install | sh`) in macOS Terminal and press Return to link **Files › iDream / Henge › Shared** to the `Henge` folder in your Mac home directory. Text copied in macOS syncs to the iPad clipboard automatically, and tapping the third button (Paste) in the top capsule toolbar types iPad clipboard text directly at the Mac cursor.
+- **Clipboard & Shared Folder**: Run the auto-typed setup command (`curl -s http://10.0.2.4/.henge/install | sh`) in macOS Terminal and press Return to link **Files › iDream › Shared** to the `Henge` folder in your Mac home directory. Text copied in macOS syncs to the iPad clipboard automatically, and tapping the third button (Paste) in the top capsule toolbar types iPad clipboard text directly at the Mac cursor.
 - **External Display Support**: Connecting a USB-C / HDMI monitor automatically switches to dual-screen mode—rendering macOS on the external display while keeping trackpad and keyboard controls on the iPad.
 
 ---
 
 ## Installation & Download
 
-Download the latest `.ipa` from the [**Releases page**](https://github.com/jacobsalih/idream/releases/latest) (or trigger a build in the **Actions** tab).
+### Option 1 — Sideloading Source (AltStore / SideStore / LiveContainer)
+
+Add the official iDream source URL to stay updated automatically:
+
+```text
+[https://raw.githubusercontent.com/JacobSalih/iDream/main/source.json](https://raw.githubusercontent.com/JacobSalih/iDream/main/source.json)
+```
+
+### Option 2 — Direct `.ipa` Download
+
+Download the latest `.ipa` from the [**Releases page**](https://github.com/JacobSalih/iDream/releases) (or trigger a build in the **Actions** tab).
+
+### Community & Support Chat
+
+Join the official [**iDream Discord Server**](https://discord.gg/7GrFxYxgr) for test builds, setup help, logs troubleshooting, and development updates.
 
 ### System Requirements
 
@@ -184,14 +203,14 @@ Download the latest `.ipa` from the [**Releases page**](https://github.com/jacob
 
 ---
 
-## Upgrading Over Legacy Henge & ESign Signing Guide
+## Upgrading & ESign Signing Guide
 
-To allow existing Henge / iPac users to **upgrade seamlessly without losing installed macOS environments**, iDream preserves the compatible Bundle ID (`com.henge.app`), `UserDefaults` keys, and `machines.json` schema (all new fields are optional and backward-compatible).
+To allow existing users migrating from upstream Henge / iPac builds to **upgrade seamlessly without losing installed macOS environments**, iDream preserves the compatible Bundle ID (`com.henge.app`), `UserDefaults` keys, and `machines.json` schema (all new fields are optional and backward-compatible).
 
 ### 1. Can I install directly over an existing version without losing my Mac data?
 
 - **Yes, as long as both conditions below are met:**
-  1. **Do NOT uninstall the old app first**: Deleting an iOS app wipes its sandbox (`Application Support/Machines` and `Documents/`), including all local machines (machines stored on an external SSD are unaffected).
+  1. **Do NOT uninstall the old app first**: Deleting an iOS app wipes its sandbox (`Documents/Machines`, or legacy `Application Support/Machines` on older builds), including all local machines (machines stored on an external SSD are unaffected).
   2. **Sign with the same signing method / developer certificate (same Team ID + `com.henge.app`)**.
 - If you previously signed with AltStore, SideStore, or your personal Apple ID, overwrite-install using the same Apple ID and tool—all machines, settings, and caches remain intact.
 
@@ -225,7 +244,7 @@ To allow existing Henge / iPac users to **upgrade seamlessly without losing inst
 1. Boot your emulated Mac, open **Terminal**, and ensure the macOS input source is set to **English (ABC)**.
 2. Open iDream's top capsule toolbar **Info (i) › Clipboard & Folder Sharing › Auto-Type Setup Command**, switch back to macOS Terminal, press **Return**, and allow Local Network access if prompted.
 3. Once configured:
-   - iPad's **Files › iDream (or Henge) › Shared** maps directly to `~/Henge` inside macOS.
+   - iPad's **Files › iDream › Shared** maps directly to `~/Henge` inside macOS.
    - Plain text copied inside macOS syncs automatically to the iPad clipboard; text copied on iPad can be pasted directly at the Mac cursor using the third button (**Paste**) in the top capsule bar.
 
 ---
@@ -254,6 +273,25 @@ HENGE_IPA_OUT=./iDream.ipa ios/scripts/package_ipa.sh
 
 ---
 
+## Origins & Comparison
+
+iDream builds upon [**Henge**](https://github.com/Leviidev/Henge), a great project for advancing macOS emulation on iOS and a solid foundation for building your own vision. It is the starting base that many setups grow from, so the right option depends on what you are looking for in macOS emulation:
+
+| Aspect | Upstream Henge | iDream |
+| :--- | :--- | :--- |
+| **Scope & Philosophy** | A strong open-source foundation and reference base for exploring macOS emulation and building your own vision. | An actively maintained daily-driver build aimed at real work and gaming on iPad & iPhone: Apple ecosystem, Xcode self-hosting, portable SSDs, and native Metal 3D execution. |
+| **Hardware Limits & Performance** | Conservative default resource caps suited for baseline setups. | Unlocked up to **16 GB RAM**, **8 CPU cores**, **1.5 GB+ JIT code cache**, **CPU core thread reprioritization**, and **no-footprint kernel allocation**. |
+| **Memory Unlock & JIT Workflow** | Includes built-in JIT; high-memory entitlements require external manual setup (**GetMoreRam**). | Includes built-in JIT, **automatic memory-entitlement provisioning** on launch (**GetMoreRam / iRAM+**), and **fixed StikDebug JIT interception inside LiveContainer**. |
+| **Input, Stability & Maintenance** | Still carries some mouse/trackpad, keyboard, and IPSW handling quirks alongside less frequent updates. | Fixes **mouse/trackpad & Magic Keyboard input issues**, **floating keyboard responsiveness**, **IPSW download/validation loops**, and ships ongoing stability and diagnostic fixes. |
+| **Apple Services & Store Ecosystem** | Standard emulated hardware identity for basic setups. | Full **Serial / MLB / Product Name / ECID / MAC** spoofing for working **iCloud (Family Sharing)**, **Mac App Store**, **iMessage/FaceTime**, and **Steam**. |
+| **File Access & Portability** | Hidden sandbox storage and standard local VM management. | Visible `Documents/Machines` in the Files app with automatic migration, clear LiveContainer/JIT diagnostics, two-way image portability, and **external USB-C SSD plug-and-play**. |
+| **I/O, Peripherals & Maintenance** | Standard virtual display and basic NAT networking. | **Camera (1080p/720p/480p) & mic passthrough**, **display resolution picker**, **mDNS/Bonjour local network bridge**, **external SSD auto-adaptation**, and **one-tap UI maintenance commands**. |
+| **Standalone Mac Apps & Metal 3D** | Focused on the core VM workflow. | Actively expanding **standalone `.app` / `.dmg` execution** via userland ABI/syscall translation and **direct Metal GPU bridging** without booting the full desktop. |
+
+Both projects have their place depending on what you want: Henge is a great starting point and base for developing the idea of macOS emulation on iOS, while iDream focuses on active updates, fixing day-to-day bugs, unlocked hardware, and a complete desktop-and-gaming workflow out of the box.
+
+---
+
 ## Support & Donations
 
 If **iDream** helps you run desktop macOS or Mac games on your iPad or iPhone and you want to support ongoing development, device testing, and standalone Metal translation research, crypto contributions are greatly appreciated:
@@ -270,7 +308,7 @@ If **iDream** helps you run desktop macOS or Mac games on your iPad or iPhone an
 
 ## License & Copyright
 
-Released under the **GNU General Public License v3.0 or later ([GPL-3.0-or-later](LICENSE))**, derived from [`Leviidev/Henge`](https://github.com/Leviidev/Henge), [`BlkDev9/Henge`](https://github.com/BlkDev9/Henge), and [`iancheng64-cmd/ipac`](https://github.com/iancheng64-cmd/ipac). Because compiled binaries link `usbmuxd` and GPL components from `Husk`, distributed builds are also governed by the GPL; see [docs/licensing.md](docs/licensing.md) for details. Built-in high-memory entitlement provisioning references [`hugeBlack/GetMoreRam`](https://github.com/hugeBlack/GetMoreRam) and [`NexSideloading/iRAM-Plus`](https://github.com/NexSideloading/iRAM-Plus), utilizing the [`stossy11/StosSign`](https://github.com/stossy11/StosSign) SwiftPM package.
+Released under the **GNU General Public License v3.0 or later ([GPL-3.0-or-later](LICENSE))**, derived from [`Leviidev/Henge`](https://github.com/Leviidev/Henge), [`BlkDev9/Henge`](https://github.com/BlkDev9/Henge), and [`iancheng64-cmd/ipac`](https://github.com/iancheng64-cmd/ipac). Because compiled binaries link `usbmuxd` and GPL components from `Husk`, distributed builds are also governed by the GPL; see [docs/licensing.md](docs/licensing.md) for details. Built-in high-memory entitlement provisioning references [`hugeBlack/GetMoreRam`](https://github.com/hugeBlack/GetMoreRam) and [`NexSideloading/iRAM-Plus`](https://github.com/NexSideloading/iRAM-Plus), utilizing the [`stossy11/StosSign`](https://github.com/stossy11/StosSign) SwiftPM package. Also references [`Thijs2004/CyPort`](https://github.com/Thijs2004/CyPort) (MIT License).
 
 **Apple Copyright Notice**: Neither this repository nor any compiled `.ipa` releases contain any Apple macOS operating system images or boot firmware (`AVPBooter.vmapple2.bin`); all required system files are downloaded directly from Apple's official CDN by the user's device during installation.
 

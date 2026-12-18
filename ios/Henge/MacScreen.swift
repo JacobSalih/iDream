@@ -649,7 +649,7 @@ enum MacKeys {
     }
 }
 
-private final class MacScreenHostVC: UIViewController {
+final class MacScreenHostVC: UIViewController {
     let screenView = MacScreenUIView()
     override func loadView() {
         view = screenView

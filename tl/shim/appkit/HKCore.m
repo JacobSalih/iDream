@@ -1655,15 +1655,34 @@ static void post_on_queue(NSEvent *e) {
 }
 
 double hk_mouse_dx_acc, hk_mouse_dy_acc;
+static BOOL g_mouse_have_prev;
+
+void hk_mouse_warped(CGPoint appkit_pt) {
+    g_mouse = appkit_pt;
+    g_mouse_have_prev = NO;
+}
+
+void hk_post_mouse_delta(NSWindow *window, CGFloat dx, CGFloat dy, NSEventModifierFlags flags) {
+    @autoreleasepool {
+        hk_mouse_dx_acc += dx;
+        hk_mouse_dy_acc += dy;
+        NSEventType type = (g_buttons & 1) ? NSEventTypeLeftMouseDragged :
+                           (g_buttons & 2) ? NSEventTypeRightMouseDragged : NSEventTypeMouseMoved;
+        NSInteger button = (type == NSEventTypeRightMouseDragged) ? 1 : 0;
+        NSPoint loc = [window convertPointFromScreen:g_mouse];
+        NSEvent *e = [NSEvent hk_eventWithType:type window:window location:loc modifiers:flags clickCount:0 button:button];
+        [e hk_withDeltaX:dx deltaY:dy precise:YES phase:0];
+        post_on_queue(e);
+    }
+}
 
 void hk_post_mouse(NSWindow *window, NSEventType type, CGPoint location, NSEventModifierFlags flags, NSInteger clicks) {
     @autoreleasepool {
         NSInteger button = (type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp || type == NSEventTypeRightMouseDragged) ? 1 : 0;
         CGPoint screenPt = [window convertPointToScreen:location];
-        static BOOL have_prev;
-        CGFloat dx = have_prev ? screenPt.x - g_mouse.x : 0;
-        CGFloat dy = have_prev ? g_mouse.y - screenPt.y : 0; /* AppKit y runs up; CG/NSEvent deltaY runs down */
-        have_prev = YES;
+        CGFloat dx = g_mouse_have_prev ? screenPt.x - g_mouse.x : 0;
+        CGFloat dy = g_mouse_have_prev ? g_mouse.y - screenPt.y : 0; /* AppKit y runs up; CG/NSEvent deltaY runs down */
+        g_mouse_have_prev = YES;
         g_mouse = screenPt;
         hk_mouse_dx_acc += dx;
         hk_mouse_dy_acc += dy;

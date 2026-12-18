@@ -383,6 +383,20 @@ void henge_tl_app_key(int down, unsigned short keycode, const char *chars, unsig
     hk_post_key(w, down ? NSEventTypeKeyDown : NSEventTypeKeyUp, keycode, c, c, flags);
 }
 
+extern int hk_cursor_is_hidden(void);
+extern int hk_mouse_is_locked(void);
+extern void hk_set_cursor_callback(void (*cb)(void));
+extern void hk_post_mouse_delta(NSWindow *window, CGFloat dx, CGFloat dy, NSEventModifierFlags flags);
+
+int henge_tl_app_cursor_hidden(void) { return hk_cursor_is_hidden(); }
+int henge_tl_app_mouse_locked(void) { return hk_mouse_is_locked(); }
+void henge_tl_app_on_cursor_change(void (*callback)(void)) { hk_set_cursor_callback(callback); }
+void henge_tl_app_mouse_delta(double dx, double dy, unsigned long flags) {
+    NSWindow *w = NSApp.keyWindow ?: shown().lastObject;
+    if (!w) return;
+    hk_post_mouse_delta(w, dx, dy, flags);
+}
+
 /* ---- the menu bar's menus, for MacScreenView's menu button ---- */
 
 static NSArray *menu_items(NSMenu *menu, NSArray<NSNumber *> *path, int depth) {

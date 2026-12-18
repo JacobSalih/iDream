@@ -396,31 +396,79 @@ HK_FN(HKCGError, CGGetActiveDisplayList, (uint32_t max, uint32_t *displays, uint
 HK_FN(HKCGError, CGGetOnlineDisplayList, (uint32_t max, uint32_t *displays, uint32_t *count)) { return one_display(max, displays, count); }
 HK_FN(CGColorSpaceRef, CGDisplayCopyColorSpace, (uint32_t display)) { return CGColorSpaceCreateWithName(kCGColorSpaceSRGB); }
 /* A display mode is a dictionary here; its getters answer for the one display whatever mode they are given. */
-HK_FN(CFTypeRef, CGDisplayCopyDisplayMode, (uint32_t display)) {
-    CGSize s = screen_points();
-    return CFBridgingRetain(@{@"Width" : @(s.width), @"Height" : @(s.height), @"RefreshRate" : @60});
+static NSDictionary *hk_mode_dict(size_t w, size_t h, size_t pw, size_t ph, int32_t mid) {
+    return @{@"Width" : @(w), @"Height" : @(h), @"PixelWidth" : @(pw), @"PixelHeight" : @(ph),
+             @"RefreshRate" : @60, @"ID" : @(mid)};
 }
-HK_FN(size_t, CGDisplayModeGetWidth, (CFTypeRef mode)) { return (size_t)screen_points().width; }
-HK_FN(size_t, CGDisplayModeGetHeight, (CFTypeRef mode)) { return (size_t)screen_points().height; }
-HK_FN(double, CGDisplayModeGetRefreshRate, (CFTypeRef mode)) { return 60; }
+static NSDictionary *hk_mode_as_dict(CFTypeRef mode) {
+    id obj = mode ? (__bridge id)mode : nil;
+    return [obj isKindOfClass:[NSDictionary class]] ? (NSDictionary *)obj : nil;
+}
+HK_FN(CFTypeRef, CGDisplayCopyDisplayMode, (uint32_t display)) {
+    (void)display;
+    CGSize s = screen_points();
+    CGFloat sc = hk_display_scale();
+    return CFBridgingRetain(hk_mode_dict((size_t)s.width, (size_t)s.height, (size_t)(s.width * sc), (size_t)(s.height * sc), 1));
+}
+HK_FN(size_t, CGDisplayModeGetWidth, (CFTypeRef mode)) {
+    NSDictionary *d = hk_mode_as_dict(mode);
+    return d ? [d[@"Width"] unsignedLongValue] : (size_t)screen_points().width;
+}
+HK_FN(size_t, CGDisplayModeGetHeight, (CFTypeRef mode)) {
+    NSDictionary *d = hk_mode_as_dict(mode);
+    return d ? [d[@"Height"] unsignedLongValue] : (size_t)screen_points().height;
+}
+HK_FN(double, CGDisplayModeGetRefreshRate, (CFTypeRef mode)) {
+    NSDictionary *d = hk_mode_as_dict(mode);
+    return d ? [d[@"RefreshRate"] doubleValue] : 60;
+}
 HK_FN(void, CGDisplayModeRelease, (CFTypeRef mode)) {
     if (mode) CFRelease(mode);
 }
 HK_FN(CFTypeRef, CGDisplayModeRetain, (CFTypeRef mode)) { return mode ? CFRetain(mode) : NULL; }
-HK_FN(size_t, CGDisplayModeGetPixelWidth, (CFTypeRef mode)) { return (size_t)(screen_points().width * hk_display_scale()); }
-HK_FN(size_t, CGDisplayModeGetPixelHeight, (CFTypeRef mode)) { return (size_t)(screen_points().height * hk_display_scale()); }
-HK_FN(int32_t, CGDisplayModeGetIODisplayModeID, (CFTypeRef mode)) { return 1; }
+HK_FN(size_t, CGDisplayModeGetPixelWidth, (CFTypeRef mode)) {
+    NSDictionary *d = hk_mode_as_dict(mode);
+    return d ? [d[@"PixelWidth"] unsignedLongValue] : (size_t)(screen_points().width * hk_display_scale());
+}
+HK_FN(size_t, CGDisplayModeGetPixelHeight, (CFTypeRef mode)) {
+    NSDictionary *d = hk_mode_as_dict(mode);
+    return d ? [d[@"PixelHeight"] unsignedLongValue] : (size_t)(screen_points().height * hk_display_scale());
+}
+HK_FN(int32_t, CGDisplayModeGetIODisplayModeID, (CFTypeRef mode)) {
+    NSDictionary *d = hk_mode_as_dict(mode);
+    return d ? [d[@"ID"] intValue] : 1;
+}
 HK_FN(uint32_t, CGDisplayModeGetIOFlags, (CFTypeRef mode)) { return 0x7; /* valid, safe, default */ }
 HK_FN(bool, CGDisplayModeIsUsableForDesktopGUI, (CFTypeRef mode)) { return true; }
 HK_FN(CFStringRef, CGDisplayModeCopyPixelEncoding, (CFTypeRef mode)) { return CFSTR("--------RRRRRRRRGGGGGGGGBBBBBBBB"); }
-/* Every mode the display has: its one. */
 HK_FN(CFArrayRef, CGDisplayCopyAllDisplayModes, (uint32_t display, CFDictionaryRef options)) {
+    (void)options;
     if (display != kMainDisplay) return NULL;
-    CFTypeRef mode = hk_CGDisplayCopyDisplayMode(display);
-    CFArrayRef modes = CFArrayCreate(NULL, &mode, 1, &kCFTypeArrayCallBacks);
-    CFRelease(mode);
-    return modes;
+    CGSize s = screen_points();
+    size_t nw = (size_t)s.width, nh = (size_t)s.height;
+    static const size_t presets[][2] = {
+        {1024, 768}, {1280, 720}, {1280, 800}, {1280, 960}, {1440, 900},
+        {1600, 900}, {1600, 1200}, {1920, 1080}, {2048, 1536}
+    };
+    NSMutableArray *list = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    int32_t mid = 1;
+    [list addObject:hk_mode_dict(nw, nh, nw, nh, mid++)];
+    [seen addObject:[NSString stringWithFormat:@"%zux%zu", nw, nh]];
+    for (size_t i = 0; i < sizeof(presets) / sizeof(presets[0]); i++) {
+        size_t w = presets[i][0], h = presets[i][1];
+        NSString *k = [NSString stringWithFormat:@"%zux%zu", w, h];
+        if ([seen containsObject:k]) continue;
+        [seen addObject:k];
+        [list addObject:hk_mode_dict(w, h, w, h, mid++)];
+    }
+    return CFBridgingRetain(list);
 }
+HK_FN(HKCGError, CGDisplaySetDisplayMode, (uint32_t display, CFTypeRef mode, CFDictionaryRef options)) {
+    (void)display; (void)mode; (void)options;
+    return 0;
+}
+HK_FN(bool, CGDisplayIsInMirrorSet, (uint32_t display)) { (void)display; return false; }
 HK_FN(uint32_t, CGDisplayIsMain, (uint32_t display)) { return display == kMainDisplay; }
 HK_FN(uint32_t, CGDisplayIsActive, (uint32_t display)) { return display == kMainDisplay; }
 HK_FN(uint32_t, CGDisplayIsOnline, (uint32_t display)) { return display == kMainDisplay; }
@@ -435,8 +483,25 @@ HK_FN(uint32_t, CGDisplayModelNumber, (uint32_t display)) { return 1; }
 HK_FN(uint32_t, CGDisplaySerialNumber, (uint32_t display)) { return 1; }
 HK_FN(uint32_t, CGDisplayUnitNumber, (uint32_t display)) { return 0; }
 /* The pointer is the finger's (or the trackpad's): hiding it is the screen's business. */
-HK_FN(HKCGError, CGDisplayHideCursor, (uint32_t display)) { return 0; }
-HK_FN(HKCGError, CGDisplayShowCursor, (uint32_t display)) { return 0; }
+static void (*g_hk_cursor_cb)(void);
+void hk_set_cursor_callback(void (*cb)(void)) { g_hk_cursor_cb = cb; }
+void hk_cursor_state_changed(void) {
+    void (*cb)(void) = g_hk_cursor_cb;
+    if (cb) cb();
+}
+volatile int hk_cg_cursor_hides;
+HK_FN(HKCGError, CGDisplayHideCursor, (uint32_t display)) {
+    (void)display;
+    if (hk_cg_cursor_hides < 16) hk_cg_cursor_hides++;
+    hk_cursor_state_changed();
+    return 0;
+}
+HK_FN(HKCGError, CGDisplayShowCursor, (uint32_t display)) {
+    (void)display;
+    if (hk_cg_cursor_hides > 0) hk_cg_cursor_hides--;
+    hk_cursor_state_changed();
+    return 0;
+}
 HK_FN(uint32_t, CGDisplayIsBuiltin, (uint32_t display)) { return 1; }
 HK_FN(double, CGDisplayRotation, (uint32_t display)) { return 0; }
 HK_FN(uint32_t, CGDisplayMirrorsDisplay, (uint32_t display)) { return 0; /* kCGNullDirectDisplay */ }
@@ -462,8 +527,19 @@ HK_FN(CFArrayRef, CGWindowListCreateDescriptionFromArray, (CFArrayRef windows)) 
 }
 HK_FN(Boolean, CGPreflightScreenCaptureAccess, (void)) { return false; }
 HK_FN(Boolean, CGRequestScreenCaptureAccess, (void)) { return false; }
-HK_FN(HKCGError, CGWarpMouseCursorPosition, (CGPoint point)) { return 0; }
-HK_FN(HKCGError, CGAssociateMouseAndMouseCursorPosition, (uint32_t connected)) { return 0; }
+extern void hk_mouse_warped(CGPoint appkit_pt);
+volatile int hk_mouse_disassociated;
+int hk_mouse_is_locked(void) { return hk_mouse_disassociated != 0; }
+HK_FN(HKCGError, CGWarpMouseCursorPosition, (CGPoint point)) {
+    CGSize s = hk_presenter()->screen_size;
+    hk_mouse_warped(CGPointMake(point.x, s.height - point.y));
+    return 0;
+}
+HK_FN(HKCGError, CGAssociateMouseAndMouseCursorPosition, (uint32_t connected)) {
+    hk_mouse_disassociated = connected ? 0 : 1;
+    hk_cursor_state_changed();
+    return 0;
+}
 HK_FN(bool, CGFontRenderingGetFontSmoothingDisabled, (void)) { return false; }
 
 HK_FN(void *, CGDisplayStreamCreate, (uint32_t display, size_t width, size_t height, int32_t format, CFDictionaryRef properties,
@@ -537,6 +613,7 @@ HK_FN(void, CGGetLastMouseDelta, (int32_t *dx, int32_t *dy)) {
 }
 HK_FN(bool, CGEventSourceKeyState, (int32_t state, uint16_t key)) { return false; }
 HK_FN(double, CGEventSourceSecondsSinceLastEventType, (int32_t state, uint32_t type)) { return 0; }
+HK_FN(void, CGEventSourceSetLocalEventsSuppressionInterval, (void *source, double seconds)) { (void)source; (void)seconds; }
 HK_FN(CFMachPortRef, CGEventTapCreate, (uint32_t tap, uint32_t place, uint32_t options, uint64_t mask, void *callback, void *userInfo)) {
     return NULL;
 }

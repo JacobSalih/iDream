@@ -1,10 +1,15 @@
 import SwiftUI
 import UIKit
+import GameController
 
 /// A Mac app's screen (Mac apps with windows, experimental): the windows Henge's AppKit hands over, scaled to fit,
 /// with the Mac's pointer drawn over them, fingers as a trackpad (or, in touch mode, as a mouse where they land), and
 /// the iOS keyboard as a Mac keyboard.
-final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
+final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPointerInteractionDelegate {
+    private var pointerInteractionRef: UIPointerInteraction?
+    private var mouseObserver: NSObjectProtocol?
+    private var attachedMouse: GCMouse?
+    var onCursorStateChange: (() -> Void)?
     private let stage = CALayer()
     private var holders: [CALayer] = []
     var screen = CGSize(width: 1180, height: 680)
@@ -106,6 +111,40 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
         applyMode()
         inputAssistantItem.leadingBarButtonGroups = [] // no shortcut bar over the Mac's screen
         inputAssistantItem.trailingBarButtonGroups = []
+        let pi = UIPointerInteraction(delegate: self)
+        pointerInteractionRef = pi
+        addInteraction(pi)
+        henge_tl_app_on_cursor_change { DispatchQueue.main.async { MacScreenHub.shared.view?.refreshCursorState() } }
+    }
+
+    deinit {
+        if let obs = mouseObserver { NotificationCenter.default.removeObserver(obs) }
+        attachedMouse?.mouseInput?.mouseMovedHandler = nil
+    }
+
+    func refreshCursorState() {
+        let hide = henge_tl_app_cursor_hidden() != 0 || henge_tl_app_mouse_locked() != 0
+        if hide { arrow.isHidden = true }
+        pointerInteractionRef?.invalidate()
+        onCursorStateChange?()
+    }
+
+    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+        if henge_tl_app_cursor_hidden() != 0 || henge_tl_app_mouse_locked() != 0 {
+            if #available(iOS 15.0, *) { return UIPointerStyle.hidden() }
+        }
+        return nil
+    }
+
+    private func bindGCMouse(_ mouse: GCMouse?) {
+        attachedMouse?.mouseInput?.mouseMovedHandler = nil
+        attachedMouse = mouse
+        mouse?.mouseInput?.mouseMovedHandler = { _, dx, dy in
+            DispatchQueue.main.async {
+                guard henge_tl_app_mouse_locked() != 0 else { return }
+                henge_tl_app_mouse_delta(Double(dx), Double(-dy), 0)
+            }
+        }
     }
 
     private func applyMode() {
@@ -128,7 +167,7 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
 
     private func moveCursor(to p: CGPoint) {
         cursor = CGPoint(x: min(max(p.x, 0), screen.width - 1), y: min(max(p.y, 0), screen.height - 1))
-        arrow.isHidden = false
+        arrow.isHidden = henge_tl_app_cursor_hidden() != 0 || henge_tl_app_mouse_locked() != 0
         placeArrow()
         if trackpad { followPointer() }
     }
@@ -206,7 +245,15 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
         super.didMoveToWindow()
         // The screen takes the keyboard from the start (a hardware keyboard types into the app at once); the on-screen
         // one comes only with the keyboard button.
-        if window != nil { DispatchQueue.main.async { _ = self.becomeFirstResponder() } }
+        if window != nil {
+            DispatchQueue.main.async { _ = self.becomeFirstResponder() }
+            if mouseObserver == nil {
+                bindGCMouse(GCMouse.current)
+                mouseObserver = NotificationCenter.default.addObserver(forName: .GCMouseDidConnect, object: nil, queue: .main) { [weak self] n in
+                    self?.bindGCMouse(n.object as? GCMouse ?? GCMouse.current)
+                }
+            }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -384,6 +431,7 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
     }
 
     @objc private func hovered(_ g: UIHoverGestureRecognizer) {
+        if henge_tl_app_mouse_locked() != 0 && attachedMouse != nil { return }
         if g.state == .began || g.state == .changed {
             mouse(5, g.location(in: self), clicks: 0)
             arrow.isHidden = true // a mouse or trackpad shows its own pointer
@@ -601,15 +649,26 @@ enum MacKeys {
     }
 }
 
-struct MacScreenView: UIViewRepresentable {
-    let screen: CGSize
-    func makeUIView(context: Context) -> MacScreenUIView {
-        let v = MacScreenUIView()
-        v.screen = screen
-        MacScreenHub.shared.view = v
-        return v
+private final class MacScreenHostVC: UIViewController {
+    let screenView = MacScreenUIView()
+    override func loadView() {
+        view = screenView
+        screenView.onCursorStateChange = { [weak self] in
+            if #available(iOS 14.0, *) { self?.setNeedsUpdateOfPrefersPointerLocked() }
+        }
     }
-    func updateUIView(_ v: MacScreenUIView, context: Context) { v.refresh() }
+    override var prefersPointerLocked: Bool { henge_tl_app_mouse_locked() != 0 }
+}
+
+struct MacScreenView: UIViewControllerRepresentable {
+    let screen: CGSize
+    func makeUIViewController(context: Context) -> MacScreenHostVC {
+        let vc = MacScreenHostVC()
+        vc.screenView.screen = screen
+        MacScreenHub.shared.view = vc.screenView
+        return vc
+    }
+    func updateUIViewController(_ vc: MacScreenHostVC, context: Context) { vc.screenView.refresh() }
 }
 
 /// The app's menu bar menus (a Mac app's menu bar has no place on the phone), as an iOS menu: built afresh each time

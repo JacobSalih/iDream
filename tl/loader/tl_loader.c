@@ -670,9 +670,19 @@ static TlExport trie_find(const uint8_t *start, uint32_t size, const char *sym) 
 
 static uint64_t resolve_in_dep(TlImage *im, int ordinal, const char *sym, int *found);
 static void *guest_override(const char *install_name, const char *sym);
+static void *steam_override(const char *sym);
 
 /* An exported symbol of a guest image, following re-exports. */
 static uint64_t image_export(TlImage *im, const char *sym, int *found) {
+    if (im && im->path && strstr(im->path, "libsteam_api")) {
+        void *s = steam_override(sym);
+        if (s) {
+            static int steam_hook_n;
+            if (steam_hook_n < 32) { steam_hook_n++; tl_log("steamworks: hooked %s", sym); }
+            *found = 1;
+            return (uint64_t)s;
+        }
+    }
     TlExport e = trie_find(im->trie, im->trie_size, sym);
     if (!e.found) {
         /* Re-exported libraries without a trie entry (whole-library re-exports). */
@@ -1448,11 +1458,20 @@ static int tl_steam_user_get_ticket(void *self, void *buf, int max, uint32_t *ou
 }
 static const char *tl_steam_friends_name(void) { return "Player"; }
 static const char *tl_steam_english(void) { return "english"; }
+static int tl_dir_has_archive(const char *dir) {
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    struct dirent *de;
+    int ok = 0;
+    while ((de = readdir(d)) != NULL) {
+        size_t n = strlen(de->d_name);
+        if (n > 8 && !strcasecmp(de->d_name + n - 8, ".archive")) { ok = 1; break; }
+    }
+    closedir(d);
+    return ok;
+}
 static int tl_ep1_on_disk(void) {
-    return (access("archive/Mac/ep1/ep1_2_gamedata.archive", R_OK) == 0 &&
-            access("archive/Mac/ep1/ep1_1_nightcity.archive", R_OK) == 0) ||
-           (access("archive/mac/ep1/ep1_2_gamedata.archive", R_OK) == 0 &&
-            access("archive/mac/ep1/ep1_1_nightcity.archive", R_OK) == 0);
+    return tl_dir_has_archive("archive/Mac/ep1") || tl_dir_has_archive("archive/mac/ep1");
 }
 static int tl_steam_apps_subscribed_app(void *self, uint32_t app_id) {
     (void)self;
@@ -1550,6 +1569,7 @@ static void *tl_steam_context_init(void *raw_ctx) {
 static void *steam_override(const char *sym) {
     static const struct { const char *name; void *fn; } map[] = {
         {"_SteamInternal_SteamAPI_Init", (void *)tl_steam_api_init},
+        {"_SteamAPI_IsSteamRunning", (void *)tl_steam_ret1},
         {"_SteamAPI_Init", (void *)tl_steam_ret1},
         {"_SteamAPI_Shutdown", (void *)tl_steam_noop},
         {"_SteamAPI_GetHSteamUser", (void *)tl_steam_ret1},
@@ -3234,6 +3254,19 @@ static FILE *g_popen_files[16];
 static FILE *rt_popen(const char *command, const char *mode) {
     char *argv[] = {"/bin/sh", "-c", (char *)command, NULL};
     char out[256];
+    if (command && mode && mode[0] == 'r' && strstr(command, "system_profiler") && strstr(command, "SPDisplaysDataType")) {
+        int fds[2];
+        if (!pipe(fds)) {
+            const char *gpu = "      Chipset Model: Apple GPU\n";
+            (void)!write(fds[1], gpu, strlen(gpu));
+            close(fds[1]);
+            FILE *f = fdopen(fds[0], "r");
+            for (int i = 0; f && i < 16; i++)
+                if (!g_popen_files[i]) { g_popen_files[i] = f; break; }
+            tl_log("answered system_profiler SPDisplaysDataType");
+            return f;
+        }
+    }
     if (command && mode && mode[0] == 'r' && !builtin_output("/bin/sh", argv, out, sizeof out)) {
         int fds[2];
         if (!pipe(fds)) {

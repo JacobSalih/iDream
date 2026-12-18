@@ -60,6 +60,9 @@ static NSCursor *g_cursor;
 static NSMutableArray<NSCursor *> *g_cursor_stack;
 static NSInteger g_cursor_hides;
 static BOOL g_cursor_hidden_until_moves;
+extern volatile int hk_cg_cursor_hides;
+extern void hk_cursor_state_changed(void);
+int hk_cursor_is_hidden(void) { return g_cursor_hides > 0 || hk_cg_cursor_hides > 0; }
 
 static NSCursor *standard_cursor(NSString *name, NSPoint hot) {
     static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
@@ -92,9 +95,10 @@ CURSOR(rowResizeCursor, 8, 8) CURSOR(zoomInCursor, 8, 8) CURSOR(zoomOutCursor, 8
 }
 + (NSCursor *)currentCursor { return g_cursor ?: [self arrowCursor]; }
 + (NSCursor *)currentSystemCursor { return [self currentCursor]; }
-+ (void)hide { g_cursor_hides++; }
++ (void)hide { g_cursor_hides++; hk_cursor_state_changed(); }
 + (void)unhide {
     if (g_cursor_hides > 0) g_cursor_hides--;
+    hk_cursor_state_changed();
 }
 + (void)setHiddenUntilMouseMoves:(BOOL)flag { g_cursor_hidden_until_moves = flag; }
 + (void)pop {

@@ -671,14 +671,14 @@ static TlExport trie_find(const uint8_t *start, uint32_t size, const char *sym) 
 static uint64_t resolve_in_dep(TlImage *im, int ordinal, const char *sym, int *found);
 static void *guest_override(const char *install_name, const char *sym);
 static void *steam_override(const char *sym);
-static int (*g_gss_orig_init)(void);
+static int (*g_gss_orig_init)(void *a, void *b);
 static int (*g_gss_orig_uninit)(void);
 static uintptr_t (*g_gss_orig_signin)(void *cb, void *ctx);
 static int g_gss_skip_log;
 
-static int gss_init_wrap(void) {
-    tl_log("gss: _Initialize called (orig=%p)", (void *)g_gss_orig_init);
-    int rc = g_gss_orig_init ? g_gss_orig_init() : -1;
+static int gss_init_wrap(void *a, void *b) {
+    tl_log("gss: _Initialize called (alloc=%p free=%p orig=%p)", a, b, (void *)g_gss_orig_init);
+    int rc = g_gss_orig_init ? g_gss_orig_init(a, b) : -1;
     tl_log("gss: _Initialize returned %d", rc);
     return rc;
 }
@@ -720,6 +720,15 @@ static uint64_t image_export(TlImage *im, const char *sym, int *found) {
         if (s) {
             static int steam_hook_n;
             if (steam_hook_n < 32) { steam_hook_n++; tl_log("steamworks: hooked %s", sym); }
+            *found = 1;
+            return (uint64_t)s;
+        }
+    }
+    if (!g_gss_skip_log && im && im->path && strstr(im->path, "libGameServicesSteam")) {
+        void *s = gss_override(sym);
+        if (s) {
+            static int gss_hook_n;
+            if (gss_hook_n < 32) { gss_hook_n++; tl_log("gss: hooked export %s", sym); }
             *found = 1;
             return (uint64_t)s;
         }
@@ -983,7 +992,12 @@ static void cp_dump_dir(const char *dir) {
 static void cp_dump_gss(TlImage *im, uint64_t sa, uint64_t ia) {
     cp_dump_dir("archive/Mac/ep1");
     cp_dump_dir("archive/Mac/ep1/content");
-    tl_log("cyberpunk: steam_appid.txt access=%d", access("steam_appid.txt", 0));
+    tl_log("cyberpunk: steam_appid.txt access=%d env SteamAppId=%s SteamGameId=%s",
+           access("steam_appid.txt", 0),
+           getenv("SteamAppId") ? getenv("SteamAppId") : "(null)",
+           getenv("SteamGameId") ? getenv("SteamGameId") : "(null)");
+    setenv("SteamAppId", "1091500", 0);
+    setenv("SteamGameId", "1091500", 0);
 
     FILE *fp = fopen(im->path, "rb");
     if (fp) {
@@ -1048,7 +1062,7 @@ static void cp_dump_gss(TlImage *im, uint64_t sa, uint64_t ia) {
     uint64_t ua = image_export(im, "_Uninitialize", &f_uninit);
     uint64_t ca = image_export(im, "_CheckAdditionalContentStatus", &f_cacs);
     g_gss_skip_log = 0;
-    g_gss_orig_init = (int (*)(void))(uintptr_t)ia;
+    g_gss_orig_init = (int (*)(void *, void *))(uintptr_t)ia;
     g_gss_orig_signin = (uintptr_t (*)(void *, void *))(uintptr_t)sa;
     g_gss_orig_uninit = f_uninit ? (int (*)(void))(uintptr_t)ua : NULL;
 
@@ -2626,10 +2640,18 @@ static void *rt_dlopen(const char *path, int mode) {
     int ns = ns_of(__builtin_return_address(0));
     TlImage *exe = main_of(ns);
     if (!path) return exe ? (void *)exe : dlopen(NULL, mode);
+    int cp_trace = (strstr(path, "GameServices") || strstr(path, "Steam") || strstr(path, "steam") ||
+                    strstr(path, "Galaxy") || strstr(path, "ep1") || strstr(path, "DLC") || strstr(path, "dlc"));
+    if (cp_trace) tl_log("dlopen trace: raw=%s", path);
     char expanded[PATH_MAX];
     if (path[0] == '@' && exe) {
-        if (!expand_path(exe, path, expanded, sizeof expanded)) { rt_set_dlerror("cannot find %s", path); return NULL; }
+        if (!expand_path(exe, path, expanded, sizeof expanded)) {
+            if (cp_trace) tl_log("dlopen trace: expand_path FAILED for %s", path);
+            rt_set_dlerror("cannot find %s", path);
+            return NULL;
+        }
         path = expanded;
+        if (cp_trace) tl_log("dlopen trace: expanded=%s", path);
     }
     if (!is_system_path(path)) {
         struct stat st;
@@ -2637,7 +2659,7 @@ static void *rt_dlopen(const char *path, int mode) {
             char err[1024] = "";
             TlImage *im = load_library_in(path, ns, err, sizeof err);
             if (!im) { rt_set_dlerror("%s", err); tl_log("dlopen %s: %s", path, err); return NULL; }
-            if (g_host->verbose) tl_log("dlopen %s: loaded here (namespace %d)", path, ns);
+            if (g_host->verbose || cp_trace) tl_log("dlopen %s: loaded here (namespace %d)", path, ns);
             return im;
         }
         /* A bare name ("libfoo.dylib"): look beside the program, as dyld's fallback paths would. */
@@ -2647,6 +2669,15 @@ static void *rt_dlopen(const char *path, int mode) {
             if (stat(beside, &st) == 0) {
                 char err[1024] = "";
                 TlImage *im = load_library_in(beside, ns, err, sizeof err);
+                if (cp_trace) tl_log("dlopen trace: beside %s -> %p (%s)", beside, (void *)im, im ? "OK" : err);
+                if (!im) rt_set_dlerror("%s", err);
+                return im;
+            }
+            snprintf(beside, sizeof beside, "%s/../Frameworks/%s", exe->dir, path);
+            if (stat(beside, &st) == 0) {
+                char err[1024] = "";
+                TlImage *im = load_library_in(beside, ns, err, sizeof err);
+                if (cp_trace) tl_log("dlopen trace: fw %s -> %p (%s)", beside, (void *)im, im ? "OK" : err);
                 if (!im) rt_set_dlerror("%s", err);
                 return im;
             }
@@ -2662,11 +2693,11 @@ static void *rt_dlopen(const char *path, int mode) {
     }
     if (!host_path) {
         rt_set_dlerror("%s is not on this system", path);
-        if (g_host->verbose) tl_log("dlopen %s: not on this system", path);
+        if (g_host->verbose || cp_trace) tl_log("dlopen %s: not on this system", path);
         return NULL;
     }
     void *h = dlopen(host_path, mode);
-    if (!h && g_host->verbose) tl_log("dlopen %s: %s", path, dlerror());
+    if (!h && (g_host->verbose || cp_trace)) tl_log("dlopen %s: %s", path, dlerror());
     return h;
 }
 
@@ -2688,6 +2719,12 @@ static uint64_t image_lookup_deep(TlImage *im, const char *sym, int *found) {
 static void *rt_dlsym(void *handle, const char *name) {
     char sym[1024];
     snprintf(sym, sizeof sym, "_%s", name);
+    if (name && (strstr(name, "GameServices") || strstr(name, "Steam") || strstr(name, "steam") ||
+                 strstr(name, "AdditionalContent") || strstr(name, "Initialize") || strstr(name, "SignIn") ||
+                 strstr(name, "DLC") || strstr(name, "Dlc") || strstr(name, "ep1") || strstr(name, "Galaxy"))) {
+        static int dlsym_tr_n;
+        if (dlsym_tr_n < 128) { dlsym_tr_n++; tl_log("dlsym trace: handle=%p name=%s", handle, name); }
+    }
     int found = 0;
     if (handle == (void *)&g_opengl_handle) {
         void *s = g_host->shim_lookup(g_opengl_name, sym);
@@ -2696,6 +2733,10 @@ static void *rt_dlsym(void *handle, const char *name) {
     }
     TlImage *im = as_image(handle);
     if (im) {
+        if (name && im->path && strstr(im->path, "libGameServicesSteam")) {
+            static int dlsym_gss_n;
+            if (dlsym_gss_n < 64) { dlsym_gss_n++; tl_log("dlsym gss: %s", name); }
+        }
         uint64_t v = image_lookup_deep(im, sym, &found);
         if (found) return (void *)v;
         rt_set_dlerror("%s: symbol not found", name);

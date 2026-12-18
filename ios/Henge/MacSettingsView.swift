@@ -416,14 +416,17 @@ struct MacSettingsView: View {
                             Text(L10n.format("Auto-configured for this %@ at %@ × %@. Turn off \"Portable SSD Auto-Adapt\" above to choose manual presets or custom resolution. Applies on next boot.", String(describing: Device.name), String(describing: mac.screen.width), String(describing: mac.screen.height)))
                                 .font(.system(size: 13)).foregroundStyle(Desk.dim)
                         } else {
-                            let resolutionGroups: [(String, [(String, Int, Int)])] = [
-                                ("iPad Pro 13″ (M5)", [("100%", 2752, 2064), ("60%", 1652, 1238), ("50%", 1376, 1032)]),
-                                ("iPad Pro 11″ (M5)", [("100%", 2420, 1668), ("60%", 1452, 1002), ("50%", 1210, 834)]),
-                                ("iPad mini (A20 Pro)", [("100%", 2316, 1512), ("60%", 1390, 908), ("50%", 1158, 756)]),
-                                ("iPhone Duo (Unfolded)", [("100%", 2670, 1878), ("60%", 1602, 1128), ("50%", 1336, 940)]),
-                                ("iPhone 18 Pro", [("100%", 2622, 1206), ("60%", 1574, 724), ("50%", 1312, 604)]),
-                                ("iPhone 18 Pro Max", [("100%", 2868, 1320), ("60%", 1720, 792), ("50%", 1434, 660)])
-                            ]
+                            let resolutionGroups: [(String, [(String, Int, Int)])] = {
+                                let nb = UIScreen.main.nativeBounds
+                                let nw = Double(max(nb.width, nb.height))
+                                let nh = Double(min(nb.width, nb.height))
+                                let even: (Double) -> Int = { max(2, (Int($0.rounded()) / 2) * 2) }
+                                return [(L10n.text("This Device"), [
+                                    ("100%", even(nw), even(nh)),
+                                    ("60%", even(nw * 0.60), even(nh * 0.60)),
+                                    ("50%", even(nw * 0.50), even(nh * 0.50))
+                                ])]
+                            }()
 
                             ForEach(resolutionGroups, id: \.0) { group in
                                 VStack(alignment: .leading, spacing: 6) {

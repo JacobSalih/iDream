@@ -172,12 +172,24 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UI
             _ = self.becomeFirstResponder()
             GCMouse.mice().forEach(self.attachMouse)
             PointerLock.set(true)
+            self.onCursorStateChange?()
             self.refreshCursorState(requestLock: false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                guard let self, self.window != nil, UIApplication.shared.applicationState == .active else { return }
+                PointerLock.set(true)
+                self.onCursorStateChange?()
+            }
         })
         observers.append(NotificationCenter.default.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self, self.window != nil else { return }
             PointerLock.set(true)
+            self.onCursorStateChange?()
             self.refreshCursorState(requestLock: false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                guard let self, self.window != nil, UIApplication.shared.applicationState == .active else { return }
+                PointerLock.set(true)
+                self.onCursorStateChange?()
+            }
         })
     }
 
@@ -795,6 +807,17 @@ final class MacScreenHostVC: UIViewController {
             if #available(iOS 14.0, *) { self?.setNeedsUpdateOfPrefersPointerLocked() }
         }
     }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        _ = screenView.becomeFirstResponder()
+        PointerLock.set(true)
+        if #available(iOS 14.0, *) { setNeedsUpdateOfPrefersPointerLocked() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, self.view.window != nil, UIApplication.shared.applicationState == .active else { return }
+            PointerLock.set(true)
+            if #available(iOS 14.0, *) { self.setNeedsUpdateOfPrefersPointerLocked() }
+        }
+    }
     override var prefersPointerLocked: Bool { PointerLock.isWanted }
 }
 
@@ -879,12 +902,17 @@ struct MacAppScreen: View {
     @State private var started = false
     @State private var trackpad = UserDefaults.standard.object(forKey: MacScreenUIView.trackpadKey) as? Bool ?? true
     @AppStorage("henge.tl.resAuto") private var resAuto = true
-    @AppStorage("henge.tl.resW") private var resW = 1376
-    @AppStorage("henge.tl.resH") private var resH = 1032
+    @AppStorage("henge.tl.resW") private var resW = 0
+    @AppStorage("henge.tl.resH") private var resH = 0
 
     private var screen: CGSize {
         if resAuto { return MacAppScreen.screenSize() }
-        return CGSize(width: CGFloat(max(640, min(5120, resW))), height: CGFloat(max(480, min(3200, resH))))
+        let nb = UIScreen.main.nativeBounds
+        let defW = max(640, (Int((max(nb.width, nb.height) * 0.5).rounded()) / 2) * 2)
+        let defH = max(480, (Int((min(nb.width, nb.height) * 0.5).rounded()) / 2) * 2)
+        let w = resW > 0 ? resW : defW
+        let h = resH > 0 ? resH : defH
+        return CGSize(width: CGFloat(max(640, min(5120, w))), height: CGFloat(max(480, min(3200, h))))
     }
 
     private var screenScale: CGFloat {

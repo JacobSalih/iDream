@@ -278,7 +278,7 @@ static char *body_small(Conn *c, Request *r, size_t *len) {
 
 static int respond(Conn *c, Request *r, int status, const char *reason, const char *headers, const char *body, size_t len) {
     char head[2048];
-    int n = snprintf(head, sizeof head, "HTTP/1.1 %d %s\r\nServer: Henge\r\nContent-Length: %zu\r\n%s%s\r\n", status, reason, len,
+    int n = snprintf(head, sizeof head, "HTTP/1.1 %d %s\r\nServer: iDream\r\nContent-Length: %zu\r\n%s%s\r\n", status, reason, len,
                      headers ? headers : "", r->close ? "Connection: close\r\n" : "");
     if (send_all(c->fd, head, (size_t)n) != 0) return -1;
     return (body && len && strcmp(r->method, "HEAD") != 0) ? send_all(c->fd, body, len) : 0;
@@ -443,7 +443,7 @@ static int do_get(Conn *c, Request *r) {
     strftime(modified, sizeof modified, "%a, %d %b %Y %H:%M:%S GMT", &tm);
     char head[1024];
     int n = snprintf(head, sizeof head,
-                     "HTTP/1.1 %s\r\nServer: Henge\r\nContent-Length: %lld\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n"
+                     "HTTP/1.1 %s\r\nServer: iDream\r\nContent-Length: %lld\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n"
                      "Last-Modified: %s\r\nETag: \"%llx-%llx\"\r\n",
                      partial ? "206 Partial Content" : "200 OK", len, modified, (unsigned long long)st.st_size,
                      (unsigned long long)st.st_mtimespec.tv_sec);
@@ -609,8 +609,12 @@ static const char install_script[] =
     "D=\"$HOME/Library/Application Support/Henge\"\n"
     "P=\"$HOME/Library/LaunchAgents/com.henge.agent.plist\"\n"
     "mkdir -p \"$D\" \"$HOME/Library/LaunchAgents\"\n"
-    "launchctl bootout \"gui/$(id -u)/com.henge.agent\" 2>/dev/null\n"
-    "curl -fsS http://" HV_SHARE_ADDR "/.henge/agent | gunzip > \"$D/henge-agent\" || { echo 'Could not reach Henge.'; exit 1; }\n"
+    "launchctl bootout \"gui/$(id -u)/com.henge.agent\" 2>/dev/null || true\n"
+    "killall henge-agent 2>/dev/null || true\n"
+    "umount -f \"$HOME/Henge\" 2>/dev/null || diskutil unmount force \"$HOME/Henge\" 2>/dev/null || true\n"
+    "rmdir \"$HOME/Henge\" 2>/dev/null || true\n"
+    "sleep 1\n"
+    "curl -fsS http://" HV_SHARE_ADDR "/.henge/agent | gunzip > \"$D/henge-agent\" || { echo 'Could not reach iDream.'; exit 1; }\n"
     "chmod 755 \"$D/henge-agent\"\n"
     "cat > \"$P\" <<EOF\n"
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -624,7 +628,8 @@ static const char install_script[] =
     "</dict></plist>\n"
     "EOF\n"
     "launchctl bootstrap \"gui/$(id -u)\" \"$P\"\n"
-    "echo 'Henge is set up. You can close this window.'\n";
+    "launchctl kickstart -k \"gui/$(id -u)/com.henge.agent\" 2>/dev/null || true\n"
+    "echo 'iDream is set up. You can close this window.'\n";
 
 /* What "curl -s http://10.0.2.4/.henge/lighten | sh" runs in macOS: less background work and drawing, for a Mac
    whose CPUs are emulated: less animation and drawing, and the system part (update checks, Time Machine) with the
@@ -634,7 +639,7 @@ static const char install_script[] =
    Nothing reads the script's own stdin (sh is reading the script from it). */
 static const char lighten_script[] =
     "#!/bin/sh\n"
-    "echo 'Making macOS lighter for Henge...'\n"
+    "echo 'Making macOS lighter for iDream...'\n"
     "defaults write com.apple.universalaccess reduceMotion -bool true 2>/dev/null </dev/null || "
     "echo '  Reduce Motion: turn it on in System Settings, Accessibility, Motion.'\n"
     "defaults write com.apple.universalaccess reduceTransparency -bool true 2>/dev/null </dev/null || "

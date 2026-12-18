@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// Mac apps without macOS (experimental): apps and programs brought in from a .dmg or an .app and run through
@@ -375,10 +376,19 @@ struct MacAppRunView: View {
     @AppStorage("henge.tl.cpuCores") private var cpuCores = 6
     @AppStorage("henge.tl.gpuCores") private var gpuCores = 6
     @AppStorage("henge.tl.resAuto") private var resAuto = true
-    @AppStorage("henge.tl.resW") private var resW = 1376
-    @AppStorage("henge.tl.resH") private var resH = 1032
+    @AppStorage("henge.tl.resW") private var resW = 0
+    @AppStorage("henge.tl.resH") private var resH = 0
     @State private var customWidthText = ""
     @State private var customHeightText = ""
+
+    private var defaultRes: (Int, Int) {
+        let nb = UIScreen.main.nativeBounds
+        let w = max(640, (Int((max(nb.width, nb.height) * 0.5).rounded()) / 2) * 2)
+        let h = max(480, (Int((min(nb.width, nb.height) * 0.5).rounded()) / 2) * 2)
+        return (w, h)
+    }
+    private var effectiveResW: Int { resW > 0 ? resW : defaultRes.0 }
+    private var effectiveResH: Int { resH > 0 ? resH : defaultRes.1 }
 
     var body: some View {
         let _ = interfaceLocale
@@ -463,21 +473,24 @@ struct MacAppRunView: View {
                         Toggle(L10n.text("Auto (Match Device)"), isOn: $resAuto)
                             .font(.system(size: 16))
                         if !resAuto {
-                            let resolutionGroups: [(String, [(String, Int, Int)])] = [
-                                ("iPad Pro 13″ (M5)", [("100%", 2752, 2064), ("60%", 1652, 1238), ("50%", 1376, 1032)]),
-                                ("iPad Pro 11″ (M5)", [("100%", 2420, 1668), ("60%", 1452, 1002), ("50%", 1210, 834)]),
-                                ("iPad mini (A20 Pro)", [("100%", 2316, 1512), ("60%", 1390, 908), ("50%", 1158, 756)]),
-                                ("iPhone Duo (Unfolded)", [("100%", 2670, 1878), ("60%", 1602, 1128), ("50%", 1336, 940)]),
-                                ("iPhone 18 Pro", [("100%", 2622, 1206), ("60%", 1574, 724), ("50%", 1312, 604)]),
-                                ("iPhone 18 Pro Max", [("100%", 2868, 1320), ("60%", 1720, 792), ("50%", 1434, 660)])
-                            ]
+                            let resolutionGroups: [(String, [(String, Int, Int)])] = {
+                                let nb = UIScreen.main.nativeBounds
+                                let nw = Double(max(nb.width, nb.height))
+                                let nh = Double(min(nb.width, nb.height))
+                                let even: (Double) -> Int = { max(2, (Int($0.rounded()) / 2) * 2) }
+                                return [(L10n.text("This Device"), [
+                                    ("100%", even(nw), even(nh)),
+                                    ("60%", even(nw * 0.60), even(nh * 0.60)),
+                                    ("50%", even(nw * 0.50), even(nh * 0.50))
+                                ])]
+                            }()
                             ForEach(resolutionGroups, id: \.0) { group in
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(group.0)
                                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(Desk.dim)
                                     HStack(spacing: 8) {
                                         ForEach(group.1, id: \.0) { step in
-                                            let isMatch = resW == step.1 && resH == step.2
+                                            let isMatch = effectiveResW == step.1 && effectiveResH == step.2
                                             Button {
                                                 resW = step.1
                                                 resH = step.2
@@ -529,10 +542,10 @@ struct MacAppRunView: View {
                                 }
                             }
                             .onAppear {
-                                if customWidthText.isEmpty { customWidthText = "\(resW)" }
-                                if customHeightText.isEmpty { customHeightText = "\(resH)" }
+                                if customWidthText.isEmpty { customWidthText = "\(effectiveResW)" }
+                                if customHeightText.isEmpty { customHeightText = "\(effectiveResH)" }
                             }
-                            Text(L10n.format("Active resolution: %@ × %@ (1:1 pixels).", String(resW), String(resH)))
+                            Text(L10n.format("Active resolution: %@ × %@ (1:1 pixels).", String(effectiveResW), String(effectiveResH)))
                                 .font(.system(size: 13)).foregroundStyle(Desk.dim)
                         }
                     }
@@ -543,7 +556,7 @@ struct MacAppRunView: View {
                         setenv("TL_MEM_GB", String(poolGB), 1)
                         if cpuCores > 0 { setenv("TL_CPU_CORES", String(cpuCores), 1) } else { unsetenv("TL_CPU_CORES") }
                         if gpuCores > 0 { setenv("TL_GPU_CORES", String(gpuCores), 1) } else { unsetenv("TL_GPU_CORES") }
-                        HengeLog.log("macapps", "profile pool=\(poolGB)GB cpu=\(cpuCores) gpu=\(gpuCores) res=\(resAuto ? "auto" : "\(resW)x\(resH)")")
+                        HengeLog.log("macapps", "profile pool=\(poolGB)GB cpu=\(cpuCores) gpu=\(gpuCores) res=\(resAuto ? "auto" : "\(effectiveResW)x\(effectiveResH)")")
                         showScreen = true
                     }
                         .buttonStyle(DeskButtonStyle()).disabled(henge_tl_ran_program() != 0).padding(.top, 12)

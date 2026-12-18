@@ -3784,19 +3784,41 @@ static FILE *rt_popen(const char *command, const char *mode) {
     if (command && mode && mode[0] == 'r' && strstr(command, "system_profiler") && strstr(command, "SPDisplaysDataType")) {
         int fds[2];
         if (!pipe(fds)) {
-            char gpubuf[128];
+            char gpubuf[1024];
             int gpu_cores = tl_env_int_clamped("TL_GPU_CORES", 1, 128);
-            const char *gpu = "      Chipset Model: Apple GPU\n";
-            if (gpu_cores > 0) {
-                snprintf(gpubuf, sizeof(gpubuf), "      Chipset Model: Apple GPU\n      Total Number of Cores: %d\n", gpu_cores);
-                gpu = gpubuf;
+            int want_json = strstr(command, "-json") != NULL;
+            int want_xml = !want_json && strstr(command, "-xml") != NULL;
+            if (want_json) {
+                if (gpu_cores > 0)
+                    snprintf(gpubuf, sizeof(gpubuf),
+                             "{\n  \"SPDisplaysDataType\" : [\n    {\n      \"_name\" : \"Apple GPU\",\n      \"spdisplays_cores\" : \"%d\",\n      \"spdisplays_metal\" : \"spdisplays_metal3\",\n      \"spdisplays_vendor\" : \"sppci_vendor_Apple\",\n      \"sppci_device_type\" : \"spdisplays_gpu\",\n      \"sppci_model\" : \"Apple GPU\"\n    }\n  ]\n}\n",
+                             gpu_cores);
+                else
+                    snprintf(gpubuf, sizeof(gpubuf),
+                             "{\n  \"SPDisplaysDataType\" : [\n    {\n      \"_name\" : \"Apple GPU\",\n      \"spdisplays_metal\" : \"spdisplays_metal3\",\n      \"spdisplays_vendor\" : \"sppci_vendor_Apple\",\n      \"sppci_device_type\" : \"spdisplays_gpu\",\n      \"sppci_model\" : \"Apple GPU\"\n    }\n  ]\n}\n");
+            } else if (want_xml) {
+                if (gpu_cores > 0)
+                    snprintf(gpubuf, sizeof(gpubuf),
+                             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><array><dict>\n<key>_dataType</key><string>SPDisplaysDataType</string>\n<key>_items</key><array><dict>\n<key>_name</key><string>Apple GPU</string>\n<key>spdisplays_cores</key><string>%d</string>\n<key>spdisplays_metal</key><string>spdisplays_metal3</string>\n<key>sppci_device_type</key><string>spdisplays_gpu</string>\n<key>sppci_model</key><string>Apple GPU</string>\n</dict></array>\n</dict></array></plist>\n",
+                             gpu_cores);
+                else
+                    snprintf(gpubuf, sizeof(gpubuf),
+                             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><array><dict>\n<key>_dataType</key><string>SPDisplaysDataType</string>\n<key>_items</key><array><dict>\n<key>_name</key><string>Apple GPU</string>\n<key>spdisplays_metal</key><string>spdisplays_metal3</string>\n<key>sppci_device_type</key><string>spdisplays_gpu</string>\n<key>sppci_model</key><string>Apple GPU</string>\n</dict></array>\n</dict></array></plist>\n");
+            } else if (gpu_cores > 0) {
+                snprintf(gpubuf, sizeof(gpubuf),
+                         "Graphics/Displays:\n\n    Apple GPU:\n\n      Chipset Model: Apple GPU\n      Type: GPU\n      Bus: Built-In\n      Total Number of Cores: %d\n      Vendor: Apple (0x106b)\n      Metal Support: Metal 3\n",
+                         gpu_cores);
+            } else {
+                snprintf(gpubuf, sizeof(gpubuf),
+                         "Graphics/Displays:\n\n    Apple GPU:\n\n      Chipset Model: Apple GPU\n      Type: GPU\n      Bus: Built-In\n      Vendor: Apple (0x106b)\n      Metal Support: Metal 3\n");
             }
+            const char *gpu = gpubuf;
             (void)!write(fds[1], gpu, strlen(gpu));
             close(fds[1]);
             FILE *f = fdopen(fds[0], "r");
             for (int i = 0; f && i < 16; i++)
                 if (!g_popen_files[i]) { g_popen_files[i] = f; break; }
-            tl_log("answered system_profiler SPDisplaysDataType");
+            tl_log("answered system_profiler: %.120s (gpu_cores=%d json=%d xml=%d)", command, gpu_cores, want_json, want_xml);
             return f;
         }
     }

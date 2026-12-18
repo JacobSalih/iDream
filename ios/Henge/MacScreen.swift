@@ -14,6 +14,7 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UI
     private var lastGcClickAt = CGPoint.zero
     private var lastGcClickButton: Int = -1
     private var lastGcClickCount: Int32 = 1
+    private var sawAppLock = false
     var onCursorStateChange: (() -> Void)?
     private let stage = CALayer()
     private var holders: [CALayer] = []
@@ -127,9 +128,11 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UI
     }
 
     func refreshCursorState(requestLock: Bool = true) {
-        let hide = henge_tl_app_cursor_hidden() != 0 || henge_tl_app_mouse_locked() != 0
-        if hide { arrow.isHidden = true }
-        else if PointerLock.isLocked { arrow.isHidden = false }
+        if henge_tl_app_cursor_hidden() != 0 || henge_tl_app_mouse_locked() != 0 {
+            sawAppLock = true
+        }
+        let hide = sawAppLock || henge_tl_app_cursor_hidden() != 0 || henge_tl_app_mouse_locked() != 0
+        arrow.isHidden = hide
         pointerInteractionRef?.invalidate()
         if requestLock && window != nil { PointerLock.set(true) }
         onCursorStateChange?()
@@ -293,7 +296,8 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UI
 
     private func moveCursor(to p: CGPoint) {
         cursor = CGPoint(x: min(max(p.x, 0), screen.width - 1), y: min(max(p.y, 0), screen.height - 1))
-        arrow.isHidden = henge_tl_app_cursor_hidden() != 0 || henge_tl_app_mouse_locked() != 0
+        if henge_tl_app_cursor_hidden() != 0 || henge_tl_app_mouse_locked() != 0 { sawAppLock = true }
+        arrow.isHidden = sawAppLock || henge_tl_app_cursor_hidden() != 0 || henge_tl_app_mouse_locked() != 0
         placeArrow()
         if trackpad { followPointer() }
     }
@@ -380,6 +384,7 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UI
                 PointerLock.set(true)
             }
         } else {
+            sawAppLock = false
             detachInput()
             PointerLock.set(false)
         }

@@ -671,6 +671,47 @@ static TlExport trie_find(const uint8_t *start, uint32_t size, const char *sym) 
 static uint64_t resolve_in_dep(TlImage *im, int ordinal, const char *sym, int *found);
 static void *guest_override(const char *install_name, const char *sym);
 static void *steam_override(const char *sym);
+static int (*g_gss_orig_init)(void);
+static int (*g_gss_orig_uninit)(void);
+static uintptr_t (*g_gss_orig_signin)(void *cb, void *ctx);
+static int g_gss_skip_log;
+
+static int gss_init_wrap(void) {
+    tl_log("gss: _Initialize called (orig=%p)", (void *)g_gss_orig_init);
+    int rc = g_gss_orig_init ? g_gss_orig_init() : -1;
+    tl_log("gss: _Initialize returned %d", rc);
+    return rc;
+}
+
+static int gss_uninit_wrap(void) {
+    tl_log("gss: _Uninitialize called (orig=%p)", (void *)g_gss_orig_uninit);
+    int rc = g_gss_orig_uninit ? g_gss_orig_uninit() : 0;
+    tl_log("gss: _Uninitialize returned %d", rc);
+    return rc;
+}
+
+static uintptr_t gss_signin_wrap(void *cb, void *ctx) {
+    tl_log("gss: _SignIn called (cb=%p ctx=%p orig=%p)", cb, ctx, (void *)g_gss_orig_signin);
+    return g_gss_orig_signin ? g_gss_orig_signin(cb, ctx) : 0;
+}
+
+static void gss_writelog_wrap(const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt ? fmt : "(null)", ap);
+    va_end(ap);
+    tl_log("gss log: %s", buf);
+}
+
+static void *gss_override(const char *sym) {
+    if (!sym) return NULL;
+    if (!strcmp(sym, "_Initialize")) return (void *)gss_init_wrap;
+    if (!strcmp(sym, "_Uninitialize")) return (void *)gss_uninit_wrap;
+    if (!strcmp(sym, "_SignIn")) return (void *)gss_signin_wrap;
+    if (!strcmp(sym, "__ZN2gs8WriteLogEPKcz")) return (void *)gss_writelog_wrap;
+    return NULL;
+}
 
 /* An exported symbol of a guest image, following re-exports. */
 static uint64_t image_export(TlImage *im, const char *sym, int *found) {
@@ -684,6 +725,10 @@ static uint64_t image_export(TlImage *im, const char *sym, int *found) {
         }
     }
     TlExport e = trie_find(im->trie, im->trie_size, sym);
+    if (e.found && !g_gss_skip_log && im && im->path && strstr(im->path, "libGameServicesSteam")) {
+        static int gss_exp_n;
+        if (gss_exp_n < 64) { gss_exp_n++; tl_log("gss: export lookup %s", sym); }
+    }
     if (e.found && im && im->path && strstr(im->path, "libsteam_api")) {
         static int steam_miss_exp;
         if (steam_miss_exp < 128) { steam_miss_exp++; tl_log("steamworks: UNHOOKED export %s", sym); }
@@ -998,12 +1043,85 @@ static void cp_dump_gss(TlImage *im, uint64_t sa, uint64_t ia) {
         fclose(fp);
     }
 
+    g_gss_skip_log = 1;
+    int f_uninit = 0, f_cacs = 0;
+    uint64_t ua = image_export(im, "_Uninitialize", &f_uninit);
+    uint64_t ca = image_export(im, "_CheckAdditionalContentStatus", &f_cacs);
+    g_gss_skip_log = 0;
+    g_gss_orig_init = (int (*)(void))(uintptr_t)ia;
+    g_gss_orig_signin = (uintptr_t (*)(void *, void *))(uintptr_t)sa;
+    g_gss_orig_uninit = f_uninit ? (int (*)(void))(uintptr_t)ua : NULL;
+
     size_t tsz = 0;
     const uint8_t *tx = cp_find_section((const struct mach_header_64 *)(uintptr_t)im->base, "__TEXT", "__text", &tsz);
     if (tx && ia && ia >= (uint64_t)(uintptr_t)tx && ia + 64 <= (uint64_t)(uintptr_t)(tx + tsz)) {
         const uint32_t *p = (const uint32_t *)(uintptr_t)ia;
         for (int i = 0; i < 16; i += 4)
             tl_log("cyberpunk: gss Init+%#04x: %08x %08x %08x %08x", i * 4, p[i], p[i+1], p[i+2], p[i+3]);
+        /* Decode bl target at Init+0x14 */
+        uint32_t insn = p[5];
+        if ((insn & 0x7c000000u) == 0x14000000u) {
+            uint32_t imm = insn & 0x03ffffffu;
+            int64_t simm = (imm & 0x02000000u) ? (int64_t)imm - 0x04000000 : (int64_t)imm;
+            uint64_t tgt = (uint64_t)((int64_t)(ia + 20) + simm * 4);
+            tl_log("cyberpunk: gss InitInner=%#llx (off=%#llx)", (unsigned long long)tgt, (unsigned long long)(tgt - im->base));
+            if (tgt >= (uint64_t)(uintptr_t)tx && tgt + 256 <= (uint64_t)(uintptr_t)(tx + tsz)) {
+                const uint32_t *q = (const uint32_t *)(uintptr_t)tgt;
+                for (int i = 0; i < 64; i += 4)
+                    tl_log("cyberpunk: gss InitInner+%#04x: %08x %08x %08x %08x", i * 4, q[i], q[i+1], q[i+2], q[i+3]);
+            }
+        }
+    }
+    if (tx && f_cacs && ca >= (uint64_t)(uintptr_t)tx && ca + 64 <= (uint64_t)(uintptr_t)(tx + tsz)) {
+        const uint32_t *p = (const uint32_t *)(uintptr_t)ca;
+        tl_log("cyberpunk: gss CACS=%#llx (off=%#llx)", (unsigned long long)ca, (unsigned long long)(ca - im->base));
+        for (int i = 0; i < 8; i += 4)
+            tl_log("cyberpunk: gss CACS+%#04x: %08x %08x %08x %08x", i * 4, p[i], p[i+1], p[i+2], p[i+3]);
+        for (int i = 0; i < 8; i++) {
+            uint32_t insn = p[i];
+            if ((insn & 0x7c000000u) == 0x14000000u) {
+                uint32_t imm = insn & 0x03ffffffu;
+                int64_t simm = (imm & 0x02000000u) ? (int64_t)imm - 0x04000000 : (int64_t)imm;
+                uint64_t tgt = (uint64_t)((int64_t)(ca + (uint64_t)(i * 4)) + simm * 4);
+                tl_log("cyberpunk: gss CACSInner=%#llx (off=%#llx)", (unsigned long long)tgt, (unsigned long long)(tgt - im->base));
+                if (tgt >= (uint64_t)(uintptr_t)tx && tgt + 256 <= (uint64_t)(uintptr_t)(tx + tsz)) {
+                    const uint32_t *q = (const uint32_t *)(uintptr_t)tgt;
+                    for (int j = 0; j < 64; j += 4)
+                        tl_log("cyberpunk: gss CACSInner+%#04x: %08x %08x %08x %08x", j * 4, q[j], q[j+1], q[j+2], q[j+3]);
+                }
+                break;
+            }
+        }
+    }
+    size_t csz = 0;
+    const uint8_t *cs = cp_find_section((const struct mach_header_64 *)(uintptr_t)im->base, "__TEXT", "__cstring", &csz);
+    if (cs && csz) {
+        static const char *const keys[] = {"steam", "dlc", "ep1", "addon", "additional", "content", "init", "appid", "fail", "err", "install", "own", "subscr", "2138", "1091"};
+        size_t pos = 0;
+        int shown = 0;
+        while (pos < csz && shown < 48) {
+            const char *st = (const char *)(cs + pos);
+            size_t len = strnlen(st, csz - pos);
+            if (len >= 3 && len < 160) {
+                int match = 0;
+                for (size_t k = 0; k < sizeof(keys)/sizeof(keys[0]) && !match; k++) {
+                    size_t kl = strlen(keys[k]);
+                    for (size_t a = 0; a + kl <= len && !match; a++) {
+                        size_t b = 0;
+                        while (b < kl) {
+                            unsigned char c1 = (unsigned char)st[a + b];
+                            unsigned char c2 = (unsigned char)keys[k][b];
+                            if (c1 >= 'A' && c1 <= 'Z') c1 += 32;
+                            if (c1 != c2) break;
+                            b++;
+                        }
+                        if (b == kl) match = 1;
+                    }
+                }
+                if (match) { shown++; tl_log("cyberpunk: gss str: %s", st); }
+            }
+            pos += len + 1;
+        }
     }
     if (tx && sa && sa >= (uint64_t)(uintptr_t)tx && sa + 32 <= (uint64_t)(uintptr_t)(tx + tsz)) {
         const uint32_t *p = (const uint32_t *)(uintptr_t)sa;
@@ -1016,8 +1134,10 @@ static void cyberpunk_fixups(TlImage *im) {
     if (!im || !im->path || !im->base) return;
     if (strstr(im->path, "libGameServicesSteam.dylib")) {
         int f1 = 0, f2 = 0;
+        g_gss_skip_log = 1;
         uint64_t sa = image_export(im, "_SignIn", &f1);
         uint64_t ia = image_export(im, "_Initialize", &f2);
+        g_gss_skip_log = 0;
         cp_dump_gss(im, sa, ia);
         if (!f1 || !f2 || !sa || !ia) {
             tl_log("cyberpunk: steam sign-in patch skipped (exports _SignIn=%d _Initialize=%d)", f1, f2);
@@ -3483,6 +3603,12 @@ static pid_t rt_CreateSimpleProcess(void *command, unsigned flags, char **env, c
 
 /* Functions of an app's own libraries answered here instead (imports from other libraries only). */
 static void *guest_override(const char *install_name, const char *sym) {
+    if (install_name && strstr(install_name, "libGameServicesSteam")) {
+        static int gss_imp_n;
+        void *s = gss_override(sym);
+        if (gss_imp_n < 64) { gss_imp_n++; tl_log("gss: import %s (%s)", sym, s ? "wrapped" : "pass"); }
+        if (s) return s;
+    }
     if (install_name && strstr(install_name, "libsteam_api")) {
         void *s = steam_override(sym);
         if (s) {

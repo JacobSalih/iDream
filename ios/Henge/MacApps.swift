@@ -66,10 +66,19 @@ struct MacApp: Identifiable, Hashable {
     }
 }
 
+struct MacTarArchive: Identifiable, Hashable {
+    let url: URL
+    let size: Int64
+    var id: String { url.path }
+    var name: String { url.lastPathComponent }
+    var sizeText: String { ByteCountFormatter.string(fromByteCount: size, countStyle: .file) }
+}
+
 @MainActor
 final class MacAppsStore: ObservableObject {
     static let shared = MacAppsStore()
     @Published private(set) var apps: [MacApp] = []
+    @Published private(set) var archives: [MacTarArchive] = []
     @Published var busy: String?
     @Published var problem: String?
 
@@ -86,13 +95,22 @@ final class MacAppsStore: ObservableObject {
             try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
             try? fm.createDirectory(at: shared, withIntermediateDirectories: true)
             var candidates: [URL] = []
+            var tarCandidates: [URL] = []
             for dir in [folder, shared] {
-                let items = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+                let items = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey])) ?? []
                 for item in items where !item.lastPathComponent.hasPrefix(".") && item.pathExtension != "txt" {
+                    if item.pathExtension.lowercased() == "tar" {
+                        tarCandidates.append(item)
+                        continue
+                    }
                     candidates.append(item)
                     if dir == shared && item.pathExtension.lowercased() != "app" && item.lastPathComponent != "MacHome" {
-                        let sub = (try? fm.contentsOfDirectory(at: item, includingPropertiesForKeys: nil)) ?? []
-                        candidates.append(contentsOf: sub.filter { $0.pathExtension.lowercased() == "app" })
+                        let sub = (try? fm.contentsOfDirectory(at: item, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+                        for s in sub where !s.lastPathComponent.hasPrefix(".") {
+                            let ext = s.pathExtension.lowercased()
+                            if ext == "app" { candidates.append(s) }
+                            else if ext == "tar" { tarCandidates.append(s) }
+                        }
                     }
                 }
             }
@@ -100,12 +118,77 @@ final class MacAppsStore: ObservableObject {
             let found = candidates.filter { seen.insert($0.standardizedFileURL.path).inserted }
                 .compactMap(MacApp.init(url:))
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            await MainActor.run { self.apps = found }
+            var seenTar = Set<String>()
+            let foundTars = tarCandidates.filter { seenTar.insert($0.standardizedFileURL.path).inserted }
+                .map { u -> MacTarArchive in
+                    let sz = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+                    return MacTarArchive(url: u, size: sz)
+                }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            await MainActor.run {
+                self.apps = found
+                self.archives = foundTars
+            }
         }
     }
 
-    /// A .dmg (its apps and programs are copied out), an .app, or a lone program.
+    func extractTar(_ url: URL, deleteAfter: Bool) {
+        guard busy == nil else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        let name = url.lastPathComponent
+        busy = L10n.format("Extracting %@…", name)
+        problem = nil
+        let folder = Self.folder
+        let srcDir = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+        let sharedPath = Sharing.folder.resolvingSymlinksInPath().standardizedFileURL.path
+        let inShared = (srcDir == sharedPath || srcDir.hasPrefix(sharedPath + "/"))
+        let dest = inShared ? url.deletingLastPathComponent() : folder
+        Task.detached(priority: .userInitiated) {
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            try? FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+            let poller = Task {
+                while !Task.isCancelled {
+                    var d: UInt64 = 0
+                    var t: UInt64 = 0
+                    henge_tl_tar_progress(&d, &t)
+                    if t > 0 {
+                        let pct = min(100, Int((Double(d) / Double(t)) * 100.0))
+                        let ds = ByteCountFormatter.string(fromByteCount: Int64(min(d, UInt64(Int64.max))), countStyle: .file)
+                        let ts = ByteCountFormatter.string(fromByteCount: Int64(min(t, UInt64(Int64.max))), countStyle: .file)
+                        await MainActor.run {
+                            if !Task.isCancelled && self.busy != nil {
+                                self.busy = L10n.format("Extracting %@… %@ (%@ / %@)", name, "\(pct)%", ds, ts)
+                            }
+                        }
+                    }
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                }
+            }
+            var err = [CChar](repeating: 0, count: 512)
+            let n = henge_tl_import_tar(url.path, dest.path, &err, err.count)
+            poller.cancel()
+            var trouble: String?
+            if n <= 0 {
+                trouble = String(cString: err)
+            } else if deleteAfter {
+                try? FileManager.default.removeItem(at: url)
+            }
+            HengeLog.log("macapps", "tar \(name) -> \(dest.path): \(n) entries\(n <= 0 ? " (\(trouble ?? ""))" : "")\(n > 0 && deleteAfter ? " (deleted archive)" : "")")
+            let found = trouble
+            await MainActor.run {
+                self.busy = nil
+                self.problem = found
+                self.reload()
+            }
+        }
+    }
+
+    /// A .dmg (its apps and programs are copied out), a .tar (unpacked preserving symlinks & +x), an .app, or a lone program.
     func bring(in url: URL) {
+        if url.pathExtension.lowercased() == "tar" {
+            extractTar(url, deleteAfter: false)
+            return
+        }
         let scoped = url.startAccessingSecurityScopedResource()
         busy = L10n.format("Importing %@…", url.lastPathComponent)
         problem = nil
@@ -163,6 +246,7 @@ struct MacAppsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var interfaceLocale
     @State private var picking = false
+    @State private var pendingTar: MacTarArchive?
 
     var body: some View {
         let _ = interfaceLocale
@@ -175,7 +259,27 @@ struct MacAppsView: View {
                         .padding(.horizontal, 4).padding(.bottom, 12)
                     if let busy = store.busy { NoticeRow(symbol: "arrow.down.circle.fill", text: busy) }
                     if let problem = store.problem { NoticeRow(symbol: "exclamationmark.triangle.fill", text: problem, tint: Desk.warn) }
-                    if store.apps.isEmpty && store.busy == nil {
+                    if !store.archives.isEmpty {
+                        DeskHeading(L10n.text("Archives (.tar)"))
+                        ForEach(store.archives) { tar in
+                            Button { pendingTar = tar } label: {
+                                HStack(spacing: 14) {
+                                    Image(systemName: "doc.zipper").font(.system(size: 22)).foregroundStyle(Desk.accent).frame(width: 34)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(tar.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Desk.text).lineLimit(1)
+                                        Text(L10n.format("Tap to extract (%@)", tar.sizeText)).font(.system(size: 13)).foregroundStyle(Desk.dim).lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "arrow.down.doc").font(.system(size: 15, weight: .semibold)).foregroundStyle(Desk.faint)
+                                }
+                                .padding(16).deskCard()
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(store.busy != nil)
+                            .padding(.bottom, 10)
+                        }
+                    }
+                    if store.apps.isEmpty && store.archives.isEmpty && store.busy == nil {
                         VStack(spacing: 10) {
                             Image(systemName: "shippingbox").font(.system(size: 34)).foregroundStyle(Desk.faint)
                             Text(L10n.text("No Imported Programs")).font(.system(size: 17, weight: .semibold))
@@ -201,8 +305,23 @@ struct MacAppsView: View {
                     Button { picking = true } label: { Image(systemName: "plus") }.accessibilityLabel(L10n.text("Import Mac App"))
                 }
             }
-            .fileImporter(isPresented: $picking, allowedContentTypes: [.diskImage, .applicationBundle, .folder, .unixExecutable, .data]) { result in
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.diskImage, .applicationBundle, .folder, .unixExecutable, .data] + [UTType(filenameExtension: "tar")].compactMap { $0 }) { result in
                 if case let .success(url) = result { store.bring(in: url) }
+            }
+            .confirmationDialog(
+                L10n.format("Extract \"%@\"?", pendingTar?.name ?? ""),
+                isPresented: Binding(get: { pendingTar != nil }, set: { if !$0 { pendingTar = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button(L10n.text("Extract & Delete Archive")) {
+                    if let tar = pendingTar { pendingTar = nil; store.extractTar(tar.url, deleteAfter: true) }
+                }
+                Button(L10n.text("Extract & Keep Archive")) {
+                    if let tar = pendingTar { pendingTar = nil; store.extractTar(tar.url, deleteAfter: false) }
+                }
+                Button(L10n.text("Cancel"), role: .cancel) { pendingTar = nil }
+            } message: {
+                Text(L10n.text("Unpacks files, symlinks, and executable permissions right in place."))
             }
             .onAppear { store.reload() }
         }
@@ -252,6 +371,7 @@ struct MacAppRunView: View {
     @State private var result: RunResult?
     @State private var confirmDelete = false
     @State private var showScreen = false
+    @AppStorage("henge.tl.poolGB") private var poolGB = 8
 
     var body: some View {
         let _ = interfaceLocale
@@ -288,8 +408,20 @@ struct MacAppRunView: View {
                     }
                 }
                 if app.canOpenWindowed {
-                    Button(L10n.text("Open Window (Experimental)")) { showScreen = true }
-                        .buttonStyle(DeskButtonStyle()).disabled(henge_tl_ran_program() != 0).padding(.top, 16)
+                    DeskHeading(L10n.text("Memory Pool"))
+                    Picker(L10n.text("Memory Pool"), selection: $poolGB) {
+                        Text("4 GB").tag(4)
+                        Text("8 GB").tag(8)
+                        Text("12 GB").tag(12)
+                        Text("16 GB").tag(16)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.bottom, 4)
+                    Button(L10n.text("Open Window (Experimental)")) {
+                        setenv("TL_CYBERPUNK_POOL_GB", String(poolGB), 1)
+                        showScreen = true
+                    }
+                        .buttonStyle(DeskButtonStyle()).disabled(henge_tl_ran_program() != 0).padding(.top, 12)
                     Text(L10n.text("Only one app can run per iDream launch. Tap to left-click, scroll with one finger, drag with two fingers, and long-press to right-click; use the keyboard button to type. Swipe up to force-quit iDream when finished."))
                         .font(.system(size: 13)).foregroundStyle(Desk.dim).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
                 }

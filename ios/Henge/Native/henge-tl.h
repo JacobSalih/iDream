@@ -8,6 +8,8 @@
 /* Copies what a .dmg holds at its top level into dir: every .app folder, and every lone Mach-O program. Returns how
    many it copied (0 if the image holds neither), or -1 with a reason in err. */
 int henge_tl_import_dmg(const char *dmg, const char *dir, char *err, size_t errlen);
+int henge_tl_import_tar(const char *tar_path, const char *dest_dir, char *err, size_t errlen);
+void henge_tl_tar_progress(unsigned long long *done, unsigned long long *total);
 
 /* What an app or program is. kind: what its code needs, worst first (an app linking AppKit is HENGE_TL_APPKIT even
    if it also links Foundation). 0, or -1 with a reason in err. */

@@ -165,7 +165,7 @@ static void checkClipboard(void) {
     });
 }
 
-static NSString *mountPoint(void) { return [NSHomeDirectory() stringByAppendingPathComponent:@"Henge"]; }
+static NSString *mountPoint(void) { return [NSHomeDirectory() stringByAppendingPathComponent:@"iDream"]; }
 
 static void keepMounted(void) {
     NSString *point = mountPoint();
@@ -175,7 +175,7 @@ static void keepMounted(void) {
     if (folder.st_dev != parent.st_dev) return;
     NSTask *task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:@"/sbin/mount_webdav"];
-    task.arguments = @[ @"-S", @"-v", @"Henge", @"http://" HOST "/", point ];
+    task.arguments = @[ @"-S", @"-v", @"iDream", @"http://" HOST "/", point ];
     task.standardOutput = NSFileHandle.fileHandleWithNullDevice;
     task.standardError = NSFileHandle.fileHandleWithNullDevice;
     [task launchAndReturnError:NULL];

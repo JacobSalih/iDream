@@ -373,7 +373,7 @@ static int do_propfind(Conn *c, Request *r) {
     adds(&t, "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">");
     const char *slash = strrchr(r->path, '/');
     int is_root = strcmp(r->path, "/") == 0;
-    add_entry(&t, r->path, is_root ? "Henge" : (slash && slash[1] ? slash + 1 : r->path), &st, is_root);
+    add_entry(&t, r->path, is_root ? "iDream" : (slash && slash[1] ? slash + 1 : r->path), &st, is_root);
     if (S_ISDIR(st.st_mode) && r->depth != 0) {
         DIR *d = opendir(local);
         struct dirent *e;

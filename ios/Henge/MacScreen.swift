@@ -878,7 +878,18 @@ struct MacAppScreen: View {
     @State private var loadFailure: String?
     @State private var started = false
     @State private var trackpad = UserDefaults.standard.object(forKey: MacScreenUIView.trackpadKey) as? Bool ?? true
-    private let screen = MacAppScreen.screenSize()
+    @AppStorage("henge.tl.resAuto") private var resAuto = true
+    @AppStorage("henge.tl.resW") private var resW = 1376
+    @AppStorage("henge.tl.resH") private var resH = 1032
+
+    private var screen: CGSize {
+        if resAuto { return MacAppScreen.screenSize() }
+        return CGSize(width: CGFloat(max(640, min(5120, resW))), height: CGFloat(max(480, min(3200, resH))))
+    }
+
+    private var screenScale: CGFloat {
+        resAuto ? min(UIScreen.main.scale, 2) : 1.0
+    }
 
     /// The Mac's screen in points: the device's long side by short side, made a little larger than the device so
     /// a desktop app has room (it is shown scaled down to fit).
@@ -926,7 +937,8 @@ struct MacAppScreen: View {
         guard !started else { return }
         started = true
         // 2x at most: the Mac's screen is shown scaled down to fit, and the app draws in software
-        henge_tl_app_set_screen(screen.width, screen.height, min(UIScreen.main.scale, 2))
+        henge_tl_app_set_screen(screen.width, screen.height, screenScale)
+        HengeLog.log("macapps", "screen \(Int(screen.width))x\(Int(screen.height)) scale=\(screenScale) auto=\(resAuto)")
         henge_tl_app_on_change { MacScreenHub.shared.view?.refresh() }
         let path = app.url.path
         HengeLog.log("macapps", "opening \(app.name) with windows (\(path))")

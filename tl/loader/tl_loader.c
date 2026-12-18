@@ -3702,6 +3702,81 @@ static int rt_system(const char *command) {
     errno = EPERM;
     return -1;
 }
+static int g_tl_logged_cpu = 0;
+static int g_tl_logged_mem = 0;
+
+static int tl_env_int_clamped(const char *key, int lo, int hi) {
+    const char *v = getenv(key);
+    if (!v || !*v) return 0;
+    int n = atoi(v);
+    if (n < lo) return 0;
+    return n > hi ? hi : n;
+}
+
+static int tl_write_sysctl_val(void *oldp, size_t *oldlenp, uint64_t val, int is_64) {
+    size_t need = is_64 ? sizeof(uint64_t) : sizeof(int);
+    if (!oldlenp) { errno = EINVAL; return -1; }
+    if (!oldp) { *oldlenp = need; return 0; }
+    if (*oldlenp < need) { *oldlenp = need; errno = ENOMEM; return -1; }
+    if (is_64) {
+        memcpy(oldp, &val, sizeof(uint64_t));
+    } else {
+        int iv = (int)val;
+        memcpy(oldp, &iv, sizeof(int));
+    }
+    *oldlenp = need;
+    return 0;
+}
+
+static int rt_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
+    if (name && !newp && newlen == 0) {
+        int cores = tl_env_int_clamped("TL_CPU_CORES", 1, 64);
+        int mem_gb = tl_env_int_clamped("TL_MEM_GB", 1, 128);
+        if (cores > 0 && (!strcmp(name, "hw.ncpu") || !strcmp(name, "hw.physicalcpu") ||
+                          !strcmp(name, "hw.physicalcpu_max") || !strcmp(name, "hw.logicalcpu") ||
+                          !strcmp(name, "hw.logicalcpu_max") || !strcmp(name, "hw.activecpu"))) {
+            if (!g_tl_logged_cpu) { g_tl_logged_cpu = 1; tl_log("sysctlbyname %s -> %d cores", name, cores); }
+            return tl_write_sysctl_val(oldp, oldlenp, (uint64_t)cores, 0);
+        }
+        if (mem_gb > 0 && !strcmp(name, "hw.memsize")) {
+            if (!g_tl_logged_mem) { g_tl_logged_mem = 1; tl_log("sysctlbyname %s -> %d GB", name, mem_gb); }
+            return tl_write_sysctl_val(oldp, oldlenp, (uint64_t)mem_gb << 30, 1);
+        }
+    }
+    return sysctlbyname(name, oldp, oldlenp, newp, newlen);
+}
+
+static int rt_sysctl(int *mib, u_int namelen, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
+    if (mib && namelen == 2 && mib[0] == CTL_HW && !newp && newlen == 0) {
+        int cores = tl_env_int_clamped("TL_CPU_CORES", 1, 64);
+        int mem_gb = tl_env_int_clamped("TL_MEM_GB", 1, 128);
+        if (cores > 0 && (mib[1] == HW_NCPU
+#ifdef HW_AVAILCPU
+                          || mib[1] == HW_AVAILCPU
+#endif
+                          )) {
+            if (!g_tl_logged_cpu) { g_tl_logged_cpu = 1; tl_log("sysctl HW_NCPU -> %d cores", cores); }
+            return tl_write_sysctl_val(oldp, oldlenp, (uint64_t)cores, 0);
+        }
+        if (mem_gb > 0 && mib[1] == HW_MEMSIZE) {
+            if (!g_tl_logged_mem) { g_tl_logged_mem = 1; tl_log("sysctl HW_MEMSIZE -> %d GB", mem_gb); }
+            return tl_write_sysctl_val(oldp, oldlenp, (uint64_t)mem_gb << 30, 1);
+        }
+    }
+    return sysctl(mib, namelen, oldp, oldlenp, newp, newlen);
+}
+
+static long rt_sysconf(int name) {
+    if (name == _SC_NPROCESSORS_ONLN || name == _SC_NPROCESSORS_CONF) {
+        int cores = tl_env_int_clamped("TL_CPU_CORES", 1, 64);
+        if (cores > 0) {
+            if (!g_tl_logged_cpu) { g_tl_logged_cpu = 1; tl_log("sysconf NPROCESSORS -> %d cores", cores); }
+            return (long)cores;
+        }
+    }
+    return sysconf(name);
+}
+
 static FILE *g_popen_files[16];
 static FILE *rt_popen(const char *command, const char *mode) {
     char *argv[] = {"/bin/sh", "-c", (char *)command, NULL};
@@ -3709,7 +3784,13 @@ static FILE *rt_popen(const char *command, const char *mode) {
     if (command && mode && mode[0] == 'r' && strstr(command, "system_profiler") && strstr(command, "SPDisplaysDataType")) {
         int fds[2];
         if (!pipe(fds)) {
+            char gpubuf[128];
+            int gpu_cores = tl_env_int_clamped("TL_GPU_CORES", 1, 128);
             const char *gpu = "      Chipset Model: Apple GPU\n";
+            if (gpu_cores > 0) {
+                snprintf(gpubuf, sizeof(gpubuf), "      Chipset Model: Apple GPU\n      Total Number of Cores: %d\n", gpu_cores);
+                gpu = gpubuf;
+            }
             (void)!write(fds[1], gpu, strlen(gpu));
             close(fds[1]);
             FILE *f = fdopen(fds[0], "r");
@@ -4630,6 +4711,9 @@ void *tl_runtime_lookup(const char *sym) {
         {"_vfork", (void *)rt_fork},
         {"_system", (void *)rt_system},
         {"_popen", (void *)rt_popen},
+        {"_sysctlbyname", (void *)rt_sysctlbyname},
+        {"_sysctl", (void *)rt_sysctl},
+        {"_sysconf", (void *)rt_sysconf},
         {"_pclose", (void *)rt_pclose},
     };
     for (size_t i = 0; i < sizeof table / sizeof *table; i++)

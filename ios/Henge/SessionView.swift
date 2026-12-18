@@ -777,7 +777,7 @@ struct SessionView: View {
                     }
 
                     Button {
-                        UIPasteboard.general.string = "sudo sh -c 'rm -rf /var/db/fpsd/adi/* /Users/Shared/adi/*' && rm -rf ~/Library/Caches/com.apple.akd* ~/Library/Caches/com.apple.authkit* ~/Library/Caches/com.apple.AppleMediaServices* ~/Library/Caches/CloudKit/com.apple.akd* 2>/dev/null; sudo killall -9 adid akd accountsd appleaccountd followupd apsd cloudd 2>/dev/null; echo \"done\""
+                        UIPasteboard.general.string = "sudo sh -c 'rm -rf \"/var/root/Library/Application Support/com.apple.adid\"/* /var/db/adi/* /var/db/fpsd/adi/* /Users/Shared/adi/*' && rm -rf ~/Library/Caches/com.apple.akd* ~/Library/Caches/com.apple.authkit* ~/Library/Caches/com.apple.AppleMediaServices* ~/Library/Caches/CloudKit/com.apple.akd* 2>/dev/null; sudo killall -9 adid akd accountsd appleaccountd followupd apsd cloudd 2>/dev/null; echo \"done\""
                         copiedTerminalTag = "appleid"
                     } label: {
                         HStack {
@@ -791,6 +791,24 @@ struct SessionView: View {
                             Spacer()
                             Image(systemName: copiedTerminalTag == "appleid" ? "checkmark.circle.fill" : "doc.on.doc")
                                 .foregroundStyle(copiedTerminalTag == "appleid" ? Color.green : Color.accentColor)
+                        }
+                    }
+
+                    Button {
+                        UIPasteboard.general.string = "printf \"Drag game folder and press Enter: \"; IFS= read -r s; s=$(printf '%s' \"$s\" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e \"s/^'\\(.*\\)'$/\\1/\" -e 's/^\"\\(.*\\)\"$/\\1/' -e 's/\\\\\\(.\\)/\\1/g'); s=\"${s%/}\"; if [ -d \"$s\" ]; then if mount | grep -q \" on $HOME/iDream \"; then r=\"$HOME/iDream\"; elif mount | grep -q \" on $HOME/Henge \"; then r=\"$HOME/Henge\"; elif [ -d \"$HOME/iDream\" ]; then r=\"$HOME/iDream\"; else r=\"$HOME/Henge\"; fi; dst=\"$r/$(basename \"$s\")\"; mkdir -p \"$dst\"; for item in \"$s\"/*; do [ -e \"$item\" ] || continue; b=$(basename \"$item\"); case \"$b\" in *.app) echo \"tar $b\"; COPYFILE_DISABLE=1 tar -cf \"$dst/${b%.app}.tar\" -C \"$s\" \"$b\" ;; *) echo \"cp $b\"; COPYFILE_DISABLE=1 cp -Rp \"$item\" \"$dst/\" ;; esac; done; echo \"Done -> $dst\"; else echo \"Not a folder: $s\"; fi"
+                        copiedTerminalTag = "packgame"
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(copiedTerminalTag == "packgame" ? L10n.text("Copied: Pack & Copy Game to Share") : L10n.text("Pack & Copy Game to Share"))
+                                    .font(.system(size: 15, weight: .medium))
+                                Text(L10n.text("Packs .app bundles into .tar and copies the full game folder to iDream/Henge share"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: copiedTerminalTag == "packgame" ? "checkmark.circle.fill" : "doc.on.doc")
+                                .foregroundStyle(copiedTerminalTag == "packgame" ? Color.green : Color.accentColor)
                         }
                     }
                 }

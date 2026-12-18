@@ -1800,6 +1800,32 @@ TL_SVT(2, "stats")
 TL_SVT(3, "friends")
 TL_SVT(4, "utils")
 TL_SVT(5, "apps")
+static pthread_mutex_t g_steam_cb_lock = PTHREAD_MUTEX_INITIALIZER;
+struct tl_steam_cb_ent { void *cb; int id; };
+struct tl_steam_cr_ent { void *cb; uint64_t call; int delivered; };
+static struct tl_steam_cb_ent g_steam_cbs[32];
+static struct tl_steam_cr_ent g_steam_crs[32];
+static uint64_t g_steam_next_call = 1;
+static int g_steam_stats_pending;
+
+static int tl_steam_stats_req_current(void *self) {
+    (void)self;
+    pthread_mutex_lock(&g_steam_cb_lock);
+    g_steam_stats_pending = 1;
+    pthread_mutex_unlock(&g_steam_cb_lock);
+    tl_log("steamworks: RequestCurrentStats -> 1 (queued 1101)");
+    return 1;
+}
+
+static uint64_t tl_steam_user_req_ticket(void *self, void *data, int cb_data) {
+    (void)self;
+    pthread_mutex_lock(&g_steam_cb_lock);
+    uint64_t h = 0x4541540000000000ULL | (g_steam_next_call++);
+    pthread_mutex_unlock(&g_steam_cb_lock);
+    tl_log("steamworks: user[21] RequestEncryptedAppTicket(data=%p, sz=%d) -> call=%#llx", data, cb_data, (unsigned long long)h);
+    return h;
+}
+
 static void tl_steam_init_tables(void) {
     for (int i = 0; i < 64; i++) {
         tl_steam_client_vt[i] = tl_svt_0[i];
@@ -1811,6 +1837,8 @@ static void tl_steam_init_tables(void) {
     }
     tl_steam_user_vt[1] = (void *)tl_steam_ret1;                /* +0x08 BLoggedOn */
     tl_steam_user_vt[2] = (void *)tl_steam_user_get_id;         /* +0x10 GetSteamID */
+    tl_steam_stats_vt[0] = (void *)tl_steam_stats_req_current;  /* +0x00 RequestCurrentStats */
+    tl_steam_user_vt[21] = (void *)tl_steam_user_req_ticket;    /* +0xa8 RequestEncryptedAppTicket */
     tl_steam_user_vt[22] = (void *)tl_steam_user_get_ticket;    /* +0xb0 GetEncryptedAppTicket */
     tl_steam_friends_vt[0] = (void *)tl_steam_friends_name;     /* +0x00 GetPersonaName */
     tl_steam_friends_vt[43] = (void *)tl_steam_ret1;            /* +0x158 SetRichPresence */
@@ -1867,15 +1895,100 @@ static void *tl_steam_context_init(void *raw_ctx) {
 static void tl_steam_run_callbacks(void) {
     static int n;
     n++;
-    if (n == 1 || n == 100 || n == 1000) tl_log("steamworks: RunCallbacks #%d", n);
+    if (n == 1 || n == 100 || n == 1000 || n == 10000 || (n % 50000) == 0)
+        tl_log("steamworks: RunCallbacks #%d", n);
+    void *stats_cb = NULL;
+    void *ticket_cbs[8];
+    uint64_t ticket_calls[8];
+    int nt = 0;
+    pthread_mutex_lock(&g_steam_cb_lock);
+    if (g_steam_stats_pending) {
+        for (int i = 0; i < 32; i++) {
+            if (g_steam_cbs[i].cb && g_steam_cbs[i].id == 1101) {
+                stats_cb = g_steam_cbs[i].cb;
+                break;
+            }
+        }
+        if (stats_cb) g_steam_stats_pending = 0;
+    }
+    for (int i = 0; i < 32 && nt < 8; i++) {
+        if (g_steam_crs[i].cb && !g_steam_crs[i].delivered && (g_steam_crs[i].call >> 40) == 0x454154ULL) {
+            g_steam_crs[i].delivered = 1;
+            ticket_cbs[nt] = g_steam_crs[i].cb;
+            ticket_calls[nt] = g_steam_crs[i].call;
+            nt++;
+        }
+    }
+    pthread_mutex_unlock(&g_steam_cb_lock);
+    if (stats_cb) {
+        void **vt = *(void ***)stats_cb;
+        if (vt && vt[0] && vt[2]) {
+            int sz = ((int (*)(void *))vt[2])(stats_cb);
+            tl_log("steamworks: firing UserStatsReceived_t cb=%p sz=%d", stats_cb, sz);
+            if (sz == 20) {
+                struct { uint64_t game; int32_t res; uint64_t user; } __attribute__((packed)) p = { 1091500ULL, 1, 0x0110000100000001ULL };
+                ((void (*)(void *, void *))vt[0])(stats_cb, &p);
+            } else if (sz == 24) {
+                struct { uint64_t game; int32_t res; int32_t pad; uint64_t user; } p = { 1091500ULL, 1, 0, 0x0110000100000001ULL };
+                ((void (*)(void *, void *))vt[0])(stats_cb, &p);
+            } else {
+                tl_log("steamworks: skip UserStatsReceived_t unexpected sz=%d", sz);
+            }
+        }
+    }
+    for (int i = 0; i < nt; i++) {
+        void *cb = ticket_cbs[i];
+        void **vt = *(void ***)cb;
+        if (vt && vt[1] && vt[2]) {
+            int sz = ((int (*)(void *))vt[2])(cb);
+            tl_log("steamworks: firing EncryptedAppTicketResponse_t call=%#llx cb=%p sz=%d", (unsigned long long)ticket_calls[i], cb, sz);
+            if (sz == 4) {
+                int32_t eres = 2; /* k_EResultFail */
+                ((void (*)(void *, void *, _Bool, uint64_t))vt[1])(cb, &eres, (_Bool)0, ticket_calls[i]);
+            } else {
+                tl_log("steamworks: skip EncryptedAppTicketResponse_t unexpected sz=%d", sz);
+            }
+        }
+    }
 }
 static void tl_steam_reg_cb(void *cb, int id) {
+    if (cb) {
+        ((uint8_t *)cb)[8] |= 1;
+        memcpy((uint8_t *)cb + 12, &id, 4);
+        pthread_mutex_lock(&g_steam_cb_lock);
+        for (int i = 0; i < 32; i++) {
+            if (!g_steam_cbs[i].cb) { g_steam_cbs[i].cb = cb; g_steam_cbs[i].id = id; break; }
+        }
+        pthread_mutex_unlock(&g_steam_cb_lock);
+    }
     static int n;
     if (n < 32) { n++; tl_log("steamworks: RegisterCallback cb=%p id=%d", cb, id); }
 }
+static void tl_steam_unreg_cb(void *cb) {
+    pthread_mutex_lock(&g_steam_cb_lock);
+    for (int i = 0; i < 32; i++)
+        if (g_steam_cbs[i].cb == cb) { g_steam_cbs[i].cb = NULL; g_steam_cbs[i].id = 0; }
+    pthread_mutex_unlock(&g_steam_cb_lock);
+}
 static void tl_steam_reg_cr(void *cb, uint64_t h) {
+    if (cb) {
+        ((uint8_t *)cb)[8] |= 1;
+        pthread_mutex_lock(&g_steam_cb_lock);
+        for (int i = 0; i < 32; i++) {
+            if (!g_steam_crs[i].cb || g_steam_crs[i].cb == cb) {
+                g_steam_crs[i].cb = cb; g_steam_crs[i].call = h; g_steam_crs[i].delivered = 0; break;
+            }
+        }
+        pthread_mutex_unlock(&g_steam_cb_lock);
+    }
     static int n;
     if (n < 32) { n++; tl_log("steamworks: RegisterCallResult cb=%p call=%#llx", cb, (unsigned long long)h); }
+}
+static void tl_steam_unreg_cr(void *cb, uint64_t h) {
+    pthread_mutex_lock(&g_steam_cb_lock);
+    for (int i = 0; i < 32; i++)
+        if (g_steam_crs[i].cb == cb && g_steam_crs[i].call == h) { g_steam_crs[i].cb = NULL; g_steam_crs[i].call = 0; }
+    pthread_mutex_unlock(&g_steam_cb_lock);
 }
 static void *steam_override(const char *sym) {
     static const struct { const char *name; void *fn; } map[] = {
@@ -1891,9 +2004,9 @@ static void *steam_override(const char *sym) {
         {"_SteamInternal_FindOrCreateUserInterface", (void *)tl_steam_find_iface},
         {"_SteamAPI_RunCallbacks", (void *)tl_steam_run_callbacks},
         {"_SteamAPI_RegisterCallback", (void *)tl_steam_reg_cb},
-        {"_SteamAPI_UnregisterCallback", (void *)tl_steam_noop},
+        {"_SteamAPI_UnregisterCallback", (void *)tl_steam_unreg_cb},
         {"_SteamAPI_RegisterCallResult", (void *)tl_steam_reg_cr},
-        {"_SteamAPI_UnregisterCallResult", (void *)tl_steam_noop},
+        {"_SteamAPI_UnregisterCallResult", (void *)tl_steam_unreg_cr},
     };
     for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++)
         if (!strcmp(sym, map[i].name)) return map[i].fn;

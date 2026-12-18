@@ -177,18 +177,26 @@ enum HardwareKeys {
 enum PointerLock {
     private static var wanted = false
     private static var patched: Set<ObjectIdentifier> = []
+    static var isWanted: Bool { wanted }
+    static var isLocked: Bool {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.contains { $0.pointerLockState?.isLocked == true }
+    }
 
     static func set(_ on: Bool) {
         wanted = on
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         for window in windows {
-            guard let root = window.rootViewController else { continue }
-            let kind: AnyClass = type(of: root)
-            if patched.insert(ObjectIdentifier(kind)).inserted {
-                let answer: @convention(block) (UIViewController) -> Bool = { _ in wanted }
-                class_replaceMethod(kind, #selector(getter: UIViewController.prefersPointerLocked), imp_implementationWithBlock(answer), "B@:")
+            var vc = window.rootViewController
+            while let current = vc {
+                let kind: AnyClass = type(of: current)
+                if patched.insert(ObjectIdentifier(kind)).inserted {
+                    let answer: @convention(block) (UIViewController) -> Bool = { _ in wanted }
+                    class_replaceMethod(kind, #selector(getter: UIViewController.prefersPointerLocked), imp_implementationWithBlock(answer), "B@:")
+                }
+                current.setNeedsUpdateOfPrefersPointerLocked()
+                vc = current.presentedViewController
             }
-            root.setNeedsUpdateOfPrefersPointerLocked()
         }
     }
 

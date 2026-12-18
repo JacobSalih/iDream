@@ -7,8 +7,13 @@ import GameController
 /// the iOS keyboard as a Mac keyboard.
 final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPointerInteractionDelegate {
     private var pointerInteractionRef: UIPointerInteraction?
-    private var mouseObserver: NSObjectProtocol?
-    private var attachedMouse: GCMouse?
+    private var observers: [NSObjectProtocol] = []
+    private var attachedMice: [GCMouse] = []
+    private var gcButtons: Int = 0
+    private var lastGcClick = Date.distantPast
+    private var lastGcClickAt = CGPoint.zero
+    private var lastGcClickButton: Int = -1
+    private var lastGcClickCount: Int32 = 1
     var onCursorStateChange: (() -> Void)?
     private let stage = CALayer()
     private var holders: [CALayer] = []
@@ -118,33 +123,154 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UI
     }
 
     deinit {
-        if let obs = mouseObserver { NotificationCenter.default.removeObserver(obs) }
-        attachedMouse?.mouseInput?.mouseMovedHandler = nil
+        detachInput()
     }
 
-    func refreshCursorState() {
+    func refreshCursorState(requestLock: Bool = true) {
         let hide = henge_tl_app_cursor_hidden() != 0 || henge_tl_app_mouse_locked() != 0
         if hide { arrow.isHidden = true }
+        else if PointerLock.isLocked { arrow.isHidden = false }
         pointerInteractionRef?.invalidate()
+        if requestLock && window != nil { PointerLock.set(true) }
         onCursorStateChange?()
     }
 
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
-        if henge_tl_app_cursor_hidden() != 0 || henge_tl_app_mouse_locked() != 0 {
+        if henge_tl_app_cursor_hidden() != 0 || henge_tl_app_mouse_locked() != 0 || PointerLock.isLocked {
             if #available(iOS 15.0, *) { return UIPointerStyle.hidden() }
         }
         return nil
     }
 
-    private func bindGCMouse(_ mouse: GCMouse?) {
-        attachedMouse?.mouseInput?.mouseMovedHandler = nil
-        attachedMouse = mouse
-        mouse?.mouseInput?.mouseMovedHandler = { _, dx, dy in
-            DispatchQueue.main.async {
-                guard henge_tl_app_mouse_locked() != 0 else { return }
-                henge_tl_app_mouse_delta(Double(dx), Double(-dy), 0)
-            }
+    private func attachInput() {
+        guard observers.isEmpty else {
+            GCMouse.mice().forEach(attachMouse)
+            return
         }
+        GCMouse.mice().forEach(attachMouse)
+        observers.append(NotificationCenter.default.addObserver(forName: .GCMouseDidConnect, object: nil, queue: .main) { [weak self] n in
+            guard let self else { return }
+            if let m = n.object as? GCMouse { self.attachMouse(m) }
+            else { GCMouse.mice().forEach(self.attachMouse) }
+            if self.window != nil { PointerLock.set(true) }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: .GCMouseDidDisconnect, object: nil, queue: .main) { [weak self] n in
+            guard let self, let m = n.object as? GCMouse else { return }
+            self.detachMouse(m)
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: UIPointerLockState.didChangeNotification, object: nil, queue: .main) { [weak self] note in
+            let scene = note.userInfo?[UIPointerLockState.sceneUserInfoKey] as? UIScene
+            let locked = scene?.pointerLockState?.isLocked ?? false
+            HengeLog.log("input", "macscreen pointer lock: \(locked ? "on" : "off")")
+            self?.refreshCursorState(requestLock: false)
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.window != nil else { return }
+            _ = self.becomeFirstResponder()
+            GCMouse.mice().forEach(self.attachMouse)
+            PointerLock.set(true)
+            self.refreshCursorState(requestLock: false)
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.window != nil else { return }
+            PointerLock.set(true)
+            self.refreshCursorState(requestLock: false)
+        })
+    }
+
+    private func detachInput() {
+        releaseGcButtons()
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.removeAll()
+        for m in attachedMice { clearHandlers(m) }
+        attachedMice.removeAll()
+    }
+
+    private func clearHandlers(_ mouse: GCMouse) {
+        guard let input = mouse.mouseInput else { return }
+        input.mouseMovedHandler = nil
+        input.leftButton.pressedChangedHandler = nil
+        input.rightButton?.pressedChangedHandler = nil
+        input.middleButton?.pressedChangedHandler = nil
+        input.scroll.valueChangedHandler = nil
+    }
+
+    private func attachMouse(_ mouse: GCMouse) {
+        guard let input = mouse.mouseInput, !attachedMice.contains(where: { $0 === mouse }) else { return }
+        attachedMice.append(mouse)
+        mouse.handlerQueue = .main
+        HengeLog.log("input", "macscreen mouse connected: \(mouse.vendorName ?? "?") (right=\(input.rightButton != nil), middle=\(input.middleButton != nil))")
+        input.mouseMovedHandler = { [weak self] _, dx, dy in self?.gcMouseMoved(dx, dy) }
+        input.leftButton.pressedChangedHandler = { [weak self] _, _, pressed in self?.gcMouseButton(0, pressed) }
+        input.rightButton?.pressedChangedHandler = { [weak self] _, _, pressed in self?.gcMouseButton(1, pressed) }
+        input.middleButton?.pressedChangedHandler = { [weak self] _, _, pressed in self?.gcMouseButton(2, pressed) }
+        input.scroll.valueChangedHandler = { [weak self] _, x, y in self?.gcMouseScrolled(x, y) }
+    }
+
+    private func detachMouse(_ mouse: GCMouse) {
+        releaseGcButtons()
+        clearHandlers(mouse)
+        attachedMice.removeAll { $0 === mouse }
+        HengeLog.log("input", "macscreen mouse disconnected: \(mouse.vendorName ?? "?")")
+    }
+
+    private func releaseGcButtons() {
+        for btn in 0..<3 where (gcButtons & (1 << btn)) != 0 {
+            let upType: Int32 = btn == 0 ? 2 : btn == 1 ? 4 : 26
+            henge_tl_app_mouse(upType, cursor.x, cursor.y, 1, 0)
+        }
+        gcButtons = 0
+    }
+
+    private func gcMouseMoved(_ dx: Float, _ dy: Float) {
+        let appLocked = henge_tl_app_mouse_locked() != 0
+        guard PointerLock.isLocked || appLocked else { return }
+        if appLocked {
+            arrow.isHidden = true
+            henge_tl_app_mouse_delta(Double(dx), Double(-dy), 0)
+        } else {
+            moveCursor(to: CGPoint(x: cursor.x + CGFloat(dx), y: cursor.y + CGFloat(dy)))
+            let moveType: Int32 = (gcButtons & 1) != 0 ? 6 : (gcButtons & 2) != 0 ? 7 : (gcButtons & 4) != 0 ? 27 : 5
+            henge_tl_app_mouse(moveType, cursor.x, cursor.y, 0, 0)
+        }
+    }
+
+    private func gcMouseButton(_ btn: Int, _ pressed: Bool) {
+        guard PointerLock.isLocked || henge_tl_app_mouse_locked() != 0 else { return }
+        let bit = 1 << btn
+        if pressed {
+            guard (gcButtons & bit) == 0 else { return }
+            gcButtons |= bit
+        } else {
+            guard (gcButtons & bit) != 0 else { return }
+            gcButtons &= ~bit
+        }
+        let type: Int32
+        switch btn {
+        case 0: type = pressed ? 1 : 2
+        case 1: type = pressed ? 3 : 4
+        default: type = pressed ? 25 : 26
+        }
+        var clicks: Int32 = 1
+        if pressed {
+            let now = Date()
+            if btn == lastGcClickButton && now.timeIntervalSince(lastGcClick) < 0.4 && hypot(cursor.x - lastGcClickAt.x, cursor.y - lastGcClickAt.y) < 6 {
+                clicks = 2
+            }
+            lastGcClick = now
+            lastGcClickAt = cursor
+            lastGcClickButton = btn
+            lastGcClickCount = clicks
+        } else {
+            clicks = lastGcClickCount
+        }
+        henge_tl_app_mouse(type, cursor.x, cursor.y, clicks, 0)
+    }
+
+    private func gcMouseScrolled(_ x: Float, _ y: Float) {
+        guard PointerLock.isLocked || henge_tl_app_mouse_locked() != 0 else { return }
+        guard x.isFinite, y.isFinite, (x != 0 || y != 0) else { return }
+        henge_tl_app_scroll(cursor.x, cursor.y, CGFloat(x) * 6.0, CGFloat(y) * 6.0, 0)
     }
 
     private func applyMode() {
@@ -246,13 +372,16 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UI
         // The screen takes the keyboard from the start (a hardware keyboard types into the app at once); the on-screen
         // one comes only with the keyboard button.
         if window != nil {
-            DispatchQueue.main.async { _ = self.becomeFirstResponder() }
-            if mouseObserver == nil {
-                bindGCMouse(GCMouse.current)
-                mouseObserver = NotificationCenter.default.addObserver(forName: .GCMouseDidConnect, object: nil, queue: .main) { [weak self] n in
-                    self?.bindGCMouse(n.object as? GCMouse ?? GCMouse.current)
-                }
+            attachInput()
+            PointerLock.set(true)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil else { return }
+                _ = self.becomeFirstResponder()
+                PointerLock.set(true)
             }
+        } else {
+            detachInput()
+            PointerLock.set(false)
         }
     }
 
@@ -358,6 +487,7 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UI
     }
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
+        if g.allowedTouchTypes.contains(NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)) && PointerLock.isLocked { return }
         let p = g.location(in: self)
         mouse(5, p, clicks: 0)
         mouse(1, p)
@@ -415,6 +545,7 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UI
 
     private var lastScroll = CGPoint.zero
     @objc private func scrolled(_ g: UIPanGestureRecognizer) {
+        if g.allowedTouchTypes.isEmpty && PointerLock.isLocked { return }
         let t = g.translation(in: self), p = mac(g.location(in: self))
         let phase: Int32 = g.state == .began ? 1 : (g.state == .ended || g.state == .cancelled) ? 8 : 4
         if g.state == .began { lastScroll = .zero }
@@ -431,7 +562,7 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UI
     }
 
     @objc private func hovered(_ g: UIHoverGestureRecognizer) {
-        if henge_tl_app_mouse_locked() != 0 && attachedMouse != nil { return }
+        if PointerLock.isLocked || (henge_tl_app_mouse_locked() != 0 && !attachedMice.isEmpty) { return }
         if g.state == .began || g.state == .changed {
             mouse(5, g.location(in: self), clicks: 0)
             arrow.isHidden = true // a mouse or trackpad shows its own pointer
@@ -439,6 +570,7 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UI
     }
 
     @objc private func dragged(_ g: UIPanGestureRecognizer) {
+        if PointerLock.isLocked { return }
         let p = g.location(in: self)
         switch g.state {
         case .began: mouse(1, p)
@@ -449,6 +581,7 @@ final class MacScreenUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UI
     }
 
     @objc private func rightClicked(_ g: UITapGestureRecognizer) {
+        if PointerLock.isLocked { return }
         let p = g.location(in: self)
         mouse(3, p)
         mouse(4, p)
@@ -657,7 +790,7 @@ final class MacScreenHostVC: UIViewController {
             if #available(iOS 14.0, *) { self?.setNeedsUpdateOfPrefersPointerLocked() }
         }
     }
-    override var prefersPointerLocked: Bool { henge_tl_app_mouse_locked() != 0 }
+    override var prefersPointerLocked: Bool { PointerLock.isWanted }
 }
 
 struct MacScreenView: UIViewControllerRepresentable {
@@ -781,6 +914,7 @@ struct MacAppScreen: View {
         }
         .statusBarHidden()
         .task { await start() }
+        .onDisappear { PointerLock.set(false) }
     }
 
     private func start() async {

@@ -684,6 +684,10 @@ static uint64_t image_export(TlImage *im, const char *sym, int *found) {
         }
     }
     TlExport e = trie_find(im->trie, im->trie_size, sym);
+    if (e.found && im && im->path && strstr(im->path, "libsteam_api")) {
+        static int steam_miss_exp;
+        if (steam_miss_exp < 128) { steam_miss_exp++; tl_log("steamworks: UNHOOKED export %s", sym); }
+    }
     if (!e.found) {
         /* Re-exported libraries without a trie entry (whole-library re-exports). */
         for (int i = 0; i < im->ndeps; i++) {
@@ -1471,7 +1475,16 @@ static int tl_dir_has_archive(const char *dir) {
     return ok;
 }
 static int tl_ep1_on_disk(void) {
-    return tl_dir_has_archive("archive/Mac/ep1") || tl_dir_has_archive("archive/mac/ep1");
+    int a = tl_dir_has_archive("archive/Mac/ep1");
+    int b = tl_dir_has_archive("archive/mac/ep1");
+    int c = tl_dir_has_archive("archive/Mac/ep1/content");
+    int d = tl_dir_has_archive("archive/mac/ep1/content");
+    static int logged;
+    if (!logged) {
+        logged = 1;
+        tl_log("steamworks: ep1 check Mac=%d mac=%d Mac/content=%d mac/content=%d", a, b, c, d);
+    }
+    return a || b || c || d;
 }
 static int tl_steam_apps_subscribed_app(void *self, uint32_t app_id) {
     (void)self;
@@ -1537,17 +1550,24 @@ static void tl_steam_init_tables(void) {
 static void *tl_steam_iface_for(const char *ver) {
     pthread_once(&g_steam_once, tl_steam_init_tables);
     if (!ver) return NULL;
-    if (!strncmp(ver, "SteamClient", 11)) return &tl_steam_client_obj;
-    if (!strncmp(ver, "STEAMUSERSTATS_INTERFACE_VERSION", 32) || !strncmp(ver, "SteamUserStats", 14)) return &tl_steam_stats_obj;
-    if (!strncmp(ver, "SteamUser", 9)) return &tl_steam_user_obj;
-    if (!strncmp(ver, "SteamFriends", 12)) return &tl_steam_friends_obj;
-    if (!strncmp(ver, "SteamUtils", 10)) return &tl_steam_utils_obj;
-    if (!strncmp(ver, "STEAMAPPS_INTERFACE_VERSION", 27) || !strncmp(ver, "SteamApps", 9)) return &tl_steam_apps_obj;
-    tl_log("steamworks: unimplemented interface %s", ver);
-    return NULL;
+    static int n;
+    void *res = NULL;
+    if (!strncmp(ver, "SteamClient", 11)) res = &tl_steam_client_obj;
+    else if (!strncmp(ver, "STEAMUSERSTATS_INTERFACE_VERSION", 32) || !strncmp(ver, "SteamUserStats", 14)) res = &tl_steam_stats_obj;
+    else if (!strncmp(ver, "SteamUser", 9)) res = &tl_steam_user_obj;
+    else if (!strncmp(ver, "SteamFriends", 12)) res = &tl_steam_friends_obj;
+    else if (!strncmp(ver, "SteamUtils", 10)) res = &tl_steam_utils_obj;
+    else if (!strncmp(ver, "STEAMAPPS_INTERFACE_VERSION", 27) || !strncmp(ver, "SteamApps", 9)) res = &tl_steam_apps_obj;
+    if (n < 32) { n++; tl_log("steamworks: iface %s -> %s", ver, res ? "OK" : "UNIMPLEMENTED"); }
+    return res;
 }
 static void *tl_steam_create_interface(const char *ver) { return tl_steam_iface_for(ver); }
 static void *tl_steam_find_iface(int32_t user, const char *ver) { (void)user; return tl_steam_iface_for(ver); }
+static int tl_steam_init_simple(void) {
+    static int logged;
+    if (!logged) { logged = 1; tl_log("steamworks: SteamAPI_Init -> 1 (ep1=%d)", tl_ep1_on_disk()); }
+    return 1;
+}
 static int tl_steam_api_init(const void *ctx, void *err) {
     (void)ctx; (void)err;
     static int logged;
@@ -1559,6 +1579,8 @@ static void *tl_steam_context_init(void *raw_ctx) {
     if (!c) return NULL;
     pthread_once(&g_steam_once, tl_steam_init_tables);
     pthread_mutex_lock(&g_steam_ctx_lock);
+    static int n;
+    if (n < 16) { n++; tl_log("steamworks: ContextInit ctx=%p fn=%p counter=%llu ptr=%p", raw_ctx, (void *)c->fn, (unsigned long long)c->counter, c->ptr); }
     if (c->counter != 1 || !c->ptr) {
         if (c->fn) c->fn(&c->ptr);
         c->counter = 1;
@@ -1570,7 +1592,8 @@ static void *steam_override(const char *sym) {
     static const struct { const char *name; void *fn; } map[] = {
         {"_SteamInternal_SteamAPI_Init", (void *)tl_steam_api_init},
         {"_SteamAPI_IsSteamRunning", (void *)tl_steam_ret1},
-        {"_SteamAPI_Init", (void *)tl_steam_ret1},
+        {"_SteamAPI_Init", (void *)tl_steam_init_simple},
+        {"_SteamAPI_InitSafe", (void *)tl_steam_init_simple},
         {"_SteamAPI_Shutdown", (void *)tl_steam_noop},
         {"_SteamAPI_GetHSteamUser", (void *)tl_steam_ret1},
         {"_SteamAPI_GetHSteamPipe", (void *)tl_steam_ret1},
@@ -3370,7 +3393,13 @@ static pid_t rt_CreateSimpleProcess(void *command, unsigned flags, char **env, c
 static void *guest_override(const char *install_name, const char *sym) {
     if (install_name && strstr(install_name, "libsteam_api")) {
         void *s = steam_override(sym);
-        if (s) return s;
+        if (s) {
+            static int n;
+            if (n < 128) { n++; tl_log("steamworks: hooked import %s", sym); }
+            return s;
+        }
+        static int m;
+        if (m < 128) { m++; tl_log("steamworks: UNHOOKED import %s", sym); }
     }
     if (!g_host || !g_host->processes_as_threads || !install_name) return NULL;
     size_t n = strlen(install_name);

@@ -1676,14 +1676,20 @@ void hk_post_mouse_delta(NSWindow *window, CGFloat dx, CGFloat dy, NSEventModifi
     }
 }
 
+extern volatile int hk_mouse_disassociated;
 void hk_post_mouse(NSWindow *window, NSEventType type, CGPoint location, NSEventModifierFlags flags, NSInteger clicks) {
     @autoreleasepool {
         NSInteger button = (type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp || type == NSEventTypeRightMouseDragged) ? 1 : 0;
+        BOOL isMove = (type == NSEventTypeMouseMoved || type == NSEventTypeLeftMouseDragged ||
+                       type == NSEventTypeRightMouseDragged || type == NSEventTypeOtherMouseDragged);
         CGPoint screenPt = [window convertPointToScreen:location];
-        CGFloat dx = g_mouse_have_prev ? screenPt.x - g_mouse.x : 0;
-        CGFloat dy = g_mouse_have_prev ? g_mouse.y - screenPt.y : 0; /* AppKit y runs up; CG/NSEvent deltaY runs down */
-        g_mouse_have_prev = YES;
-        g_mouse = screenPt;
+        CGFloat dx = 0, dy = 0;
+        if (!hk_mouse_disassociated || isMove) {
+            dx = g_mouse_have_prev ? screenPt.x - g_mouse.x : 0;
+            dy = g_mouse_have_prev ? g_mouse.y - screenPt.y : 0; /* AppKit y runs up; CG/NSEvent deltaY runs down */
+            g_mouse_have_prev = YES;
+            g_mouse = screenPt;
+        }
         hk_mouse_dx_acc += dx;
         hk_mouse_dy_acc += dy;
         NSEvent *e = [NSEvent hk_eventWithType:type window:window location:location modifiers:flags clickCount:clicks button:button];

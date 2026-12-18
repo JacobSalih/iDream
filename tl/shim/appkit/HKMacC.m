@@ -490,15 +490,19 @@ void hk_cursor_state_changed(void) {
     if (cb) cb();
 }
 volatile int hk_cg_cursor_hides;
+static int g_hk_cursor_logs;
 HK_FN(HKCGError, CGDisplayHideCursor, (uint32_t display)) {
     (void)display;
+    int prev = hk_cg_cursor_hides;
     if (hk_cg_cursor_hides < 16) hk_cg_cursor_hides++;
+    if (prev == 0 && g_hk_cursor_logs++ < 40) fprintf(stderr, "hk: CGDisplayHideCursor (hides=%d)\n", hk_cg_cursor_hides);
     hk_cursor_state_changed();
     return 0;
 }
 HK_FN(HKCGError, CGDisplayShowCursor, (uint32_t display)) {
     (void)display;
     if (hk_cg_cursor_hides > 0) hk_cg_cursor_hides--;
+    if (hk_cg_cursor_hides == 0 && g_hk_cursor_logs++ < 40) fprintf(stderr, "hk: CGDisplayShowCursor (hides=0)\n");
     hk_cursor_state_changed();
     return 0;
 }
@@ -536,7 +540,10 @@ HK_FN(HKCGError, CGWarpMouseCursorPosition, (CGPoint point)) {
     return 0;
 }
 HK_FN(HKCGError, CGAssociateMouseAndMouseCursorPosition, (uint32_t connected)) {
-    hk_mouse_disassociated = connected ? 0 : 1;
+    int want = connected ? 0 : 1;
+    if (want != hk_mouse_disassociated && g_hk_cursor_logs++ < 40)
+        fprintf(stderr, "hk: CGAssociateMouse(%u) -> locked=%d\n", connected, want);
+    hk_mouse_disassociated = want;
     hk_cursor_state_changed();
     return 0;
 }

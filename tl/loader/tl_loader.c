@@ -921,12 +921,104 @@ static uintptr_t cp_adrp_add_target(const uint32_t *ins, size_t i) {
     return (pc & ~(uintptr_t)0xfffu) + (uintptr_t)((uint64_t)simm << 12) + ((add >> 10) & 0xfffu);
 }
 
+static void cp_dump_dir(const char *dir) {
+    DIR *d = opendir(dir);
+    if (!d) { tl_log("cyberpunk: dir %s ENOENT", dir); return; }
+    struct dirent *de;
+    int total = 0, shown = 0;
+    while ((de = readdir(d)) != NULL) {
+        if (de->d_name[0] == '.' && (de->d_name[1] == 0 || (de->d_name[1] == '.' && de->d_name[2] == 0))) continue;
+        total++;
+        if (shown < 12) { shown++; tl_log("cyberpunk: dir %s/%s", dir, de->d_name); }
+    }
+    closedir(d);
+    tl_log("cyberpunk: dir %s total=%d", dir, total);
+}
+
+static void cp_dump_gss(TlImage *im, uint64_t sa, uint64_t ia) {
+    cp_dump_dir("archive/Mac/ep1");
+    cp_dump_dir("archive/Mac/ep1/content");
+    tl_log("cyberpunk: steam_appid.txt access=%d", access("steam_appid.txt", 0));
+
+    FILE *fp = fopen(im->path, "rb");
+    if (fp) {
+        fseek(fp, 0, SEEK_END);
+        long fl = ftell(fp);
+        if (fl > 32 && fl < 8 * 1024 * 1024) {
+            size_t fsz = (size_t)fl;
+            uint8_t *buf = (uint8_t *)malloc(fsz);
+            fseek(fp, 0, SEEK_SET);
+            if (buf && fread(buf, 1, fsz, fp) == fsz) {
+                uint32_t magic = 0, ncmds = 0;
+                memcpy(&magic, buf, 4);
+                memcpy(&ncmds, buf + 16, 4);
+                if (magic == 0xfeedfacfu) {
+                    size_t off = 32;
+                    int logged = 0;
+                    for (uint32_t ci = 0; ci < ncmds && off + 8 <= fsz; ci++) {
+                        uint32_t cmd = 0, cmdsz = 0;
+                        memcpy(&cmd, buf + off, 4);
+                        memcpy(&cmdsz, buf + off + 4, 4);
+                        if (cmdsz < 8 || off + cmdsz > fsz) break;
+                        if (cmd == 2u && cmdsz >= 24u) {
+                            uint32_t symoff = 0, nsyms = 0, stroff = 0, strsize = 0;
+                            memcpy(&symoff, buf + off + 8, 4);
+                            memcpy(&nsyms, buf + off + 12, 4);
+                            memcpy(&stroff, buf + off + 16, 4);
+                            memcpy(&strsize, buf + off + 20, 4);
+                            if ((uint64_t)symoff + (uint64_t)nsyms * 16u <= (uint64_t)fsz &&
+                                (uint64_t)stroff + (uint64_t)strsize <= (uint64_t)fsz) {
+                                const char *strtab = (const char *)(buf + stroff);
+                                for (uint32_t si = 0; si < nsyms && logged < 80; si++) {
+                                    const uint8_t *nl = buf + symoff + (size_t)si * 16u;
+                                    uint32_t n_strx = 0;
+                                    uint64_t n_val = 0;
+                                    uint8_t n_type = nl[4];
+                                    memcpy(&n_strx, nl, 4);
+                                    memcpy(&n_val, nl + 8, 8);
+                                    if ((n_type & 0x01u) && ((n_type & 0x0eu) != 0) && !(n_type & 0xe0u) && n_strx < strsize) {
+                                        if (memchr(strtab + n_strx, 0, strsize - n_strx)) {
+                                            logged++;
+                                            tl_log("cyberpunk: gss exp %s (%#llx)", strtab + n_strx, (unsigned long long)n_val);
+                                        }
+                                    }
+                                }
+                                tl_log("cyberpunk: gss exports logged=%d (nsyms=%u)", logged, nsyms);
+                            }
+                            break;
+                        }
+                        off += cmdsz;
+                    }
+                } else {
+                    tl_log("cyberpunk: gss unexpected magic=%#x", magic);
+                }
+            }
+            free(buf);
+        }
+        fclose(fp);
+    }
+
+    size_t tsz = 0;
+    const uint8_t *tx = cp_find_section((const struct mach_header_64 *)(uintptr_t)im->base, "__TEXT", "__text", &tsz);
+    if (tx && ia && ia >= (uint64_t)(uintptr_t)tx && ia + 64 <= (uint64_t)(uintptr_t)(tx + tsz)) {
+        const uint32_t *p = (const uint32_t *)(uintptr_t)ia;
+        for (int i = 0; i < 16; i += 4)
+            tl_log("cyberpunk: gss Init+%#04x: %08x %08x %08x %08x", i * 4, p[i], p[i+1], p[i+2], p[i+3]);
+    }
+    if (tx && sa && sa >= (uint64_t)(uintptr_t)tx && sa + 32 <= (uint64_t)(uintptr_t)(tx + tsz)) {
+        const uint32_t *p = (const uint32_t *)(uintptr_t)sa;
+        for (int i = 0; i < 8; i += 4)
+            tl_log("cyberpunk: gss SignIn+%#04x: %08x %08x %08x %08x", i * 4, p[i], p[i+1], p[i+2], p[i+3]);
+    }
+}
+
 static void cyberpunk_fixups(TlImage *im) {
     if (!im || !im->path || !im->base) return;
     if (strstr(im->path, "libGameServicesSteam.dylib")) {
         int f1 = 0, f2 = 0;
         uint64_t sa = image_export(im, "_SignIn", &f1);
         uint64_t ia = image_export(im, "_Initialize", &f2);
+        cp_dump_gss(im, sa, ia);
         if (!f1 || !f2 || !sa || !ia) {
             tl_log("cyberpunk: steam sign-in patch skipped (exports _SignIn=%d _Initialize=%d)", f1, f2);
             return;

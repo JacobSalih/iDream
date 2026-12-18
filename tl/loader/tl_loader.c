@@ -1064,7 +1064,7 @@ static void cp_dump_gss(TlImage *im, uint64_t sa, uint64_t ia) {
             uint32_t imm = insn & 0x03ffffffu;
             int64_t simm = (imm & 0x02000000u) ? (int64_t)imm - 0x04000000 : (int64_t)imm;
             uint64_t tgt = (uint64_t)((int64_t)(ia + 20) + simm * 4);
-            tl_log("cyberpunk: gss InitInner=%#llx (off=%#llx)", (unsigned long long)tgt, (unsigned long long)(tgt - im->base));
+            tl_log("cyberpunk: gss InitInner=%#llx (off=%#llx)", (unsigned long long)tgt, (unsigned long long)(tgt - (uint64_t)(uintptr_t)im->base));
             if (tgt >= (uint64_t)(uintptr_t)tx && tgt + 256 <= (uint64_t)(uintptr_t)(tx + tsz)) {
                 const uint32_t *q = (const uint32_t *)(uintptr_t)tgt;
                 for (int i = 0; i < 64; i += 4)
@@ -1074,7 +1074,7 @@ static void cp_dump_gss(TlImage *im, uint64_t sa, uint64_t ia) {
     }
     if (tx && f_cacs && ca >= (uint64_t)(uintptr_t)tx && ca + 64 <= (uint64_t)(uintptr_t)(tx + tsz)) {
         const uint32_t *p = (const uint32_t *)(uintptr_t)ca;
-        tl_log("cyberpunk: gss CACS=%#llx (off=%#llx)", (unsigned long long)ca, (unsigned long long)(ca - im->base));
+        tl_log("cyberpunk: gss CACS=%#llx (off=%#llx)", (unsigned long long)ca, (unsigned long long)(ca - (uint64_t)(uintptr_t)im->base));
         for (int i = 0; i < 8; i += 4)
             tl_log("cyberpunk: gss CACS+%#04x: %08x %08x %08x %08x", i * 4, p[i], p[i+1], p[i+2], p[i+3]);
         for (int i = 0; i < 8; i++) {
@@ -1083,7 +1083,7 @@ static void cp_dump_gss(TlImage *im, uint64_t sa, uint64_t ia) {
                 uint32_t imm = insn & 0x03ffffffu;
                 int64_t simm = (imm & 0x02000000u) ? (int64_t)imm - 0x04000000 : (int64_t)imm;
                 uint64_t tgt = (uint64_t)((int64_t)(ca + (uint64_t)(i * 4)) + simm * 4);
-                tl_log("cyberpunk: gss CACSInner=%#llx (off=%#llx)", (unsigned long long)tgt, (unsigned long long)(tgt - im->base));
+                tl_log("cyberpunk: gss CACSInner=%#llx (off=%#llx)", (unsigned long long)tgt, (unsigned long long)(tgt - (uint64_t)(uintptr_t)im->base));
                 if (tgt >= (uint64_t)(uintptr_t)tx && tgt + 256 <= (uint64_t)(uintptr_t)(tx + tsz)) {
                     const uint32_t *q = (const uint32_t *)(uintptr_t)tgt;
                     for (int j = 0; j < 64; j += 4)

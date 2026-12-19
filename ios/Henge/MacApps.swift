@@ -372,7 +372,7 @@ struct MacAppRunView: View {
     @State private var result: RunResult?
     @State private var confirmDelete = false
     @State private var showScreen = false
-    @AppStorage("henge.tl.poolGB") private var poolGB = 8
+    @AppStorage("henge.tl.poolMB") private var poolMB = 8192
     @AppStorage("henge.tl.cpuCores") private var cpuCores = 6
     @AppStorage("henge.tl.gpuCores") private var gpuCores = 6
     @AppStorage("henge.tl.resAuto") private var resAuto = true
@@ -427,16 +427,63 @@ struct MacAppRunView: View {
                 if app.canOpenWindowed {
                     DeskHeading(L10n.text("Launch Profile"))
                     VStack(alignment: .leading, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(L10n.text("Memory / Pool Limit"))
-                                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Desk.dim)
-                            Picker(L10n.text("Memory Pool"), selection: $poolGB) {
-                                Text("4 GB").tag(4)
-                                Text("8 GB").tag(8)
-                                Text("12 GB").tag(12)
-                                Text("16 GB").tag(16)
+                        VStack(alignment: .leading, spacing: 12) {
+                            let currentRAMMB = min(max(Device.memoryChoicesMB.lowerBound, poolMB), Device.memoryChoicesMB.upperBound)
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(GuestRAMBudget.text(currentRAMMB))
+                                    .font(.system(size: 26, weight: .bold))
+                                Spacer()
+                                Text(Entitlements.increasedMemory ? L10n.text("Max memory active") : L10n.text("Max memory not unlocked"))
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Entitlements.increasedMemory ? Desk.dim : Desk.warn)
+                                    .multilineTextAlignment(.trailing)
                             }
-                            .pickerStyle(.segmented)
+                            Stepper(
+                                L10n.text("Memory Capacity"),
+                                value: Binding(
+                                    get: { currentRAMMB },
+                                    set: { poolMB = $0 }
+                                ),
+                                in: Device.memoryChoicesMB,
+                                step: GuestRAMBudget.stepMB
+                            )
+                            .font(.system(size: 16))
+                            HStack(spacing: 8) {
+                                ForEach(Device.quickRAMChoicesGB, id: \.self) { gb in
+                                    let selected = currentRAMMB == gb * 1024
+                                    Button("\(gb) GB") {
+                                        poolMB = gb * 1024
+                                    }
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(selected ? Desk.accent : Desk.raised.opacity(0.6), in: Capsule())
+                                    .foregroundStyle(selected ? Color.white : Desk.text)
+                                }
+                            }
+                            Button {
+                                poolMB = Device.adaptiveGuestRAMMB
+                            } label: {
+                                Label(
+                                    Device.memoryBudget.physicalRAMMB > Device.memoryChoicesMB.upperBound
+                                        ? L10n.text("Allocate Max Limit (16 GB)")
+                                        : L10n.format("Allocate All Physical RAM (%@)", String(describing: GuestRAMBudget.text(Device.adaptiveGuestRAMMB))),
+                                    systemImage: "memorychip.fill"
+                                )
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Desk.accentLight)
+                            }
+                            MemoryStatusView(ramMB: currentRAMMB)
+                            Button {
+                                MoreRamCoordinator.shared.showSheet = true
+                            } label: {
+                                Label(
+                                    Entitlements.increasedMemory ? L10n.text("Max Memory Active · View Status") : L10n.text("Unlock Max Memory…"),
+                                    systemImage: "memorychip"
+                                )
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Entitlements.increasedMemory ? Desk.accentLight : Desk.warn)
+                            }
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
@@ -549,11 +596,14 @@ struct MacAppRunView: View {
                     .padding(17).deskCard()
 
                     Button(L10n.text("Open Window (Experimental)")) {
-                        setenv("TL_CYBERPUNK_POOL_GB", String(poolGB), 1)
-                        setenv("TL_MEM_GB", String(poolGB), 1)
+                        let clampedMB = min(max(Device.memoryChoicesMB.lowerBound, poolMB), Device.memoryChoicesMB.upperBound)
+                        setenv("TL_MEM_MB", String(clampedMB), 1)
+                        setenv("TL_MEM_GB", String(max(1, clampedMB / 1024)), 1)
+                        setenv("TL_CYBERPUNK_POOL_MB", String(clampedMB), 1)
+                        setenv("TL_CYBERPUNK_POOL_GB", String(max(4, min(16, (clampedMB / 4096) * 4))), 1)
                         if cpuCores > 0 { setenv("TL_CPU_CORES", String(cpuCores), 1) } else { unsetenv("TL_CPU_CORES") }
                         if gpuCores > 0 { setenv("TL_GPU_CORES", String(gpuCores), 1) } else { unsetenv("TL_GPU_CORES") }
-                        HengeLog.log("macapps", "profile pool=\(poolGB)GB cpu=\(cpuCores) gpu=\(gpuCores) res=\(resAuto ? "auto" : "\(effectiveResW)x\(effectiveResH)")")
+                        HengeLog.log("macapps", "profile pool=\(GuestRAMBudget.text(clampedMB)) (\(clampedMB)MB) cpu=\(cpuCores) gpu=\(gpuCores) res=\(resAuto ? "auto" : "\(effectiveResW)x\(effectiveResH)")")
                         showScreen = true
                     }
                         .buttonStyle(DeskButtonStyle()).disabled(henge_tl_ran_program() != 0).padding(.top, 12)

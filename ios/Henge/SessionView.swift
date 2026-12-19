@@ -802,7 +802,7 @@ struct SessionView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(copiedTerminalTag == "packgame" ? L10n.text("Copied: Pack & Copy Game to Share") : L10n.text("Pack & Copy Game to Share"))
                                     .font(.system(size: 15, weight: .medium))
-                                Text(L10n.text("Packs .app bundles into .tar and copies the full game folder to iDream/Henge share"))
+                                Text(L10n.text("Packs .app bundles into .tar and copies the full game folder to iDream share"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }

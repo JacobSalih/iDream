@@ -614,7 +614,7 @@ static const char install_script[] =
     "umount -f \"$HOME/Henge\" 2>/dev/null || diskutil unmount force \"$HOME/Henge\" 2>/dev/null || true\n"
     "rmdir \"$HOME/Henge\" 2>/dev/null || true\n"
     "sleep 1\n"
-    "curl -fsS http://" HV_SHARE_ADDR "/.henge/agent | gunzip > \"$D/henge-agent\" || { echo 'Could not reach iDream.'; exit 1; }\n"
+    "curl -fsS http://" HV_SHARE_ADDR "/.idream/agent | gunzip > \"$D/henge-agent\" || { echo 'Could not reach iDream.'; exit 1; }\n"
     "chmod 755 \"$D/henge-agent\"\n"
     "cat > \"$P\" <<EOF\n"
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -665,7 +665,7 @@ static const char lighten_script[] =
     "killall Dock 2>/dev/null\n"
     "echo 'Done: window and Dock animations, desktop widgets, the screen saver and a moving wallpaper are off.'\n"
     "echo 'Also turn on Reduce Motion and Reduce Transparency: System Settings, Accessibility.'\n"
-    "echo 'Log out and back in for all of it to take effect. To undo: curl -s http://" HV_SHARE_ADDR "/.henge/unlighten | sh'\n";
+    "echo 'Log out and back in for all of it to take effect. To undo: curl -s http://" HV_SHARE_ADDR "/.idream/unlighten | sh'\n";
 
 /* And back. The wallpaper stays as it is: pick one in System Settings. */
 static const char unlighten_script[] =
@@ -764,8 +764,8 @@ static int location_get(Conn *c, Request *r) {
     return respond(c, r, 204, "No Content", headers, NULL, 0);
 }
 
-static int serve_henge(Conn *c, Request *r) {
-    const char *what = r->path + strlen("/.henge/");
+static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
+    const char *what = r->path + prefix_len;
     if (!strcmp(what, "install") && !strcmp(r->method, "GET")) {
         if (body_discard(c, r) != 0) return -1;
         return respond(c, r, 200, "OK", "Content-Type: text/plain\r\n", install_script, sizeof install_script - 1);
@@ -863,7 +863,8 @@ static int read_request(Conn *c, Request *r) {
 }
 
 static int handle(Conn *c, Request *r) {
-    if (!strncmp(r->path, "/.henge/", 8)) return serve_henge(c, r);
+    if (!strncmp(r->path, "/.idream/", 9)) return serve_henge(c, r, 9);
+    if (!strncmp(r->path, "/.henge/", 8)) return serve_henge(c, r, 8);
     const char *m = r->method;
     if (!strcmp(m, "OPTIONS")) {
         if (body_discard(c, r) != 0) return -1;

@@ -445,23 +445,10 @@ HK_FN(CFArrayRef, CGDisplayCopyAllDisplayModes, (uint32_t display, CFDictionaryR
     (void)options;
     if (display != kMainDisplay) return NULL;
     CGSize s = screen_points();
+    CGFloat sc = hk_display_scale();
     size_t nw = (size_t)s.width, nh = (size_t)s.height;
-    static const size_t presets[][2] = {
-        {1024, 768}, {1280, 720}, {1280, 800}, {1280, 960}, {1440, 900},
-        {1600, 900}, {1600, 1200}, {1920, 1080}, {2048, 1536}
-    };
-    NSMutableArray *list = [NSMutableArray array];
-    NSMutableSet *seen = [NSMutableSet set];
-    int32_t mid = 1;
-    [list addObject:hk_mode_dict(nw, nh, nw, nh, mid++)];
-    [seen addObject:[NSString stringWithFormat:@"%zux%zu", nw, nh]];
-    for (size_t i = 0; i < sizeof(presets) / sizeof(presets[0]); i++) {
-        size_t w = presets[i][0], h = presets[i][1];
-        NSString *k = [NSString stringWithFormat:@"%zux%zu", w, h];
-        if ([seen containsObject:k]) continue;
-        [seen addObject:k];
-        [list addObject:hk_mode_dict(w, h, w, h, mid++)];
-    }
+    size_t pw = (size_t)(s.width * sc), ph = (size_t)(s.height * sc);
+    NSArray *list = @[ hk_mode_dict(nw, nh, pw, ph, 1) ];
     return CFBridgingRetain(list);
 }
 HK_FN(HKCGError, CGDisplaySetDisplayMode, (uint32_t display, CFTypeRef mode, CFDictionaryRef options)) {

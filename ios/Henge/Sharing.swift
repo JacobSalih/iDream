@@ -13,10 +13,10 @@ enum Sharing {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Shared", isDirectory: true)
     }
 
-    static let setUpCommand = "curl -s http://10.0.2.4/.henge/install | sh"
+    static let setUpCommand = "curl -s http://10.0.2.4/.idream/install | sh"
     /// Less background work and drawing in macOS (host/share.c, lighten_script), and back.
-    static let lightenCommand = "curl -s http://10.0.2.4/.henge/lighten | sh"
-    static let unlightenCommand = "curl -s http://10.0.2.4/.henge/unlighten | sh"
+    static let lightenCommand = "curl -s http://10.0.2.4/.idream/lighten | sh"
+    static let unlightenCommand = "curl -s http://10.0.2.4/.idream/unlighten | sh"
 
     /// Before a Mac starts.
     static func prepare() {

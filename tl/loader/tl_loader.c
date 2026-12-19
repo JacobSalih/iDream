@@ -1153,6 +1153,26 @@ static void cp_dump_gss(TlImage *im, uint64_t sa, uint64_t ia) {
     }
 }
 
+static uint32_t cp_encode_mov_bytes(uint64_t val, uint32_t reg) {
+    if ((val & 0xffffffffULL) == 0 && (val >> 32) <= 0xffffULL)
+        return 0xd2c00000u | ((uint32_t)(val >> 32) << 5) | reg;
+    if ((val & 0xffffULL) == 0 && (val >> 16) <= 0xffffULL)
+        return 0xd2a00000u | ((uint32_t)(val >> 16) << 5) | reg;
+    if (val != 0 && val != ~0ULL) {
+        int lo = __builtin_ctzll(val);
+        uint64_t shifted = val >> lo;
+        if ((shifted & (shifted + 1ULL)) == 0) {
+            int k = __builtin_ctzll(~shifted);
+            if (k >= 1 && k < 64 && lo + k <= 64) {
+                uint32_t immr = (uint32_t)((64 - lo) & 63);
+                uint32_t imms = (uint32_t)(k - 1);
+                return 0xb24003e0u | (immr << 16) | (imms << 10) | reg;
+            }
+        }
+    }
+    return 0;
+}
+
 static void cyberpunk_fixups(TlImage *im) {
     if (!im || !im->path || !im->base) return;
     if (strstr(im->path, "libGameServicesSteam.dylib")) {
@@ -1231,13 +1251,17 @@ static void cyberpunk_fixups(TlImage *im) {
     const uint32_t *ins = (const uint32_t *)(uintptr_t)text_p;
     size_t count = text_sz / 4;
 
-    int gb = 8;
+    int target_mb = 8192;
+    const char *env_mb = getenv("TL_CYBERPUNK_POOL_MB");
     const char *env_gb = getenv("TL_CYBERPUNK_POOL_GB");
-    if (env_gb) {
+    if (env_mb && *env_mb) {
+        int v = atoi(env_mb);
+        if (v >= 1024 && v <= 16384) target_mb = (v / 512) * 512;
+    } else if (env_gb && *env_gb) {
         int v = atoi(env_gb);
-        if (v >= 4 && v <= 16 && (v % 4) == 0) gb = v;
+        if (v >= 1 && v <= 16) target_mb = v * 1024;
     }
-    tl_log("cyberpunk: patching %s (pool target %d GB)", im->path, gb);
+    tl_log("cyberpunk: patching %s (pool target %d MB)", im->path, target_mb);
 
     static const struct { uint32_t mov, nxt, reg; const char *name; } pats[3] = {
         {0xd2c00088u, 0xf90023e8u, 8, "16 GB"},
@@ -1257,9 +1281,18 @@ static void cyberpunk_fixups(TlImage *im) {
             tl_log("cyberpunk: pool-size %s NOT applied (matches=%d)", pats[p].name, n);
             continue;
         }
-        uint32_t patched = 0xd2c00000u | (((uint32_t)gb / 4u) << 5) | pats[p].reg;
+        int applied_mb = 0;
+        uint32_t patched = 0;
+        for (int mb = target_mb; mb >= 1024; mb -= 512) {
+            uint32_t enc = cp_encode_mov_bytes((uint64_t)mb << 20, pats[p].reg);
+            if (enc) { patched = enc; applied_mb = mb; break; }
+        }
+        if (!patched) {
+            applied_mb = 8192;
+            patched = 0xd2c00040u | pats[p].reg;
+        }
         cp_patch_u32(ins + hit, patched);
-        tl_log("cyberpunk: pool-size %s -> %d GB at %p", pats[p].name, gb, (const void *)(ins + hit));
+        tl_log("cyberpunk: pool-size %s -> %d MB (requested %d MB) at %p", pats[p].name, applied_mb, target_mb, (const void *)(ins + hit));
     }
 
     if (!cstr_p) {
@@ -3731,16 +3764,18 @@ static int tl_write_sysctl_val(void *oldp, size_t *oldlenp, uint64_t val, int is
 static int rt_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
     if (name && !newp && newlen == 0) {
         int cores = tl_env_int_clamped("TL_CPU_CORES", 1, 64);
+        int mem_mb = tl_env_int_clamped("TL_MEM_MB", 512, 131072);
         int mem_gb = tl_env_int_clamped("TL_MEM_GB", 1, 128);
+        uint64_t mem_bytes = mem_mb > 0 ? ((uint64_t)mem_mb << 20) : (mem_gb > 0 ? ((uint64_t)mem_gb << 30) : 0);
         if (cores > 0 && (!strcmp(name, "hw.ncpu") || !strcmp(name, "hw.physicalcpu") ||
                           !strcmp(name, "hw.physicalcpu_max") || !strcmp(name, "hw.logicalcpu") ||
                           !strcmp(name, "hw.logicalcpu_max") || !strcmp(name, "hw.activecpu"))) {
             if (!g_tl_logged_cpu) { g_tl_logged_cpu = 1; tl_log("sysctlbyname %s -> %d cores", name, cores); }
             return tl_write_sysctl_val(oldp, oldlenp, (uint64_t)cores, 0);
         }
-        if (mem_gb > 0 && !strcmp(name, "hw.memsize")) {
-            if (!g_tl_logged_mem) { g_tl_logged_mem = 1; tl_log("sysctlbyname %s -> %d GB", name, mem_gb); }
-            return tl_write_sysctl_val(oldp, oldlenp, (uint64_t)mem_gb << 30, 1);
+        if (mem_bytes > 0 && !strcmp(name, "hw.memsize")) {
+            if (!g_tl_logged_mem) { g_tl_logged_mem = 1; tl_log("sysctlbyname %s -> %llu MB", name, (unsigned long long)(mem_bytes >> 20)); }
+            return tl_write_sysctl_val(oldp, oldlenp, mem_bytes, 1);
         }
     }
     return sysctlbyname(name, oldp, oldlenp, newp, newlen);
@@ -3749,7 +3784,9 @@ static int rt_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *
 static int rt_sysctl(int *mib, u_int namelen, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
     if (mib && namelen == 2 && mib[0] == CTL_HW && !newp && newlen == 0) {
         int cores = tl_env_int_clamped("TL_CPU_CORES", 1, 64);
+        int mem_mb = tl_env_int_clamped("TL_MEM_MB", 512, 131072);
         int mem_gb = tl_env_int_clamped("TL_MEM_GB", 1, 128);
+        uint64_t mem_bytes = mem_mb > 0 ? ((uint64_t)mem_mb << 20) : (mem_gb > 0 ? ((uint64_t)mem_gb << 30) : 0);
         if (cores > 0 && (mib[1] == HW_NCPU
 #ifdef HW_AVAILCPU
                           || mib[1] == HW_AVAILCPU
@@ -3758,9 +3795,9 @@ static int rt_sysctl(int *mib, u_int namelen, void *oldp, size_t *oldlenp, void 
             if (!g_tl_logged_cpu) { g_tl_logged_cpu = 1; tl_log("sysctl HW_NCPU -> %d cores", cores); }
             return tl_write_sysctl_val(oldp, oldlenp, (uint64_t)cores, 0);
         }
-        if (mem_gb > 0 && mib[1] == HW_MEMSIZE) {
-            if (!g_tl_logged_mem) { g_tl_logged_mem = 1; tl_log("sysctl HW_MEMSIZE -> %d GB", mem_gb); }
-            return tl_write_sysctl_val(oldp, oldlenp, (uint64_t)mem_gb << 30, 1);
+        if (mem_bytes > 0 && mib[1] == HW_MEMSIZE) {
+            if (!g_tl_logged_mem) { g_tl_logged_mem = 1; tl_log("sysctl HW_MEMSIZE -> %llu MB", (unsigned long long)(mem_bytes >> 20)); }
+            return tl_write_sysctl_val(oldp, oldlenp, mem_bytes, 1);
         }
     }
     return sysctl(mib, namelen, oldp, oldlenp, newp, newlen);

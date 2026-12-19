@@ -3,6 +3,10 @@
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
+#if !TARGET_OS_OSX
+#import <GameController/GameController.h>
+#endif
 #include <dlfcn.h>
 #include <errno.h>
 #include <stdatomic.h>
@@ -280,6 +284,72 @@ static NSString *tl_shared_home(void) {
     return home;
 }
 
+#if !TARGET_OS_OSX
+/* Real gamepad bridge (ported from CYPort): keep authentic Sony DualSense / DualShock 4,
+   present unknown third-party pads as Xbox One so games like Cyberpunk accept them, and
+   announce pads connected before launch if the game has not installed handlers yet. */
+static IMP g_tl_orig_gc_category;
+static int g_tl_gc_installed;
+
+static NSString *tl_gc_productCategory(GCController *self, SEL _cmd) {
+    NSString *c = ((NSString *(*)(id, SEL))g_tl_orig_gc_category)(self, _cmd);
+    if (!self.extendedGamepad || [c isEqualToString:GCProductCategoryXboxOne]) return c;
+    if ([c isEqualToString:GCProductCategoryDualShock4] || [c isEqualToString:GCProductCategoryDualSense]) {
+        NSString *v = self.vendorName ?: @"";
+        BOOL sony = !v.length || [v isEqualToString:@"Wireless Controller"];
+        for (NSString *k in @[@"DualSense", @"DUALSHOCK", @"Sony"])
+            if ([v rangeOfString:k options:NSCaseInsensitiveSearch].location != NSNotFound) sony = YES;
+        if (sony) return c;
+    }
+    fprintf(stderr, "henge: tl: controller '%s' (%s) presented as Xbox One\n",
+            (self.vendorName ?: @"").UTF8String, (c ?: @"").UTF8String);
+    return GCProductCategoryXboxOne;
+}
+
+static void tl_gc_announce_existing(void) {
+    for (GCController *c in [GCController controllers]) {
+        if (c.isSnapshot || !c.extendedGamepad) continue;
+        GCExtendedGamepad *gp = c.extendedGamepad;
+        if (gp.valueChangedHandler || gp.leftThumbstick.valueChangedHandler ||
+            gp.rightThumbstick.valueChangedHandler || gp.dpad.valueChangedHandler ||
+            gp.buttonA.valueChangedHandler) continue;
+        fprintf(stderr, "henge: tl: announcing already-connected controller '%s' (%s)\n",
+                (c.vendorName ?: @"").UTF8String, (c.productCategory ?: @"").UTF8String);
+        [NSNotificationCenter.defaultCenter postNotificationName:GCControllerDidConnectNotification object:c];
+    }
+}
+
+static void tl_gc_schedule(double delay_sec) {
+    CFRunLoopTimerRef t = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + delay_sec, 0, 0, 0,
+                                                          ^(CFRunLoopTimerRef timer) {
+                                                              (void)timer;
+                                                              tl_gc_announce_existing();
+                                                          });
+    CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopCommonModes);
+    CFRelease(t);
+}
+
+static void tl_gc_install(void) {
+    if (g_tl_gc_installed) return;
+    g_tl_gc_installed = 1;
+    Method pc = class_getInstanceMethod(GCController.class, @selector(productCategory));
+    if (pc && !g_tl_orig_gc_category)
+        g_tl_orig_gc_category = method_setImplementation(pc, (IMP)tl_gc_productCategory);
+    [GCController startWirelessControllerDiscoveryWithCompletionHandler:nil];
+    [NSNotificationCenter.defaultCenter addObserverForName:@"NSApplicationDidFinishLaunchingNotification" object:nil queue:nil
+                                                usingBlock:^(NSNotification *note) {
+                                                    (void)note;
+                                                    tl_gc_schedule(2.0);
+                                                    tl_gc_schedule(5.0);
+                                                }];
+    tl_gc_schedule(3.5);
+    fprintf(stderr, "henge: tl: GameController bridge installed (controllers=%lu)\n",
+            (unsigned long)[GCController controllers].count);
+}
+#else
+static void tl_gc_install(void) {}
+#endif
+
 int henge_tl_app_run(void) {
     if (!g_exe) return -1;
     NSString *home = tl_shared_home();
@@ -299,6 +369,7 @@ int henge_tl_app_run(void) {
             CFRunLoopAddTimer(CFRunLoopGetMain(), d, kCFRunLoopCommonModes);
             CFRelease(d);
         }
+    tl_gc_install();
     fprintf(stderr, "henge: tl: running the app's main on the main thread\n");
     int rc = tl_run_main(g_exe, argc, argv, envp);
     fprintf(stderr, "henge: tl: the app's main returned %d\n", rc);

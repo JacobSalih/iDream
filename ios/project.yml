@@ -115,6 +115,8 @@ targets:
           - "CoreVideo"
           - "-framework"
           - "UniformTypeIdentifiers"
+          - "-framework"
+          - "GameController"
     dependencies:
       # Built-in StikJIT's debugger process. Embedded into PlugIns/.
       - target: HengeJITHelper

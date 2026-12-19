@@ -231,7 +231,7 @@ struct SettingsView: View {
                                 ssdDialog = .confirmClear(summary)
                             }
                         } label: {
-                            Label(L10n.text("Erase iDream / Henge Data on SSD…"), systemImage: "trash")
+                            Label(L10n.text("Erase iDream Data on SSD…"), systemImage: "trash")
                         }
                         .disabled(extStorage.isClearing || machines.isBusy || Machines.isVMRunning)
                     }
@@ -239,7 +239,7 @@ struct SettingsView: View {
                     if extStorage.isClearing {
                         HStack(spacing: 10) {
                             ProgressView().controlSize(.small)
-                            Text(L10n.text("Erasing iDream / Henge data on SSD…")).font(.footnote).foregroundStyle(.secondary)
+                            Text(L10n.text("Erasing iDream data on SSD…")).font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                     if let msg = extStorage.statusMessage {

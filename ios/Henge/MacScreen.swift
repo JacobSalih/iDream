@@ -900,7 +900,6 @@ struct MacAppScreen: View {
     @State private var status = "Loading…"
     @State private var loadFailure: String?
     @State private var started = false
-    @State private var trackpad = UserDefaults.standard.object(forKey: MacScreenUIView.trackpadKey) as? Bool ?? true
     @AppStorage("henge.tl.resAuto") private var resAuto = true
     @AppStorage("henge.tl.resW") private var resW = 0
     @AppStorage("henge.tl.resH") private var resH = 0
@@ -932,23 +931,6 @@ struct MacAppScreen: View {
         let _ = interfaceLocale
         ZStack(alignment: .topLeading) {
             MacScreenView(screen: screen).ignoresSafeArea()
-            HStack(spacing: 10) {
-                // Trackpad (fingers move the pointer) or touch (tap where to click).
-                Button {
-                    trackpad.toggle()
-                    MacScreenHub.shared.view?.trackpad = trackpad
-                } label: {
-                    Image(systemName: trackpad ? "cursorarrow" : "hand.point.up.left")
-                        .font(.system(size: 15, weight: .medium)).foregroundStyle(.white.opacity(0.9))
-                        .frame(width: 38, height: 38).background(.black.opacity(0.45), in: Circle())
-                }
-                MacMenuButton().frame(width: 38, height: 38)
-                Button { MacScreenHub.shared.view?.toggleKeyboard() } label: {
-                    Image(systemName: "keyboard").font(.system(size: 15, weight: .medium)).foregroundStyle(.white.opacity(0.9))
-                        .frame(width: 38, height: 38).background(.black.opacity(0.45), in: Circle())
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(14)
             if !started || !status.isEmpty || loadFailure != nil {
                 Text(loadFailure.map { L10n.format("Unable to open: %@", $0) } ?? L10n.text(status))
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.85))

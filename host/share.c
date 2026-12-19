@@ -649,8 +649,7 @@ static const char install_script[] =
     "<key>ProcessType</key><string>Background</string>\n"
     "</dict></plist>\n"
     "EOF\n"
-    "launchctl bootstrap \"gui/$(id -u)\" \"$P\"\n"
-    "launchctl kickstart -k \"gui/$(id -u)/com.henge.agent\" 2>/dev/null || true\n"
+    "launchctl bootstrap \"gui/$(id -u)\" \"$P\" || launchctl kickstart -k \"gui/$(id -u)/com.henge.agent\" 2>/dev/null || true\n"
     "echo 'iDream is set up. Shared folder: ~/iDream (log: ~/Library/Logs/henge-agent.log)'\n";
 
 /* What "curl -s http://10.0.2.4/.henge/lighten | sh" runs in macOS: less background work and drawing, for a Mac

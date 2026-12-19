@@ -13,6 +13,8 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define HOST "10.0.2.4"
@@ -191,26 +193,36 @@ static void checkClipboard(void) {
     });
 }
 
-static BOOL hostReachable(void) {
+static BOOL hostReachable(int *errOut) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return NO;
+    if (fd < 0) {
+        if (errOut) *errOut = errno;
+        return NO;
+    }
     int flags = fcntl(fd, F_GETFL, 0);
     if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
     struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(80)};
     inet_pton(AF_INET, HOST, &addr.sin_addr);
     int rc = connect(fd, (struct sockaddr *)&addr, sizeof addr);
     BOOL ok = NO;
+    int err = 0;
     if (rc == 0) {
         ok = YES;
     } else if (errno == EINPROGRESS) {
         struct pollfd pfd = {.fd = fd, .events = POLLOUT};
-        if (poll(&pfd, 1, 2000) > 0) {
-            int err = 0;
+        int pr = poll(&pfd, 1, 2000);
+        if (pr > 0) {
             socklen_t len = sizeof err;
             if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0) ok = YES;
+            else if (err == 0) err = errno;
+        } else {
+            err = (pr == 0) ? ETIMEDOUT : errno;
         }
+    } else {
+        err = errno;
     }
     close(fd);
+    if (errOut) *errOut = err;
     return ok;
 }
 
@@ -252,8 +264,17 @@ static NSString *runCmd(NSString *exe, NSArray<NSString *> *args, int *statusOut
 static NSString *mountPoint(void) { return [NSHomeDirectory() stringByAppendingPathComponent:@"iDream"]; }
 
 static atomic_int mountBusy = 0;
+static atomic_int fastRetries = 0;
+static atomic_long lastMountTry = 0;
+static int lastReachErr = -1;
+static time_t lastReachLog = 0;
 
 static void keepMounted(void) {
+    time_t now = time(NULL);
+    long prev = atomic_load(&lastMountTry);
+    int tries = atomic_load(&fastRetries);
+    int waitSec = (tries < 20) ? 3 : 30;
+    if (prev > 0 && (now - prev) < waitSec) return;
     if (atomic_exchange(&mountBusy, 1) != 0) return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         @autoreleasepool {
@@ -283,17 +304,37 @@ static void keepMounted(void) {
                 [NSFileManager.defaultManager createDirectoryAtPath:point withIntermediateDirectories:YES attributes:nil error:NULL];
                 struct stat folder;
                 if (stat(point.fileSystemRepresentation, &folder) != 0) return;
-                if (folder.st_dev != parent.st_dev) return;
-
-                if (!hostReachable()) {
-                    agentLog(@"skip mount: " HOST ":80 unreachable");
+                if (folder.st_dev != parent.st_dev) {
+                    atomic_store(&fastRetries, 0);
+                    atomic_store(&lastMountTry, 0);
+                    lastReachErr = -1;
                     return;
                 }
+
+                int reachErr = 0;
+                if (!hostReachable(&reachErr)) {
+                    time_t tnow = time(NULL);
+                    atomic_store(&lastMountTry, (long)tnow);
+                    int cur = atomic_load(&fastRetries);
+                    if (cur < 20) atomic_store(&fastRetries, cur + 1);
+                    if (reachErr != lastReachErr || (tnow - lastReachLog) >= 30) {
+                        agentLog([NSString stringWithFormat:@"skip mount: " HOST ":80 unreachable (errno=%d %s)", reachErr, strerror(reachErr)]);
+                        lastReachErr = reachErr;
+                        lastReachLog = tnow;
+                    }
+                    return;
+                }
+                lastReachErr = -1;
                 int rc = 0;
                 NSString *out = runCmd(@"/sbin/mount_webdav", @[ @"-S", @"-v", @"iDream", @"http://" HOST "/", point ], &rc);
                 if (rc == 0) {
+                    atomic_store(&fastRetries, 0);
+                    atomic_store(&lastMountTry, 0);
                     agentLog(@"mounted ~/iDream");
                 } else {
+                    atomic_store(&lastMountTry, (long)time(NULL));
+                    int cur = atomic_load(&fastRetries);
+                    if (cur < 20) atomic_store(&fastRetries, cur + 1);
                     agentLog([NSString stringWithFormat:@"mount_webdav failed rc=%d %@", rc, out]);
                 }
             } @finally {
@@ -311,7 +352,7 @@ int main(void) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followLocation(); });
         keepMounted();
         [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) { (void)timer; checkClipboard(); }];
-        [NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(NSTimer *timer) { (void)timer; keepMounted(); }];
+        [NSTimer scheduledTimerWithTimeInterval:3 repeats:YES block:^(NSTimer *timer) { (void)timer; keepMounted(); }];
         [NSRunLoop.mainRunLoop run];
     }
     return 0;

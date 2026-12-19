@@ -434,6 +434,7 @@ void henge_vm_share(const char *folder, const char *socket_path, const char *age
 void henge_share_set_clipboard(const char *text) { hv_share_set_clipboard(text); }
 char *henge_share_take_clipboard(void) { return hv_share_take_clipboard(); }
 long henge_share_agent_seen(void) { return hv_share_agent_seen(); }
+int henge_share_agent_legacy(void) { return hv_share_agent_legacy(); }
 void henge_vm_set_location(double lat, double lon, double alt, double acc, double ts) { hv_share_set_location(lat, lon, alt, acc, ts); }
 void henge_vm_set_mdns_handler(henge_mdns_tx_cb cb) {
     hv_net_set_mdns_handler(cb);

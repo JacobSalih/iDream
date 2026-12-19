@@ -32,6 +32,10 @@ enum Sharing {
         return seen >= 0 && seen < 40
     }
 
+    static var helperOutdated: Bool {
+        helperRunning && henge_share_agent_legacy() != 0
+    }
+
     /// What is copied on the Mac is copied here too. The other way needs the system's paste button: iOS
     /// asks for permission whenever an app reads the clipboard on its own.
     static func followMacClipboard() async {

@@ -59,6 +59,7 @@ struct SessionView: View {
     @State private var map: UIImage?
     @State private var zoomFollowing: Task<Void, Never>?
     @State private var helperRunning = false
+    @State private var helperOutdated = false
     @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
     @Environment(\.scenePhase) private var scenePhase
 
@@ -777,7 +778,7 @@ struct SessionView: View {
                     }
 
                     Button {
-                        UIPasteboard.general.string = "sudo sh -c 'rm -rf \"/var/root/Library/Application Support/com.apple.adid\"/* /var/db/adi/* /var/db/fpsd/adi/* /Users/Shared/adi/*' && rm -rf ~/Library/Caches/com.apple.akd* ~/Library/Caches/com.apple.authkit* ~/Library/Caches/com.apple.AppleMediaServices* ~/Library/Caches/CloudKit/com.apple.akd* 2>/dev/null; sudo killall -9 adid akd accountsd appleaccountd followupd apsd cloudd 2>/dev/null; echo \"done\""
+                        UIPasteboard.general.string = "sudo sh -c 'rm -rf \"/var/root/Library/Application Support/com.apple.adid\"/* /var/db/adi/* /var/db/fpsd/adi/* /Users/Shared/adi/* 2>/dev/null'; rm -rf ~/Library/Caches/com.apple.akd* ~/Library/Caches/com.apple.authkit* ~/Library/Caches/com.apple.AppleMediaServices* ~/Library/Caches/CloudKit/com.apple.akd* 2>/dev/null; sudo killall -9 adid akd accountsd appleaccountd followupd apsd cloudd 2>/dev/null; echo \"done\""
                         copiedTerminalTag = "appleid"
                     } label: {
                         HStack {
@@ -795,7 +796,7 @@ struct SessionView: View {
                     }
 
                     Button {
-                        UIPasteboard.general.string = "printf \"Drag game folder and press Enter: \"; IFS= read -r s; s=$(printf '%s' \"$s\" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e \"s/^'\\(.*\\)'$/\\1/\" -e 's/^\"\\(.*\\)\"$/\\1/' -e 's/\\\\\\(.\\)/\\1/g'); s=\"${s%/}\"; if [ -d \"$s\" ]; then if mount | grep -q \" on $HOME/iDream \"; then r=\"$HOME/iDream\"; elif mount | grep -q \" on $HOME/Henge \"; then r=\"$HOME/Henge\"; elif [ -d \"$HOME/iDream\" ]; then r=\"$HOME/iDream\"; else r=\"$HOME/Henge\"; fi; dst=\"$r/$(basename \"$s\")\"; mkdir -p \"$dst\"; for item in \"$s\"/*; do [ -e \"$item\" ] || continue; b=$(basename \"$item\"); case \"$b\" in *.app) echo \"tar $b\"; COPYFILE_DISABLE=1 tar -cf \"$dst/${b%.app}.tar\" -C \"$s\" \"$b\" ;; *) echo \"cp $b\"; COPYFILE_DISABLE=1 cp -Rp \"$item\" \"$dst/\" ;; esac; done; echo \"Done -> $dst\"; else echo \"Not a folder: $s\"; fi"
+                        UIPasteboard.general.string = "printf \"Drag game folder and press Enter: \"; IFS= read -r s; s=$(printf '%s' \"$s\" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e \"s/^'\\(.*\\)'$/\\1/\" -e 's/^\"\\(.*\\)\"$/\\1/' -e 's/\\\\\\(.\\)/\\1/g'); s=\"${s%/}\"; if [ -d \"$s\" ]; then r=\"\"; if mount | grep -Fq \" on $HOME/iDream (\"; then r=\"$HOME/iDream\"; elif mount | grep -Fq \" on $HOME/Henge (\"; then r=\"$HOME/Henge\"; else mkdir -p \"$HOME/iDream\" && /sbin/mount_webdav -S -v iDream http://10.0.2.4/ \"$HOME/iDream\" && mount | grep -Fq \" on $HOME/iDream (\" && r=\"$HOME/iDream\"; fi; if [ -z \"$r\" ]; then echo \"ERROR: iDream share is not mounted (refusing to write to local disk). Run: curl -s http://10.0.2.4/.idream/install | sh\"; else dst=\"$r/$(basename \"$s\")\"; if mkdir -p \"$dst\"; then ok=1; for item in \"$s\"/*; do [ -e \"$item\" ] || continue; b=$(basename \"$item\"); case \"$b\" in *.app) echo \"tar $b\"; COPYFILE_DISABLE=1 tar -cf \"$dst/${b%.app}.tar\" -C \"$s\" \"$b\" || ok=0 ;; *) echo \"cp $b\"; COPYFILE_DISABLE=1 cp -Rp \"$item\" \"$dst/\" || ok=0 ;; esac; done; if [ \"$ok\" = 1 ]; then echo \"Done -> $dst\"; else echo \"Finished with errors -> $dst\"; fi; else echo \"ERROR: could not create $dst\"; fi; fi; else echo \"Not a folder: $s\"; fi"
                         copiedTerminalTag = "packgame"
                     } label: {
                         HStack {
@@ -813,9 +814,9 @@ struct SessionView: View {
                     }
                 }
                 Section(L10n.text("Clipboard & Folder Sharing")) {
-                    LabeledContent(L10n.text("Status"), value: helperRunning ? L10n.text("Active") : L10n.text("Not Configured"))
-                    if !helperRunning {
-                        Button(L10n.text("Auto-Type Setup Command")) {
+                    LabeledContent(L10n.text("Status"), value: !helperRunning ? L10n.text("Not Configured") : (helperOutdated ? L10n.text("Update Required") : L10n.text("Active")))
+                    if !helperRunning || helperOutdated {
+                        Button(helperOutdated ? L10n.text("Auto-Type Update Command") : L10n.text("Auto-Type Setup Command")) {
                             showDetails = false
                             Task {
                                 try? await Task.sleep(nanoseconds: 600_000_000)
@@ -823,9 +824,11 @@ struct SessionView: View {
                             }
                         }
                     }
-                    Text(helperRunning
-                         ? L10n.text("Place files in \"Files › iDream › Shared\" to access them in your Mac home directory's \"iDream\" folder. Plain text copied on Mac syncs automatically; tap the Paste button on the toolbar to send iPad clipboard text to Mac.")
-                         : L10n.text("One-time setup per Mac: open Terminal inside macOS, tap the button above, and press Return (allow Local Network permission if prompted; ensure Mac keyboard input is set to English)."))
+                    Text(!helperRunning
+                         ? L10n.text("One-time setup per Mac: open Terminal inside macOS, tap the button above, and press Return (allow Local Network permission if prompted; ensure Mac keyboard input is set to English).")
+                         : (helperOutdated
+                            ? L10n.text("Legacy Henge agent detected (still mounting ~/Henge). Open Terminal in macOS, tap the button above, and press Return to switch to ~/iDream.")
+                            : L10n.text("Place files in \"Files › iDream › Shared\" to access them in your Mac home directory's \"iDream\" folder. Plain text copied on Mac syncs automatically; tap the Paste button on the toolbar to send iPad clipboard text to Mac.")))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section(L10n.text("Lightweight macOS")) {
@@ -1068,6 +1071,7 @@ struct SessionView: View {
                     framesOut = tx
                     framesIn = rx
                     helperRunning = Sharing.helperRunning
+                    helperOutdated = Sharing.helperOutdated
                     log = HengeLog.recentLines(30)
                 }
                 if report {

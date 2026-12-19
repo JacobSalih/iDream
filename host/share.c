@@ -46,6 +46,7 @@ static char *device_clip; /* the device's, for the guest */
 static unsigned long device_seq;
 static char *guest_clip; /* the guest's, until the device takes it */
 static time_t agent_seen;
+static time_t agent_idream_seen;
 
 void hv_share_set_clipboard(const char *text) {
     pthread_mutex_lock(&clip_mu);
@@ -69,6 +70,15 @@ long hv_share_agent_seen(void) {
     long ago = agent_seen ? (long)(time(NULL) - agent_seen) : -1;
     pthread_mutex_unlock(&clip_mu);
     return ago;
+}
+
+int hv_share_agent_legacy(void) {
+    pthread_mutex_lock(&clip_mu);
+    time_t tnow = time(NULL);
+    int any_ok = agent_seen && (tnow - agent_seen) < 40;
+    int idream_ok = agent_idream_seen && (tnow - agent_idream_seen) < 40;
+    pthread_mutex_unlock(&clip_mu);
+    return any_ok && !idream_ok;
 }
 
 /* ---- the location ---- */
@@ -277,6 +287,9 @@ static char *body_small(Conn *c, Request *r, size_t *len) {
 }
 
 static int respond(Conn *c, Request *r, int status, const char *reason, const char *headers, const char *body, size_t len) {
+    if (status >= 400 && status != 404) {
+        fprintf(stderr, "hengevm: share: %s %s -> %d %s\n", r->method, r->path, status, reason);
+    }
     char head[2048];
     int n = snprintf(head, sizeof head, "HTTP/1.1 %d %s\r\nServer: iDream\r\nContent-Length: %zu\r\n%s%s\r\n", status, reason, len,
                      headers ? headers : "", r->close ? "Connection: close\r\n" : "");
@@ -417,6 +430,14 @@ static int do_get(Conn *c, Request *r) {
     }
     if (S_ISDIR(st.st_mode)) {
         close(fd);
+        if (!strcmp(r->method, "HEAD")) {
+            char modified[64], headers[256];
+            struct tm tm;
+            gmtime_r(&st.st_mtimespec.tv_sec, &tm);
+            strftime(modified, sizeof modified, "%a, %d %b %Y %H:%M:%S GMT", &tm);
+            snprintf(headers, sizeof headers, "Content-Type: inode/directory\r\nLast-Modified: %s\r\n", modified);
+            return respond(c, r, 200, "OK", headers, NULL, 0);
+        }
         return respond_empty(c, r, 405, "Method Not Allowed");
     }
     long long from = 0, to = st.st_size - 1;
@@ -614,7 +635,8 @@ static const char install_script[] =
     "umount -f \"$HOME/Henge\" 2>/dev/null || diskutil unmount force \"$HOME/Henge\" 2>/dev/null || true\n"
     "rmdir \"$HOME/Henge\" 2>/dev/null || true\n"
     "sleep 1\n"
-    "curl -fsS http://" HV_SHARE_ADDR "/.idream/agent | gunzip > \"$D/henge-agent\" || { echo 'Could not reach iDream.'; exit 1; }\n"
+    "mkdir -p \"$HOME/iDream\"\n"
+    "curl -fsS http://" HV_SHARE_ADDR "/.idream/agent -o \"$D/henge-agent.gz\" && gunzip -f \"$D/henge-agent.gz\" || { rm -f \"$D/henge-agent.gz\"; echo 'Could not reach iDream.'; exit 1; }\n"
     "chmod 755 \"$D/henge-agent\"\n"
     "cat > \"$P\" <<EOF\n"
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -629,7 +651,7 @@ static const char install_script[] =
     "EOF\n"
     "launchctl bootstrap \"gui/$(id -u)\" \"$P\"\n"
     "launchctl kickstart -k \"gui/$(id -u)/com.henge.agent\" 2>/dev/null || true\n"
-    "echo 'iDream is set up. You can close this window.'\n";
+    "echo 'iDream is set up. Shared folder: ~/iDream (log: ~/Library/Logs/henge-agent.log)'\n";
 
 /* What "curl -s http://10.0.2.4/.henge/lighten | sh" runs in macOS: less background work and drawing, for a Mac
    whose CPUs are emulated: less animation and drawing, and the system part (update checks, Time Machine) with the
@@ -700,7 +722,7 @@ static int serve_agent(Conn *c, Request *r) {
 }
 
 /* GET ?since=N waits up to 25 s for a newer clipboard than N. */
-static int clipboard_get(Conn *c, Request *r) {
+static int clipboard_get(Conn *c, Request *r, int is_idream) {
     if (body_discard(c, r) != 0) return -1;
     unsigned long since = 0;
     const char *q = strstr(r->query, "since=");
@@ -711,9 +733,13 @@ static int clipboard_get(Conn *c, Request *r) {
     until.tv_sec = now.tv_sec + 25;
     until.tv_nsec = now.tv_usec * 1000;
     pthread_mutex_lock(&clip_mu);
-    agent_seen = time(NULL);
+    time_t tnow = time(NULL);
+    agent_seen = tnow;
+    if (is_idream) agent_idream_seen = tnow;
     while (device_seq <= since && pthread_cond_timedwait(&clip_cond, &clip_mu, &until) != ETIMEDOUT) {}
-    agent_seen = time(NULL);
+    tnow = time(NULL);
+    agent_seen = tnow;
+    if (is_idream) agent_idream_seen = tnow;
     unsigned long seq = device_seq;
     char *text = seq > since && device_clip ? strdup(device_clip) : NULL;
     pthread_mutex_unlock(&clip_mu);
@@ -724,14 +750,16 @@ static int clipboard_get(Conn *c, Request *r) {
     return rc;
 }
 
-static int clipboard_put(Conn *c, Request *r) {
+static int clipboard_put(Conn *c, Request *r, int is_idream) {
     size_t len = 0;
     char *text = body_small(c, r, &len);
     if (!text) return -1;
     pthread_mutex_lock(&clip_mu);
     free(guest_clip);
     guest_clip = text;
-    agent_seen = time(NULL);
+    time_t tnow = time(NULL);
+    agent_seen = tnow;
+    if (is_idream) agent_idream_seen = tnow;
     pthread_mutex_unlock(&clip_mu);
     return respond_empty(c, r, 204, "No Content");
 }
@@ -776,8 +804,9 @@ static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
         return respond(c, r, 200, "OK", "Content-Type: text/plain\r\n", s, strlen(s));
     }
     if (!strcmp(what, "agent") && !strcmp(r->method, "GET")) return serve_agent(c, r);
-    if (!strcmp(what, "clipboard") && !strcmp(r->method, "GET")) return clipboard_get(c, r);
-    if (!strcmp(what, "clipboard") && !strcmp(r->method, "PUT")) return clipboard_put(c, r);
+    int is_idream = (prefix_len == 9);
+    if (!strcmp(what, "clipboard") && !strcmp(r->method, "GET")) return clipboard_get(c, r, is_idream);
+    if (!strcmp(what, "clipboard") && !strcmp(r->method, "PUT")) return clipboard_put(c, r, is_idream);
     if (!strcmp(what, "location") && !strcmp(r->method, "GET")) return location_get(c, r);
     if (body_discard(c, r) != 0) return -1;
     return respond_empty(c, r, 404, "Not Found");

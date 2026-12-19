@@ -76,6 +76,7 @@ void henge_vm_share(const char *folder, const char *socket_path, const char *age
 void henge_share_set_clipboard(const char *text);
 char *henge_share_take_clipboard(void);
 long henge_share_agent_seen(void);
+int henge_share_agent_legacy(void);
 void henge_vm_set_location(double lat, double lon, double alt, double acc, double ts);
 typedef void (*henge_mdns_tx_cb)(const uint8_t *payload, uint32_t len);
 void henge_vm_set_mdns_handler(henge_mdns_tx_cb cb);

@@ -477,66 +477,64 @@ struct MacAppRunView: View {
 
                         Divider()
 
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(L10n.text("CPU Cores (sysctl hint)"))
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Desk.dim)
-                                Spacer()
-                                Text(cpuCores == 0 ? L10n.text("Auto") : "\(cpuCores)")
-                                    .font(.system(size: 20, weight: .bold))
-                            }
+                        VStack(alignment: .leading, spacing: 12) {
                             Stepper(
-                                L10n.text("CPU Cores"),
                                 value: $cpuCores,
                                 in: 0...16,
                                 step: 1
-                            )
-                            .font(.system(size: 16))
-                            HStack(spacing: 8) {
-                                ForEach([0, 4, 6, 8, 10], id: \.self) { count in
-                                    let selected = cpuCores == count
-                                    Button(count == 0 ? L10n.text("Auto") : "\(count)") {
-                                        cpuCores = count
+                            ) {
+                                HStack {
+                                    Text(L10n.text("CPU Cores")).font(.system(size: 16))
+                                    Spacer()
+                                    Text(cpuCores == 0 ? L10n.text("Auto") : L10n.format("%@ Cores", String(describing: cpuCores)))
+                                        .font(.system(size: 16, weight: .semibold))
+                                }
+                            }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach([0, 4, 6, 8, 10], id: \.self) { count in
+                                        let selected = cpuCores == count
+                                        Button(count == 0 ? L10n.text("Auto") : L10n.format("%@ Cores", String(describing: count))) {
+                                            cpuCores = count
+                                        }
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(selected ? Desk.accent : Desk.raised.opacity(0.6), in: Capsule())
+                                        .foregroundStyle(selected ? Color.white : Desk.text)
                                     }
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(selected ? Desk.accent : Desk.raised.opacity(0.6), in: Capsule())
-                                    .foregroundStyle(selected ? Color.white : Desk.text)
                                 }
                             }
                         }
 
                         Divider()
 
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(L10n.text("GPU Cores (reported)"))
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Desk.dim)
-                                Spacer()
-                                Text(gpuCores == 0 ? L10n.text("Auto") : "\(gpuCores)")
-                                    .font(.system(size: 20, weight: .bold))
-                            }
+                        VStack(alignment: .leading, spacing: 12) {
                             Stepper(
-                                L10n.text("GPU Cores"),
                                 value: $gpuCores,
                                 in: 0...20,
                                 step: 1
-                            )
-                            .font(.system(size: 16))
-                            HStack(spacing: 8) {
-                                ForEach([0, 6, 8, 10], id: \.self) { count in
-                                    let selected = gpuCores == count
-                                    Button(count == 0 ? L10n.text("Auto") : "\(count)") {
-                                        gpuCores = count
+                            ) {
+                                HStack {
+                                    Text(L10n.text("GPU Cores")).font(.system(size: 16))
+                                    Spacer()
+                                    Text(gpuCores == 0 ? L10n.text("Auto") : L10n.format("%@ Cores", String(describing: gpuCores)))
+                                        .font(.system(size: 16, weight: .semibold))
+                                }
+                            }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach([0, 6, 8, 10], id: \.self) { count in
+                                        let selected = gpuCores == count
+                                        Button(count == 0 ? L10n.text("Auto") : L10n.format("%@ Cores", String(describing: count))) {
+                                            gpuCores = count
+                                        }
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(selected ? Desk.accent : Desk.raised.opacity(0.6), in: Capsule())
+                                        .foregroundStyle(selected ? Color.white : Desk.text)
                                     }
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(selected ? Desk.accent : Desk.raised.opacity(0.6), in: Capsule())
-                                    .foregroundStyle(selected ? Color.white : Desk.text)
                                 }
                             }
                             Text(L10n.text("Hardware Metal cores cannot be disabled; GPU count spoofs system_profiler. Use resolution below to reduce real GPU load."))

@@ -14,7 +14,7 @@
   ·
   <a href="https://discord.gg/44CpTU2GE5">Discord</a>
   ·
-  <a href="#screenshots">Screenshots</a>
+  <a href="#screenshots--demo-video">Screenshots &amp; Video</a>
   ·
   <a href="#portable-macos-on-external-usb-c-ssd">External SSD Guide</a>
   ·
@@ -54,7 +54,7 @@ Mobile hardware already packs desktop-class silicon, unified memory, and Metal G
 
 ---
 
-## Screenshots
+## Screenshots & Demo Video
 
 | macOS 27 Running on iPad (M5 Spoof) | RAM, CPU & Hardware Identity Config |
 | :---: | :---: |
@@ -80,9 +80,38 @@ Mobile hardware already packs desktop-class silicon, unified memory, and Metal G
 | :---: |
 | ![Xcode 12GB RAM & Simulators](Screenshots/IMG_1029.png) |
 
+### Demo Video: Cyberpunk 2077 via Steam → Native Metal
+
+Downloading **Cyberpunk 2077** through Steam inside emulated macOS, moving it over the shared folder, and launching it natively on Metal directly on iPad.
+
+[<video src="https://github.com/user-attachments/assets/4af28b55-b843-4bf4-91ab-755af2832d32" controls width="100%"></video>](https://github.com/user-attachments/assets/4af28b55-b843-4bf4-91ab-755af2832d32)
+
+#### Cyberpunk 2077 Native Metal Benchmarks (iPad Pro M5)
+
+Tested at `1652×1238`, `High` textures, 10-core CPU, 8 GB RAM allocated, and 1 GB JIT cache (all native macOS features working):
+
+| Mode | Settings | Avg FPS |
+| --- | --- | --- |
+| **Raster + Frame Gen** | RT off, MetalFX Quality, MetalFX Frame Interpolator | **65 FPS** |
+| **RT Reflections + Frame Gen** | RT reflections, MetalFX Quality, MetalFX Frame Interpolator | **45 FPS** |
+| **Path Tracing** | Path Tracing, MetalFX Quality, MetalFX Denoising Upscaler, MetalFX Frame Interpolator | **~20 FPS** (19.88 avg / 16.07 min / 24.38 max) |
+
+*(Launching a Mac App immediately after closing the VM without restarting iDream can cause minor audio artifacts, which disappear completely after a fresh restart.)*
+
 ---
 
 ## Core Features
+
+### Native Metal Apps, Adaptive Resources & Built-In Tools
+
+- **Shared-Folder Auto-Detection, Launch Profiles & Resolution Picker (Mac Apps)**: Apps and games downloaded inside emulated macOS (such as from Steam) and placed in the shared folder automatically appear in **Mac Apps**, complete with launch profile configuration and a resolution picker (with stepper fixes).
+- **Adaptive CPU Cores & Adaptive RAM**: Dynamically scales virtual core count and memory allocation based on workload and host device capabilities.
+- **Gamepad Passthrough**: Direct game controller support inside iDream.
+- **Built-In Archive Extractor**: Unpack archives directly inside the app without external tools.
+- **macOS 27.3, Flexible IPSW Handling & Two-Way Portability**: Direct **macOS 27.3** downloads, fixed macOS 27.2 IPSW validation and download loops (`BuildManifest.plist` limit raised to 128 MiB with `HTTP 416` recovery), in-app or drop-in `.ipsw` handling, and two-way `.ipsw` / `disk.img` transfers with other macOS virtualization setups including a real MacBook.
+- **Higher JIT Pool & Apple ID / iCloud Drive Reliability**: Maximum JIT code cache raised to **1792 MB**, improved Apple ID / iCloud Drive patch stability across devices and images, and a fixed cache-reset command that continues cleaning `~/Library/Caches` even when protected system files cannot be removed.
+- **Rebuilt `~/iDream` WebDAV Share & `v2` Agent**: Moved agent endpoints to `/.idream/`, fixed `HEAD` directory responses (`200 OK`), added legacy `~/Henge` agent detection (**Update Required** with an **Auto-Type Update Command** button), faster mount retries after granting Local Network access, `~/Library/Logs/henge-agent.log` diagnostics, and a safer game-packing Terminal command that refuses to write to the local VM disk when the share is unmounted.
+- **Frosted-Glass App Icon**: Supports Liquid Glass, Dark Mode, and Tinted home screen appearances.
 
 ### Mac Hardware Identity Spoofing, Ecosystem Support & Virtual SSD Expansion
 
@@ -169,9 +198,9 @@ To keep personal files on your external SSD completely safe, iDream provides two
     - **Sill Multi-Touch Trackpad Mode**: Native Magic Trackpad 2 two-finger scroll/zoom, **macOS Three-Finger Drag**, single-finger tap to left-click, and two-finger tap to right-click—plus refined physical trackpad input and gestures on the **Magic Keyboard**.
     - **Sill Direct Gesture Touch Mode**: Uses a dedicated USB absolute-coordinate pointer device for 1:1 full-screen touch—tap directly where you touch, long-press for right-click, long-press and drag 1:1 under your finger, smooth one- or two-finger scrolling, and two-finger tap right-click.
   - **Floating Resizable Keyboard**: Opens without shrinking or reflowing the macOS display; drag the top handle to reposition (double-tap to reset), drag the bottom-right corner handle or tap `A-` / `A+` (or pinch) to resize, and collapse anytime, complete with full SF Symbols modifier keys, inverted-T arrow keys, and improved layout responsiveness.
-- **120 Hz & Performance Engine Tuning**: Configure display refresh rate (**30 Hz / 60 Hz / 120 Hz**), JIT code cache size (up to **1.5 GB+**), **Boost Virtual CPU Scheduling Priority** (CPU core thread reprioritization), **Faster Virtual Disk Writes**, **Faster Idle Wakeup**, **Superblocks Translation Optimization**, **Compact JIT Metadata**, and trimmed background logging overhead directly in **Settings**.
+- **120 Hz & Performance Engine Tuning**: Configure display refresh rate (**30 Hz / 60 Hz / 120 Hz**), JIT code cache size (up to **1792 MB**), **Boost Virtual CPU Scheduling Priority** (CPU core thread reprioritization), **Faster Virtual Disk Writes**, **Faster Idle Wakeup**, **Superblocks Translation Optimization**, **Compact JIT Metadata**, and trimmed background logging overhead directly in **Settings**.
 - **Standalone Mac App Mode (Experimental)**: Import `.dmg` or `.app` bundles from the Files app via the home screen **`+`** button to run supported macOS command-line tools and windowed applications directly via iDream's userland translation layer without booting a full desktop environment.
-- **Clipboard & Shared Folder**: Run the auto-typed setup command (`curl -s http://10.0.2.4/.henge/install | sh`) in macOS Terminal and press Return to link **Files › iDream › Shared** to the `Henge` folder in your Mac home directory. Text copied in macOS syncs to the iPad clipboard automatically, and tapping the third button (Paste) in the top capsule toolbar types iPad clipboard text directly at the Mac cursor.
+- **Clipboard & Shared Folder**: Run the auto-typed setup command (`curl -s http://10.0.2.4/.idream/install | sh`) in macOS Terminal and press Return to link **Files › iDream › Shared** to the `iDream` folder in your Mac home directory. Text copied in macOS syncs to the iPad clipboard automatically, and tapping the third button (Paste) in the top capsule toolbar types iPad clipboard text directly at the Mac cursor.
 - **External Display Support**: Connecting a USB-C / HDMI monitor automatically switches to dual-screen mode—rendering macOS on the external display while keeping trackpad and keyboard controls on the iPad.
 
 ---
@@ -192,7 +221,7 @@ Download the latest `.ipa` from the [**Releases page**](https://github.com/Jacob
 
 ### Community & Support Chat
 
-Join the official [**iDream Discord Server**](https://discord.gg/7GrFxYxgr) for test builds, setup help, logs troubleshooting, and development updates.
+Join the official [**iDream Discord Server**](https://discord.gg/44CpTU2GE5) for test builds, setup help, logs troubleshooting, and development updates.
 
 ### System Requirements
 
@@ -244,7 +273,7 @@ To allow existing users migrating from upstream Henge / iPac builds to **upgrade
 1. Boot your emulated Mac, open **Terminal**, and ensure the macOS input source is set to **English (ABC)**.
 2. Open iDream's top capsule toolbar **Info (i) › Clipboard & Folder Sharing › Auto-Type Setup Command**, switch back to macOS Terminal, press **Return**, and allow Local Network access if prompted.
 3. Once configured:
-   - iPad's **Files › iDream › Shared** maps directly to `~/Henge` inside macOS.
+   - iPad's **Files › iDream › Shared** maps directly to `~/iDream` inside macOS.
    - Plain text copied inside macOS syncs automatically to the iPad clipboard; text copied on iPad can be pasted directly at the Mac cursor using the third button (**Paste**) in the top capsule bar.
 
 ---
@@ -280,7 +309,7 @@ iDream builds upon [**Henge**](https://github.com/Leviidev/Henge), a great proje
 | Aspect | Upstream Henge | iDream |
 | :--- | :--- | :--- |
 | **Scope & Philosophy** | A strong open-source foundation and reference base for exploring macOS emulation and building your own vision. | An actively maintained daily-driver build aimed at real work and gaming on iPad & iPhone: Apple ecosystem, Xcode self-hosting, portable SSDs, and native Metal 3D execution. |
-| **Hardware Limits & Performance** | Conservative default resource caps suited for baseline setups. | Unlocked up to **16 GB RAM**, **8 CPU cores**, **1.5 GB+ JIT code cache**, **CPU core thread reprioritization**, and **no-footprint kernel allocation**. |
+| **Hardware Limits & Performance** | Conservative default resource caps suited for baseline setups. | Unlocked up to **16 GB RAM**, **8 CPU cores**, **1792 MB JIT code cache**, **CPU core thread reprioritization**, and **no-footprint kernel allocation**. |
 | **Memory Unlock & JIT Workflow** | Includes built-in JIT; high-memory entitlements require external manual setup (**GetMoreRam**). | Includes built-in JIT, **automatic memory-entitlement provisioning** on launch (**GetMoreRam / iRAM+**), and **fixed StikDebug JIT interception inside LiveContainer**. |
 | **Input, Stability & Maintenance** | Still carries some mouse/trackpad, keyboard, and IPSW handling quirks alongside less frequent updates. | Fixes **mouse/trackpad & Magic Keyboard input issues**, **floating keyboard responsiveness**, **IPSW download/validation loops**, and ships ongoing stability and diagnostic fixes. |
 | **Apple Services & Store Ecosystem** | Standard emulated hardware identity for basic setups. | Full **Serial / MLB / Product Name / ECID / MAC** spoofing for working **iCloud (Family Sharing)**, **Mac App Store**, **iMessage/FaceTime**, and **Steam**. |

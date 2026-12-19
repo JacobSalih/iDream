@@ -473,15 +473,6 @@ struct MacAppRunView: View {
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(Desk.accentLight)
                             }
-                            if !Entitlements.increasedMemory {
-                                Button {
-                                    MoreRamCoordinator.shared.showSheet = true
-                                } label: {
-                                    Label(L10n.text("Unlock Max Memory…"), systemImage: "memorychip")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(Desk.warn)
-                                }
-                            }
                         }
 
                         Divider()

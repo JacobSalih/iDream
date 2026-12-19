@@ -3850,12 +3850,95 @@ static FILE *rt_popen(const char *command, const char *mode) {
                          "Graphics/Displays:\n\n    Apple GPU:\n\n      Chipset Model: Apple GPU\n      Type: GPU\n      Bus: Built-In\n      Vendor: Apple (0x106b)\n      Metal Support: Metal 3\n");
             }
             const char *gpu = gpubuf;
+            char filtbuf[sizeof(gpubuf)];
+            int grep_filtered = 0;
+            const char *pipe_p = strchr(command, '|');
+            if (pipe_p) {
+                const char *g = pipe_p + 1;
+                while (*g == ' ' || *g == '\t') g++;
+                if (strncmp(g, "/usr/bin/grep", 13) == 0) g += 13;
+                else if (strncmp(g, "/bin/grep", 9) == 0) g += 9;
+                else if (strncmp(g, "grep", 4) == 0) g += 4;
+                else g = NULL;
+                if (g && (*g == ' ' || *g == '\t')) {
+                    int icase = 0;
+                    int unsupported = 0;
+                    while (*g == ' ' || *g == '\t' || *g == '-') {
+                        if (*g == '-') {
+                            g++;
+                            if (*g == '-') {
+                                g++;
+                                while (*g && *g != ' ' && *g != '\t') g++;
+                                continue;
+                            }
+                            while (*g && *g != ' ' && *g != '\t') {
+                                if (*g == 'i') icase = 1;
+                                else if (*g == 'e' || *g == 'F' || *g == 'E') {}
+                                else unsupported = 1;
+                                g++;
+                            }
+                        } else {
+                            g++;
+                        }
+                    }
+                    if (!unsupported) {
+                        char pat[128];
+                        size_t plen = 0;
+                        char quote = 0;
+                        if (*g == '"' || *g == '\'') quote = *g++;
+                        while (*g && plen + 1 < sizeof(pat)) {
+                            if (quote) {
+                                if (*g == quote) { g++; break; }
+                            } else {
+                                if (*g == ' ' || *g == '\t' || *g == '|' || *g == ';' || *g == '\n') break;
+                            }
+                            if (*g == '\\' && g[1]) g++;
+                            pat[plen++] = *g++;
+                        }
+                        pat[plen] = '\0';
+                        while (*g == ' ' || *g == '\t') g++;
+                        if (plen > 0 && *g != '|' && !strpbrk(pat, "|.*+?^$[]()\\")) {
+                            size_t flen = 0;
+                            const char *line = gpubuf;
+                            while (*line) {
+                                const char *nl = strchr(line, '\n');
+                                size_t llen = nl ? (size_t)(nl - line) : strlen(line);
+                                int matched = 0;
+                                for (size_t k = 0; k + plen <= llen; k++) {
+                                    size_t j = 0;
+                                    while (j < plen) {
+                                        unsigned char a = (unsigned char)line[k + j];
+                                        unsigned char b = (unsigned char)pat[j];
+                                        if (icase) {
+                                            if (a >= 'A' && a <= 'Z') a = (unsigned char)(a - 'A' + 'a');
+                                            if (b >= 'A' && b <= 'Z') b = (unsigned char)(b - 'A' + 'a');
+                                        }
+                                        if (a != b) break;
+                                        j++;
+                                    }
+                                    if (j == plen) { matched = 1; break; }
+                                }
+                                if (matched && flen + llen + 2 <= sizeof(filtbuf)) {
+                                    memcpy(filtbuf + flen, line, llen);
+                                    flen += llen;
+                                    filtbuf[flen++] = '\n';
+                                }
+                                if (!nl) break;
+                                line = nl + 1;
+                            }
+                            filtbuf[flen] = '\0';
+                            gpu = filtbuf;
+                            grep_filtered = 1;
+                        }
+                    }
+                }
+            }
             (void)!write(fds[1], gpu, strlen(gpu));
             close(fds[1]);
             FILE *f = fdopen(fds[0], "r");
             for (int i = 0; f && i < 16; i++)
                 if (!g_popen_files[i]) { g_popen_files[i] = f; break; }
-            tl_log("answered system_profiler: %.120s (gpu_cores=%d json=%d xml=%d)", command, gpu_cores, want_json, want_xml);
+            tl_log("answered system_profiler: %.120s (gpu_cores=%d json=%d xml=%d grep=%d)", command, gpu_cores, want_json, want_xml, grep_filtered);
             return f;
         }
     }

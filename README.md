@@ -14,7 +14,7 @@
   ·
   <a href="https://discord.gg/44CpTU2GE5">Discord</a>
   ·
-  <a href="#screenshots--demo-video">Screenshots &amp; Video</a>
+  <a href="#screenshots--video">Screenshots &amp; Video</a>
   ·
   <a href="#portable-macos-on-external-usb-c-ssd">External SSD Guide</a>
   ·
@@ -54,7 +54,7 @@ Mobile hardware already packs desktop-class silicon, unified memory, and Metal G
 
 ---
 
-## Screenshots & Demo Video
+## Screenshots & Video
 
 | macOS 27 Running on iPad (M5 Spoof) | RAM, CPU & Hardware Identity Config |
 | :---: | :---: |
@@ -80,7 +80,7 @@ Mobile hardware already packs desktop-class silicon, unified memory, and Metal G
 | :---: |
 | ![Xcode 12GB RAM & Simulators](Screenshots/IMG_1029.png) |
 
-### Demo Video: Cyberpunk 2077 via Steam → Native Metal
+### Video: Cyberpunk 2077 via Steam → Native Metal
 
 Downloading **Cyberpunk 2077** through Steam inside emulated macOS, moving it over the shared folder, and launching it natively on Metal directly on iPad.
 

@@ -2,7 +2,6 @@ import CryptoKit
 import Foundation
 import Security
 import StosSign_API
-import StosSign_Auth
 import StosSign_Common
 import SwiftUI
 import UIKit
@@ -120,7 +119,7 @@ final class MoreRamKeychain {
 
 @MainActor
 final class MoreRamAnisette {
-    nonisolated static let defaultServerURL = "https://ani.sidestore.io"
+    nonisolated static let defaultServerURL = MoreRamGrandSlam.servers[0]
     nonisolated static let defaultClientInfo = "<MacBookPro18,3> <Mac OS X;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
     nonisolated static let defaultUserAgent = "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.akd/1.0)"
 
@@ -140,11 +139,13 @@ final class MoreRamAnisette {
         self.baseURL = Self.normalizeBaseURL(serverURL)
         let trimmedClient = clientInfo.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedAgent = userAgent.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.clientInfo = trimmedClient.isEmpty ? Self.defaultClientInfo : trimmedClient
+        self.clientInfo = MoreRamGrandSlam.acceptedClientInfo(trimmedClient.isEmpty ? Self.defaultClientInfo : trimmedClient)
         self.userAgent = trimmedAgent.isEmpty ? Self.defaultUserAgent : trimmedAgent
         self.operationIsCurrent = operationIsCurrent
         self.logHandler = logHandler
     }
+
+    var host: String { baseURL.host ?? baseURL.absoluteString }
 
     nonisolated static func normalizeBaseURL(_ url: URL) -> URL {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
@@ -581,6 +582,7 @@ final class MoreRamCoordinator: ObservableObject {
     private var operationState = MoreRamOperationState()
     private var appIDsTeamID: String?
     private var verificationHandler: ((String?) -> Void)?
+    @Published private(set) var twoFactorMessage = ""
     private var verificationOperation: MoreRamOperationState.Token?
     private var cancellationRequested = false
     private var hitNonInteractiveTwoFactor = false
@@ -589,6 +591,11 @@ final class MoreRamCoordinator: ObservableObject {
     private init() {
         let saved = UserDefaults.standard.stringArray(forKey: Self.unlockedBundleIDsKey) ?? []
         self.unlockedBundleIDs = Set(saved.map { $0.lowercased() })
+        // Settings saved by earlier versions name the old default server.
+        if MoreRamAnisette.normalizeBaseURL(URL(string: anisetteServerURL) ?? MoreRamGrandSlam.endpoint).absoluteString
+            == MoreRamGrandSlam.retiredDefaultServer {
+            anisetteServerURL = MoreRamAnisette.defaultServerURL
+        }
     }
 
     var isSignedIn: Bool { account != nil && session != nil && !teams.isEmpty }
@@ -763,37 +770,46 @@ final class MoreRamCoordinator: ObservableObject {
         }
 
         do {
-            let anisette = MoreRamAnisette(
-                serverURL: serverURL,
-                clientInfo: anisetteClientInfo,
-                userAgent: anisetteUserAgent,
-                operationIsCurrent: { [weak self] in
-                    guard let self else { return false }
-                    return self.operationState.isCurrent(operation) && !self.cancellationRequested
-                }
-            ) { [weak self] line in
-                Task { @MainActor in
-                    guard let self, self.operationState.isCurrent(operation) else { return }
-                    self.appendLog(line)
-                }
+            let log: (String) -> Void = { [weak self] line in
+                guard let self, self.operationState.isCurrent(operation) else { return }
+                self.appendLog(line)
             }
-            let anisetteData = try await anisette.getAnisetteData()
-            try checkAuthentication(operation)
+            let servers = MoreRamGrandSlam.serverOrder(chosen: serverURL.absoluteString).compactMap(URL.init(string:)).map {
+                MoreRamAnisette(
+                    serverURL: $0,
+                    clientInfo: anisetteClientInfo,
+                    userAgent: anisetteUserAgent,
+                    operationIsCurrent: { [weak self] in
+                        guard let self else { return false }
+                        return self.operationState.isCurrent(operation) && !self.cancellationRequested
+                    },
+                    logHandler: log
+                )
+            }
 
             appendLog("Authenticating with Apple Developer Services…")
-            let (authedAccount, authedSession) = try await AppleAPI.shared.authenticate(
+            let signIn = MoreRamSignIn(
                 appleID: trimmedID,
                 password: signInPassword,
-                anisetteData: anisetteData
-            ) { [weak self] completionHandler in
-                await MainActor.run {
-                    guard let self else {
-                        completionHandler(nil)
-                        return
+                interactive: interactive,
+                log: log,
+                checkCurrent: { [weak self] in
+                    guard let self else { throw CancellationError() }
+                    try self.checkAuthentication(operation)
+                },
+                prompt: { [weak self] source, retry in
+                    await withCheckedContinuation { continuation in
+                        guard let self else {
+                            continuation.resume(returning: nil)
+                            return
+                        }
+                        self.handleVerification(source: source, retry: retry, interactive: interactive, operation: operation) {
+                            continuation.resume(returning: $0)
+                        }
                     }
-                    self.handleVerification(interactive: interactive, operation: operation, handler: completionHandler)
                 }
-            }
+            )
+            let (authedAccount, authedSession) = try await signIn.run(servers: servers)
 
             try checkAuthentication(operation)
 
@@ -1102,7 +1118,7 @@ final class MoreRamCoordinator: ObservableObject {
         }
     }
 
-    private func handleVerification(interactive: Bool, operation: MoreRamOperationState.Token, handler: @escaping (String?) -> Void) {
+    private func handleVerification(source: MoreRamSignIn.CodeSource, retry: Bool, interactive: Bool, operation: MoreRamOperationState.Token, handler: @escaping (String?) -> Void) {
         guard operationState.isCurrent(operation), !cancellationRequested else {
             handler(nil)
             return
@@ -1114,6 +1130,10 @@ final class MoreRamCoordinator: ObservableObject {
         }
         verificationHandler = handler
         verificationOperation = operation
+        let instructions = source == .text
+            ? "Enter the 6-digit verification code Apple sent by text message."
+            : "Enter the 6-digit verification code sent to your trusted Apple devices."
+        twoFactorMessage = retry ? "That code was not correct. " + instructions : instructions
         twoFactorCode = ""
         isSubmittingTwoFactor = false
         needsTwoFactor = true

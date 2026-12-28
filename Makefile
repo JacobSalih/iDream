@@ -331,7 +331,7 @@ test-memory-config: $(B)/test_guest_ram_budget
 .PHONY: test-memory-config
 
 # Sign-out and team changes must invalidate previous asynchronous work.
-$(B)/test_more_ram: ios/Henge/MoreRam/MoreRamOperationState.swift tests/test_more_ram.swift | $(B)
+$(B)/test_more_ram: ios/Henge/MoreRam/MoreRamOperationState.swift ios/Henge/MoreRam/MoreRamGrandSlam.swift tests/test_more_ram.swift | $(B)
 	xcrun --sdk macosx swiftc -swift-version 5 -warnings-as-errors $^ -o $@
 
 test-more-ram: $(B)/test_more_ram

@@ -75,10 +75,33 @@ struct MoreRamTests {
         }
         precondition(fallbackRequests == 0)
 
+        checkGrandSlamRules()
         await checkCancelledAuthAndOldDefer()
         await checkOutOfOrderTeamResponses()
         await checkTaskCancellation()
         print("MoreRam: exact App ID, invalidation, stale cleanup, team responses, and task cancellation passed")
+    }
+
+    private static func checkGrandSlamRules() {
+        typealias G = MoreRamGrandSlam
+        precondition(!G.clientAppName.isEmpty && !G.clientBundleID.isEmpty)
+        precondition(G.serverOrder(chosen: G.servers[0] + "/") == [G.servers[0] + "/", G.servers[1]])
+        precondition(G.serverOrder(chosen: "https://mine.example") == ["https://mine.example", G.servers[0]])
+        precondition(G.acceptedClientInfo("<Mac15,7> <macOS;27.0;26A1> <com.apple.AuthKit/1 (com.apple.dt.Xcode/3594.4.19)>")
+            == "<Mac15,7> <Mac OS X;27.0;26A1> <com.apple.AuthKit/1 (com.apple.akd/1.0)>")
+        precondition(G.verdict(status: ["ec": 0]) == .ok)
+        precondition(G.verdict(status: ["ec": -29004]) == .identityRefused)
+        precondition(G.verdict(status: ["ec": -80046]) == .serverUnsuitable)
+        precondition(G.verdict(status: ["ec": -22406, "em": "no"]) == .failed(code: -22406, message: "no"))
+        precondition(G.nextStep(status: ["hsc": 409]) == .deviceCodeAlreadySent)
+        precondition(G.nextStep(status: ["hsc": 409, "au": "trustedDeviceSecondaryAuth"]) == .requestDeviceCode)
+        precondition(G.nextStep(status: ["hsc": 409, "au": "secondaryAuth"]) == .requestTextCode)
+        precondition(G.nextStep(status: ["hsc": 200]) == .signedIn)
+        let other = Data(#"{"trustedPhoneNumber":{"id":3}}"#.utf8)
+        precondition(G.textCodeReply(httpStatus: 412, body: other, phoneID: 1) == .sent(phoneID: 3))
+        precondition(G.textCodeReply(httpStatus: 403, body: Data(), phoneID: 1) == .refused)
+        let limited = Data(#"{"serviceErrors":[{"code":"-22981","message":"wait"}]}"#.utf8)
+        precondition(G.textCodeReply(httpStatus: 423, body: limited, phoneID: 2) == .sent(phoneID: 2))
     }
 
     private static func expectCancelled(_ action: () throws -> Void) {

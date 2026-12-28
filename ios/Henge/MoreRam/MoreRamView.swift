@@ -83,7 +83,7 @@ struct MoreRamView: View {
                     .disabled(coordinator.twoFactorCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button(L10n.text("Cancel"), role: .cancel) { coordinator.cancelTwoFactor() }
             } message: {
-                Text(L10n.text("Enter the 6-digit verification code sent to your trusted Apple devices."))
+                Text(L10n.text(coordinator.twoFactorMessage))
             }
             .onChange(of: coordinator.needsTwoFactor) {
                 coordinator.handleTwoFactorDismissedIfNeeded()

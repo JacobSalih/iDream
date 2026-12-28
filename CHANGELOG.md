@@ -6,6 +6,13 @@ Every change keeps its original author in the git history.
 
 ## Unreleased
 
+### Apple sign-in for Max Memory
+
+- **Max Memory sign-in works again.** Since 2026-12-25 Apple answers -20970 ("Your account information was entered incorrectly") to any sign-in that does not name its app; iDream now does.
+- Sign-in makes new device identities until Apple accepts one (-29004), and falls back to a second anisette server.
+- The default anisette server is one running Apple's macOS library; `ani.sidestore.io` saved by earlier versions is replaced.
+- Verification codes by text message, codes Apple sends unasked, and retyping a wrong code are handled.
+
 ### The screen is a Magic Trackpad 2
 - The session's trackpad is no longer a relative mouse: the engine presents it to the Mac as
   a Magic Trackpad 2 (Apple's vendor multitouch format) on the xHCI USB bus, so the guest's
